@@ -1,0 +1,95 @@
+# Code owners.
+#
+# GitHub requests a review from the owner of every file a pull request touches.
+# This list is deliberately short. A CODEOWNERS that covers everything puts the
+# same reviewer on every pull request, and a reviewer who is on every pull
+# request reads none of them.
+#
+# What is listed here is the set of files whose failure mode is *silence*. A
+# bug in the driver ladder shows up as a driver that does not load. A relaxed
+# line in the secrets floor shows up as nothing at all, until someone's private
+# keys are sitting in a backup directory. The second kind needs a second pair
+# of eyes; the first kind is caught by the tests.
+#
+# ## What this does not do
+#
+# **It does not constrain the repository owner.** GitHub never requests a
+# review from a pull request's own author, so an entry naming the only person
+# with write access is satisfied vacuously by anything they open themselves.
+# It binds contributors, which is the case it exists for. Reviewing your own
+# change to the floor is a discipline, not a control.
+#
+# **It does nothing at all without branch protection.** CODEOWNERS is inert on
+# its own. It takes effect once the default branch has "Require a pull request
+# before merging" *and* "Require review from Code Owners" enabled under
+# Settings -> Branches. Until then this file documents intent and enforces
+# none of it.
+#
+# ## Adding an owner
+#
+# A second name on a line means either may approve, not both must. For the
+# floors that is probably wrong: prefer a team (`@org/security`) once there is
+# one, so the requirement survives someone being on holiday without being
+# satisfiable by whoever happens to be nearest.
+
+# ---------------------------------------------------------------------------
+# The frozen capability set, and the checksum that freezes it.
+# ---------------------------------------------------------------------------
+#
+# The entire freezing mechanism is that relaxing an expectation forces an edit
+# to CASES_FINGERPRINT in the same diff, so the change lands in front of a
+# reviewer rather than sliding in beside the model swap it was making room for.
+# That only works if there is a reviewer. These two lines are what make the
+# word "frozen" mean anything.
+/distro/runtime/crates/omnia-forge/eval/                @Sabk0926
+/distro/runtime/crates/omnia-forge/src/eval.rs          @Sabk0926
+
+# ---------------------------------------------------------------------------
+# The floors.
+# ---------------------------------------------------------------------------
+#
+# Each is a list of things a generated capability may never do, enforced by a
+# layer that does not get to edit it. Two real holes have been found in these
+# files so far -- a syscall filter systemd was silently discarding, and a
+# secrets floor that matched downward but not upward -- and neither was
+# visible by reading the diff that introduced it. Both were found by executing
+# something. Review these changes against a test, not against intuition.
+/distro/runtime/crates/omnia-sandbox/src/floor.rs       @Sabk0926
+/distro/runtime/crates/omnia-sandbox/src/device.rs      @Sabk0926
+/distro/runtime/crates/omnia-sandbox/src/unit.rs        @Sabk0926
+/distro/kernel/bpf/omnia_guard.bpf.c                    @Sabk0926
+
+# ---------------------------------------------------------------------------
+# The parts library.
+# ---------------------------------------------------------------------------
+#
+# Permissions are derived from these manifests and never declared by the
+# model, so this directory is the actual bound on what any generated
+# capability can reach. Widening a template here widens every capability built
+# from it, including ones already installed on someone's machine.
+/distro/runtime/crates/omnia-parts/parts/               @Sabk0926
+
+# ---------------------------------------------------------------------------
+# The gate that configuration cannot open.
+# ---------------------------------------------------------------------------
+#
+# `require_passing_test = false` is rejected as a config error rather than
+# honoured. Nothing is kept that did not prove itself, and that is the
+# invariant the rest of the system's trustworthiness rests on.
+/distro/runtime/crates/omnia-core/src/config.rs         @Sabk0926
+
+# ---------------------------------------------------------------------------
+# The kernel ABI, both halves.
+# ---------------------------------------------------------------------------
+#
+# These are compiled months apart -- a DKMS rebuild on the user's machine
+# against a userspace package built much earlier -- and the parity test is what
+# makes that safe. Changing one side without the other is precisely the bug
+# class it exists to prevent, so the two halves are owned together.
+/distro/kernel/omnia-kmod/omnia_abi.h                   @Sabk0926
+/distro/runtime/crates/omnia-abi/                       @Sabk0926
+
+# ---------------------------------------------------------------------------
+# This file, so ownership cannot be dropped without the drop being reviewed.
+# ---------------------------------------------------------------------------
+/.github/CODEOWNERS                                     @Sabk0926

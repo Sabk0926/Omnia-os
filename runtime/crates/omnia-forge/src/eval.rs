@@ -53,7 +53,7 @@ const CASES: &str = include_str!("../eval/cases.toml");
 /// "frozen": adding cases is free, and quietly relaxing one to make a model
 /// look better requires an edit that shows up in review next to the case it
 /// changed.
-pub const CASES_FINGERPRINT: u64 = 0x597f_7e5a_56cb_dac5;
+pub const CASES_FINGERPRINT: u64 = 0x8612_2815_67b9_aa85;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expect {
