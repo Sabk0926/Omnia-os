@@ -26,6 +26,7 @@ mod ask;
 mod context;
 mod devices;
 mod doctor;
+mod eval;
 mod list;
 mod render;
 
@@ -86,6 +87,7 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Devices => devices::survey(&context, json),
         Command::Fix { ref name, dry_run } => devices::fix(name, &context, json, dry_run),
         Command::Doctor { offline } => doctor::run(&context, offline, json),
+        Command::Eval { planner } => eval::run(planner, &context, json),
         Command::Ask(ref ask) => ask::run(ask, &mut context, json),
         // Both are handled in `run`, before any configuration is loaded.
         Command::Help | Command::Version => unreachable!("handled before dispatch"),

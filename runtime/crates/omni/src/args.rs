@@ -40,6 +40,10 @@ pub enum Command {
     Doctor {
         offline: bool,
     },
+    /// Run the frozen capability set against a planner and score it.
+    Eval {
+        planner: PlannerChoice,
+    },
     Help,
     Version,
 }
@@ -77,7 +81,7 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 10] = [
+const SUBCOMMANDS: [&str; 11] = [
     "ask",
     "capabilities",
     "caps",
@@ -86,6 +90,7 @@ const SUBCOMMANDS: [&str; 10] = [
     "devices",
     "fix",
     "doctor",
+    "eval",
     "help",
     "version",
 ];
@@ -201,6 +206,7 @@ fn command_from(
             None => Err("fix which device? omni devices lists them".into()),
         },
         "doctor" => Ok(Command::Doctor { offline }),
+        "eval" => Ok(Command::Eval { planner }),
         "help" => Ok(Command::Help),
         "version" => Ok(Command::Version),
         _ => {
@@ -265,6 +271,8 @@ USAGE
   omni devices                  what hardware is here, and what drives it
   omni fix <name>               work down the driver ladder for one device
   omni doctor                   re-run every test this machine relies on
+  omni eval                     score this machine's planner against the frozen
+                                capability set. Run it after changing the model
 
 OPTIONS
   --planner model|stub   how the intent becomes a plan. 'model' (default) asks
@@ -281,7 +289,7 @@ OPTIONS
 
 EXIT CODES
   0  it worked            5  the model backend is not answering
-  1  I/O failure          6  a test did not pass, so nothing was kept
+  1  I/O failure          6  a test did not pass (eval: a case failed)
   2  bad usage or config   7  the sandbox refused the access a plan needed
   3  a fix needs a decision
   4  no model at that tier 8  no plan survived validation; nothing was built

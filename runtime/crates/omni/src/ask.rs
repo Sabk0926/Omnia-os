@@ -137,7 +137,7 @@ pub fn run(ask: &Ask, context: &mut Context, json: bool) -> Result<i32> {
 /// There is no automatic fallback from the model to the stub. The stub has a
 /// fixed opinion about where photos live; quietly building that because the
 /// model was down would be worse than saying the model is down.
-fn planner_for(choice: PlannerChoice, context: &Context) -> Result<Box<dyn Planner>> {
+pub fn planner_for(choice: PlannerChoice, context: &Context) -> Result<Box<dyn Planner>> {
     match choice {
         PlannerChoice::Stub => Ok(Box::new(StubPlanner)),
         PlannerChoice::Model => {

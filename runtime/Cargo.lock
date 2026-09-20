@@ -86,6 +86,7 @@ dependencies = [
  "omnia-registry",
  "omnia-sandbox",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

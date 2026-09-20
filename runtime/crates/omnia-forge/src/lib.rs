@@ -6,11 +6,13 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod eval;
 pub mod ladder;
 mod package;
 mod planner;
 mod prove;
 
+pub use eval::{Case, Expect, Outcome as EvalOutcome, Report, Verdict};
 pub use ladder::{Climb, Declaration, Fix, Ladder, RealSystem, Rung, Step, System};
 pub use package::{PackageError, PackageSpec};
 pub use planner::{ModelPlanner, Planner, StubPlanner};
