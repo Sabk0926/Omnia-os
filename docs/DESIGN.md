@@ -522,13 +522,16 @@ it drops to watching instead of looping all night.
 
 ```
 distro/
-├── kernel/          C. Written.
+├── kernel/          C. Compiles; see kernel/BUILDING.md.
 │   ├── omnia-kmod/  char device, event ring, executor claim, watchdog
 │   └── bpf/         probes + the BPF-LSM floor + loader
-├── runtime/         Rust workspace, 15 crates. Stubs.
-│   └── crates/      abi, core, http, kernel, model, parts, forge, registry,
-│                    sandbox, autonomy, audit, learn, omni, omniad, omnia-modeld
-├── images/          Not started. amd64 ISO + arm64 img.
+├── runtime/         Rust workspace, 15 crates. 10 implemented; omniad,
+│   └── crates/      omnia-modeld, autonomy, audit and learn are still stubs
+├── packaging/       build-debs.sh: omnia-cli, omnia-kmod-dkms, omnia-bpf,
+│                    omnia-selftest and the omnia metapackage
+├── images/iso/      build-iso.sh: amd64 live ISO (BIOS + UEFI). The arm64
+│                    .img is not started
+├── tests/iso-boot/  boots the ISO in QEMU and runs the self-test inside it
 └── docs/            This file.
 ```
 
@@ -590,3 +593,28 @@ pipeline that already runs. If it doesn't, we find out in a week.
    branch protection requires code-owner review.
 5. When off-box audit anchoring becomes necessary. It does the moment this runs on
    someone else's hardware.
+6. **Whose privileges a capability runs with.** Today every capability is a system unit
+   running as root, with an empty capability set and `PrivateUsers=yes`. That's proven to
+   work when root backs up root's own files: the live image's self-test does exactly
+   that. It doesn't cover the case the product is for, which is an ordinary user backing
+   up their own files:
+   - `omni ask` as that user fails outright: the build area under `/var/lib/omnia` is
+     root's. (Verified.)
+   - `sudo omni ask` builds the wrong thing. Ubuntu's sudo sets `HOME` to root's, so
+     `~/Pictures` becomes `/root/Pictures`.
+   - If a unit were built for `/home/sam/Pictures`, root without `CAP_DAC_READ_SEARCH`
+     couldn't enter a 0750 home, and under `PrivateUsers` sam's files belong to nobody.
+     (Read from the unit, not yet tested.)
+
+   Two ways out. Run each capability as the user whose files it touches (`User=`), which
+   is least privilege and needs the package to hand that user its destination directory.
+   Or keep root and grant exactly `CAP_DAC_READ_SEARCH`, derived from the parts like any
+   other permission. The first is the better default. Either way the requester and the
+   builder have to be separated, which is what `omniad` was always for. The self-test
+   should gain a non-root case once this is decided.
+7. **The proof tests the command, not the unit.** It runs a capability's argv in a
+   scratch directory with no sandbox, so it can't see anything the unit adds: `~` it
+   can't expand, a destination it can't write, a syscall it denies. All three shipped
+   before the live image caught them. The fix is to prove inside the unit's own sandbox,
+   e.g. a transient `systemd-run` with the rendered properties against scratch paths.
+   Until then, `tests/iso-boot` is the only check that runs the artifact.

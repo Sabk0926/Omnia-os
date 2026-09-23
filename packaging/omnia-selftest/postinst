@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Enabled, but gated on the kernel command line, so a normal boot skips it.
+if [ "$1" = "configure" ]; then
+	deb-systemd-helper enable omnia-selftest.service >/dev/null
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi

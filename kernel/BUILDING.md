@@ -70,15 +70,30 @@ regardless: it describes the kernel whose structures the programs will read.
 
 ## What compiling does and does not prove
 
-| Proven | Not proven |
-|---|---|
-| The C is valid against a real kernel API | The module loads |
-| Every struct and tracepoint the BPF reads exists in BTF | The hooks attach |
-| The LSM hooks and tracepoints are well-formed sections | The guard denies what it should |
-| `omnia_abi.h` agrees with the Rust side | Any of it survives a reboot |
+| Proven by compiling | Proven by booting | Not proven yet |
+|---|---|---|
+| The C is valid against a real kernel API | The module loads into Ubuntu's 6.8 kernel and creates `/dev/omnia` | The guard denies what it should |
+| Every struct and tracepoint the BPF reads exists in BTF | All 6 guard programs pass the verifier and attach to their LSM hooks | Anything about the executor claim or the watchdog |
+| The LSM hooks and tracepoints are well-formed sections | All 4 probes attach | Any of it survives a reboot |
+| `omnia_abi.h` agrees with the Rust side | Objects built against one kernel's BTF (6.18) load on another (6.8): CO-RE works | |
 
-The right-hand column needs a machine you can load a module on. Everything in
-the left-hand column was reached with nothing but `apt-get install`.
+The middle column comes from `tests/iso-boot/run.sh`, which boots the live ISO in
+QEMU and runs `omnia-selftest` inside it; see `images/BUILDING.md`. No hardware
+was needed for any of it.
+
+The guard is proven to attach, not to guard. Nothing fills its maps yet
+(`omnia-guard-populate` isn't written), and with empty maps every hook allows
+everything. That's why the self-test can attach it safely, and why
+`omnia-guard.service` ships disabled.
+
+A third bug survived that first compile, and it's a warning about what
+"compiles" is worth. The Makefile's link step ran `bpftool gen object $@ $@`,
+which truncates the object to zero bytes before reading it, and hid the error
+behind `2>/dev/null || true`. `clang` succeeded, `make` succeeded, and every
+object it produced was empty. Nothing noticed until the packaged objects failed
+to load on a booted image ("not a proper ELF object"). The link now writes to a
+separate file and failures stop the build, and `packaging/build-debs.sh` refuses
+anything that isn't an ELF object.
 
 Two bugs were caught the first time this was actually compiled, both invisible
 to inspection:

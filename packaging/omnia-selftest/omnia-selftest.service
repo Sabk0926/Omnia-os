@@ -1,0 +1,18 @@
+# Runs only when asked for on the kernel command line. Installed and enabled in
+# the live image, where it costs nothing on a normal boot: the condition fails
+# and systemd skips it without starting anything.
+[Unit]
+Description=Omnia boot self-test
+Documentation=file:///usr/lib/omnia/omnia-selftest
+ConditionKernelCommandLine=omnia.selftest
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omnia/omnia-selftest
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=20min
+
+[Install]
+WantedBy=multi-user.target

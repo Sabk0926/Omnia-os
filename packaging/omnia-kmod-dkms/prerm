@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+remove|upgrade|deconfigure)
+	# `|| true` because a module that never built (no headers, or a kernel
+	# too new for it) has nothing to remove, and that must not block removing
+	# the package that failed to build it.
+	dkms remove -m omnia-kmod -v @VERSION@ --all || true
+	;;
+esac

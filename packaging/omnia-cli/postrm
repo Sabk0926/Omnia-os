@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+# Only on purge. A plain remove keeps the registry, so reinstalling the CLI
+# still knows which capabilities this machine already has and does not build
+# them twice.
+if [ "$1" = "purge" ]; then
+	rm -rf /var/lib/omnia
+fi

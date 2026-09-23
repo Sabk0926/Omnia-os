@@ -121,18 +121,24 @@ autonomously unless the guard reports active.
 
 ## Status
 
-Alpha, in design. See [docs/DESIGN.md](docs/DESIGN.md).
+Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 
 | Part | State |
 |---|---|
-| `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | written, ~470 lines C, never compiled |
-| `kernel/bpf/` — probes + BPF-LSM floor | written, ~470 lines C, never compiled |
-| `runtime/` — Rust workspace, 15 crates | 8 done, 170 tests. The five-step pipeline runs end to end |
-| `images/` — amd64 ISO + arm64 flashable | not started |
+| `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
+| `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
+| `runtime/` — Rust workspace, 15 crates | 10 implemented, 360 tests. The daemon, model server, autonomy, audit and learning crates are stubs |
+| `packaging/` — Omnia's own `.deb`s | done: cli, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
+| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
+| `images/` — arm64 flashable `.img` | not started |
 
-Nothing boots yet, and no real model has planned anything yet. What does work, on any
-Ubuntu box: asking for a backup builds one, proves a file restores byte-for-byte, packages
-it, and installs it.
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 15-check self-test
+inside it, all passing. The self-test includes the whole backup capability: asking for it,
+installing it, then letting systemd actually run it in its sandbox and checking the files
+arrived byte for byte. See [images/BUILDING.md](images/BUILDING.md).
+
+No real model has planned anything yet: nothing serves one (`omnia-modeld` is a stub),
+so the image works with `--planner=stub`.
 
 ```
 $ omni ask "back up my photos every night" --planner=stub
@@ -150,7 +156,7 @@ understands backup requests. Everything it produces goes through the same valida
 sandboxing, proving and packaging as a model-planned capability, so the pipeline can be
 tested without the model and a failure points at one or the other.
 
-Next: the driver ladder, then the autonomous daemon and the shell integration.
+Next: the rest of the driver ladder, then the autonomous daemon and the shell integration.
 
 ## Targets
 

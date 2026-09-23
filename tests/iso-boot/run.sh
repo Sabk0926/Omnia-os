@@ -1,0 +1,160 @@
+#!/bin/sh
+# Boot the live ISO in QEMU and prove it works.
+#
+#   tests/iso-boot/run.sh [ISO]     default: images/iso/out/omnia-<version>-amd64.iso
+#
+# Three boots:
+#
+#   bios     SeaBIOS -> the ISO's GRUB -> kernel. Passes when the kernel prints
+#            its command line with boot=casper on the serial port.
+#   uefi     OVMF -> the ISO's GRUB -> kernel. Same check.
+#   selftest The ISO's own kernel, initrd and squashfs, booted directly so the
+#            command line can carry omnia.selftest=poweroff. Runs the
+#            omnia-selftest checks inside the booted system, then powers off.
+#            Passes on "OMNIA-SELFTEST: RESULT PASS".
+#
+# The self-test boot takes its kernel command line from the ISO's own grub.cfg
+# rather than restating it here, so what gets tested is what ships. It changes
+# one thing: the serial console is moved last, which makes it /dev/console, so
+# the self-test's output lands in the log instead of on a screen nobody has.
+#
+# Without KVM this runs under TCG, which is slow: allow ten minutes or more.
+set -eu
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+DISTRO=$(cd "$HERE/../.." && pwd)
+VERSION=$(cat "$DISTRO/VERSION")
+ISO=${1:-$DISTRO/images/iso/out/omnia-$VERSION-amd64.iso}
+LOGS=${LOGS:-$HERE/logs}
+FIRMWARE_TIMEOUT=${FIRMWARE_TIMEOUT:-600}
+SELFTEST_TIMEOUT=${SELFTEST_TIMEOUT:-3600}
+OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
+OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+
+log() { echo "iso-boot: $*" >&2; }
+die() { log "$*"; exit 1; }
+
+[ -f "$ISO" ] || die "no ISO at $ISO; run images/iso/build-iso.sh first"
+command -v qemu-system-x86_64 >/dev/null || die "missing qemu-system-x86_64"
+command -v xorriso >/dev/null || die "missing xorriso"
+
+if [ -w /dev/kvm ]; then
+	ACCEL="-accel kvm -cpu host"
+else
+	ACCEL="-accel tcg,thread=multi -cpu max"
+	log "no KVM: running under TCG, which is slow"
+fi
+
+mkdir -p "$LOGS"
+WORK=$(mktemp -d)
+QEMU_PID=""
+cleanup() {
+	[ -n "$QEMU_PID" ] && kill "$QEMU_PID" 2>/dev/null || true
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Run QEMU in the background and wait until the serial log matches PATTERN,
+# QEMU exits, or TIMEOUT seconds pass. Returns 0 only on a match.
+boot_until() {
+	name=$1
+	pattern=$2
+	timeout=$3
+	shift 3
+	serial=$LOGS/$name.log
+	: > "$serial"
+	# shellcheck disable=SC2086
+	qemu-system-x86_64 $ACCEL -smp 4 -m 4096 -display none -no-reboot \
+		-serial "file:$serial" "$@" > "$LOGS/$name.qemu.log" 2>&1 &
+	QEMU_PID=$!
+	elapsed=0
+	while [ "$elapsed" -lt "$timeout" ]; do
+		if grep -q "$pattern" "$serial" 2>/dev/null; then
+			return 0
+		fi
+		if ! kill -0 "$QEMU_PID" 2>/dev/null; then
+			QEMU_PID=""
+			grep -q "$pattern" "$serial" 2>/dev/null
+			return
+		fi
+		sleep 5
+		elapsed=$((elapsed + 5))
+	done
+	log "$name: no match for '$pattern' after ${timeout}s"
+	return 1
+}
+
+stop_qemu() {
+	if [ -n "$QEMU_PID" ]; then
+		kill "$QEMU_PID" 2>/dev/null || true
+		wait "$QEMU_PID" 2>/dev/null || true
+		QEMU_PID=""
+	fi
+}
+
+FAILED=0
+result() {
+	if [ "$2" -eq 0 ]; then
+		log "PASS $1"
+	else
+		log "FAIL $1 (serial log: $LOGS/$1.log)"
+		FAILED=$((FAILED + 1))
+	fi
+}
+
+KERNEL_STARTED='Command line:.*boot=casper'
+
+# --- BIOS ------------------------------------------------------------------
+log "bios: booting through GRUB"
+rc=0
+boot_until bios "$KERNEL_STARTED" "$FIRMWARE_TIMEOUT" -cdrom "$ISO" -boot d || rc=$?
+stop_qemu
+result bios "$rc"
+
+# --- UEFI ------------------------------------------------------------------
+if [ -f "$OVMF_CODE" ] && [ -f "$OVMF_VARS" ]; then
+	log "uefi: booting through GRUB"
+	cp "$OVMF_VARS" "$WORK/vars.fd"
+	rc=0
+	boot_until uefi "$KERNEL_STARTED" "$FIRMWARE_TIMEOUT" \
+		-machine q35 \
+		-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+		-drive "if=pflash,format=raw,file=$WORK/vars.fd" \
+		-cdrom "$ISO" || rc=$?
+	stop_qemu
+	result uefi "$rc"
+else
+	log "uefi: skipped, no OVMF at $OVMF_CODE (apt install ovmf)"
+	FAILED=$((FAILED + 1))
+fi
+
+# --- the self-test ---------------------------------------------------------
+xorriso -osirrox on -indev "$ISO" \
+	-extract /casper/vmlinuz "$WORK/vmlinuz" \
+	-extract /casper/initrd "$WORK/initrd" \
+	-extract /boot/grub/grub.cfg "$WORK/grub.cfg" >/dev/null 2>&1 ||
+	die "cannot extract the kernel and grub.cfg from $ISO"
+
+cmdline=$(sed -n '/run the self-test/,/}/s/^[[:space:]]*linux \/casper\/vmlinuz //p' "$WORK/grub.cfg")
+[ -n "$cmdline" ] || die "no self-test entry in the ISO's grub.cfg"
+cmdline=$(printf '%s' "$cmdline" |
+	sed 's/ console=ttyS0,115200 console=tty0/ console=tty0 console=ttyS0,115200/;
+	     s/omnia\.selftest\( \|$\)/omnia.selftest=poweroff\1/')
+log "selftest: kernel command line: $cmdline"
+
+rc=0
+boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
+	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
+# Give it a moment to power off on its own, then make sure it is gone.
+sleep 5
+stop_qemu
+
+grep 'OMNIA-SELFTEST' "$LOGS/selftest.log" | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
+if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/selftest.log"; then
+	result selftest 0
+else
+	result selftest 1
+fi
+
+[ "$FAILED" -eq 0 ] || die "$FAILED boot(s) failed"
+log "all boots passed"

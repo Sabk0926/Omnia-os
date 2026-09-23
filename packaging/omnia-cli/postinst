@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+	# Machine state: the registry of what this machine has built, and the
+	# forge's staging area. Created here rather than shipped, because dpkg
+	# owning it would mean `apt remove` deleting a record of packages that are
+	# still installed.
+	mkdir -p /var/lib/omnia
+	chmod 0755 /var/lib/omnia
+fi

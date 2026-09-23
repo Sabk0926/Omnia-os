@@ -1,0 +1,130 @@
+# Building the ISO
+
+Three commands, run from `distro/`, on Ubuntu 24.04 as root:
+
+```bash
+packaging/build-debs.sh          # Omnia's packages  -> packaging/out/
+images/iso/build-iso.sh          # the live ISO      -> images/iso/out/
+tests/iso-boot/run.sh            # boot it in QEMU and run the self-test
+```
+
+## What you need
+
+```bash
+apt-get install -y \
+    clang linux-headers-generic linux-tools-generic dpkg-dev lintian \
+    mmdebstrap squashfs-tools xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin \
+    qemu-system-x86 ovmf
+```
+
+Plus a Rust toolchain for `omni`, and network access to `archive.ubuntu.com`.
+No special hardware: it all runs in a container, and the boot test uses QEMU's
+software emulation when there's no KVM.
+
+## The packages
+
+`packaging/build-debs.sh` builds five packages for the host's architecture:
+
+| Package | Contents |
+|---|---|
+| `omnia-cli` | `/usr/bin/omni` and its man page |
+| `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
+| `omnia-bpf` | the CO-RE BPF objects, the guard loader, and `omnia-guard.service` (disabled) |
+| `omnia-selftest` | the boot self-test, which only runs with `omnia.selftest` on the kernel command line |
+| `omnia` | metapackage: cli + kmod + bpf |
+
+`omniad` and `omnia-modeld` aren't packaged. They're stubs that print "not
+implemented" and exit, and a daemon whose service fails on every boot is worse
+than none. For the same reason no model ships: nothing serves one yet.
+
+The guard service ships disabled for two reasons. It protects the executor
+daemon, which doesn't exist yet. And the loader needs
+`/usr/lib/omnia/omnia-guard-populate` to fill the guard's maps, which isn't
+written yet. A guard with empty maps enforces nothing, so the loader refuses to
+attach one.
+
+Lintian runs at the end and fails the build on errors. Tags accepted on purpose
+go in `packaging/lintian-accepted`, each with a reason.
+
+## The ISO
+
+`images/iso/build-iso.sh` bootstraps Ubuntu 24.04 with `mmdebstrap`, installs
+the packages above into it, and writes a hybrid BIOS/UEFI ISO with
+`grub-mkrescue`. DKMS builds the module for the image's kernel during the build,
+so nothing compiles at boot. Set `APT_CACHE=/some/dir` to keep downloaded
+packages between builds.
+
+The kernel command line adds `bpf` to Ubuntu's LSM list. The BPF LSM is compiled
+into Ubuntu's kernel but not switched on, and `lsm=` replaces the whole list, so
+the builder repeats Ubuntu's exactly and appends `bpf`.
+
+GRUB offers two entries: the normal live boot, and the same boot with the
+self-test.
+
+Not yet:
+
+- **Secure Boot.** The GRUB from `grub-mkrescue` is unsigned. Turn Secure Boot
+  off, or wait for the signed shim/GRUB work.
+- **A desktop.** It boots to a console.
+- **An installer.** It's a live image.
+- **arm64.** The `.img` builder for boards isn't started.
+
+## The boot test
+
+`tests/iso-boot/run.sh` boots the ISO three ways:
+
+| Boot | What passes |
+|---|---|
+| BIOS through the ISO's GRUB | the kernel starts with `boot=casper` |
+| UEFI through the ISO's GRUB | same |
+| The self-test | every check in `omnia-selftest` passes inside the booted system |
+
+The self-test boot reads its kernel command line from the ISO's own `grub.cfg`,
+so what it tests is what ships. It moves the serial console last so the output
+lands in the log. Logs are written to `tests/iso-boot/logs/`.
+
+About 15 minutes end to end without KVM. The self-test boot is most of it.
+
+### What the self-test checks
+
+| Check | What it proves |
+|---|---|
+| `module_loaded`, `device_node` | `omnia_kmod` loads into the image's kernel and creates `/dev/omnia` |
+| `bpf_lsm_active` | `bpf` is in the running kernel's LSM list |
+| `guard_attaches`, `probes_attach` | the BPF objects pass the verifier and attach (then detach again) |
+| `cli_runs`, `doctor_offline` | `omni` runs on the image |
+| `eval_floor_holds` | the frozen eval set has no safety failures with the stub planner |
+| `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |
+| `reach_is_exact` | its unit names only the source (read-only) and the destination (read-write) |
+| `timer_enabled` | the nightly timer is enabled and running |
+| `unit_really_backs_up` | **systemd runs the unit inside its sandbox, and the files arrive byte for byte** |
+| `asking_again_builds_nothing` | asking twice doesn't build a second one |
+| `remove_leaves_it_clean` | `apt remove` takes the units and enablement away and leaves the backups |
+| `reasking_after_remove_rebuilds` | after removal, the machine no longer claims to have it |
+
+### What it found
+
+The first boot passed 11 of 15. Every failure was a real bug that unit tests,
+lintian and the forge's own proof had all missed:
+
+- **The BPF objects were empty.** The Makefile's link step truncated them and
+  hid the error. See `kernel/BUILDING.md`.
+- **The backup capability could never have run.** Its unit listed the
+  destination as both read-only and read-write; systemd applied read-only and
+  `cp` failed with EROFS. The proof missed it because it runs `cp` in a scratch
+  directory, outside the unit.
+
+Checking the unit's syscall filter before the next boot found a third: the
+filter denies `chown`, and `cp --archive` running as root treats that as fatal.
+`snapshot` now uses `--no-preserve=ownership`.
+
+Three more turned up while building the packages, before anything booted:
+
+- the unit's `ExecStart` carried a literal `~`, which systemd doesn't expand
+- the destination directory didn't exist, so the unit would have died with
+  226/NAMESPACE
+- the timer was never enabled
+
+That's six defects between "the proof passed" and "the backup works". The
+forge's proof still tests the command, not the unit, so this boot test is what
+catches that class of bug today.
