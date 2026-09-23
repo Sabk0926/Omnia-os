@@ -46,7 +46,7 @@ jobs:
       run:
         working-directory: distro/runtime
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # rust-toolchain.toml names the channel and components; rustup installs
       # them on first use. Shown here so the log says what ran.
@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # The image build needs a few GB of scratch space; the runner image
       # ships toolchains this job never uses.
@@ -131,7 +131,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # The ISO is named from distro/VERSION. A tag that disagrees would
       # publish omnia-v0.2.0 carrying a 0.1.0 image.

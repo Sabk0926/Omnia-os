@@ -901,8 +901,14 @@ fn the_generated_unit_is_valid_to_systemd_itself() {
         }
     }
 
+    // --man=no: verify otherwise runs `man` on every Documentation= page, and
+    // omni(1) ships in omnia-cli, which a test machine doesn't have installed.
+    // Whether the page exists is packaging's question; this asks whether
+    // systemd understands the unit. It failed on the first CI run, where the
+    // runner has a real man; this container's minimized stub exits 0.
     let output = std::process::Command::new("systemd-analyze")
         .arg("verify")
+        .arg("--man=no")
         .arg(unit_path.expect("a unit was generated"))
         .output()
         .expect("systemd-analyze runs");

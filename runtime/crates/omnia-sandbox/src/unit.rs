@@ -311,8 +311,11 @@ mod systemd_tests {
         let path = dir.join("omnia-test.service");
         std::fs::write(&path, unit).unwrap();
 
+        // --man=no: whether omni(1) is installed is packaging's question,
+        // not this one. Without it the answer depends on the test machine.
         let output = std::process::Command::new("systemd-analyze")
             .arg("verify")
+            .arg("--man=no")
             .arg(&path)
             .output()
             .expect("systemd-analyze runs");
