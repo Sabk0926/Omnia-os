@@ -55,9 +55,9 @@ Vetted building blocks the small model composes: `snapshot`, `schedule`, `encryp
 `sync`, `watch-path`, `notify`, `http-fetch`, `usb-bulk`, `i2c-read`, `spi-xfer`,
 `serial`, `framing`, `archive`, `verify-restore`.
 
-The 8 GB floor runs a 3-4B model at int4, around 2-2.5 GB resident. That's meaningfully
-better than the 1.5B the old 4 GB floor allowed: better at structured output, tool-call
-formatting and multi-step planning.
+The 8 GB floor runs Gemma 4 E2B at int4 (decision 22). That's meaningfully better than
+the 1.5B the old 4 GB floor allowed: better at structured output, tool-call formatting and
+multi-step planning.
 
 It still can't write a correct backup daemon, and neither can a 7B. That's why the parts
 library stays the primary path. Note what changed though: at 4 GB the library was forced
@@ -67,23 +67,38 @@ The library grows once, centrally, for everyone.
 
 ### Model tiers
 
-| Tier | Size | Where | Job |
-|---|---|---|---|
-| initramfs | 1.5B int4, ~1 GB | boot partition, opt-in | Boot-failure triage before the rootfs is up |
-| **orchestrator** | **3-4B int4, ~2-2.5 GB** | resident | **The floor. Everything the OS depends on must work here** |
-| desktop | 7B+ int4 | loaded on demand | Harder planning, rung 5 driver generation |
-| cloud | — | opt-in, off by default | Escalation when local can't |
+| Tier | Build | File | Where | Job |
+|---|---|---|---|---|
+| initramfs | **not pinned** — Gemma 4 has nothing this small | ~1 GB target | boot partition, opt-in | Boot-failure triage before the rootfs is up |
+| **orchestrator** | **`google/gemma-4-E2B-it-qat-q4_0-gguf`** | **3.35 GB** | resident | **The floor. Everything the OS depends on must work here** |
+| desktop | `google/gemma-4-E4B-it-qat-q4_0-gguf` | 5.15 GB | loaded on demand | Harder planning, rung 5 driver generation |
+| desktop, 16 GB+ | `google/gemma-4-12B-it-qat-q4_0-gguf` | 6.98 GB | loaded on demand | The same, on machines with room for it |
+| cloud | — | — | opt-in, off by default | Escalation when local can't |
 
-At 8 GB the orchestrator stays resident and a 7B can still be loaded transiently, which
-means the floor target can do its own escalation instead of always needing the builder
-box. That's the main practical gain over 4 GB.
+Only the language-model file ships. Each repo also carries an `mmproj` file (~1 GB for
+E2B and E4B), which holds the image and audio encoders. Omnia plans from text and never
+loads them, so they stay out of the image.
+
+**The pin blew the old memory budget, and that's written down rather than rounded
+away.** The tiers were sized for a 3-4B at ~2-2.5 GB resident. E2B's file is 3.35 GB.
+llama.cpp memory-maps the file, so resident memory depends on which pages are actually
+touched, and nobody has measured it on the floor board yet. Until someone does, plan
+around the file size. That measurement should become a retained test, like the realtime
+jitter test, and be re-run whenever the model changes.
+
+It also changes escalation on the floor board. An E2B resident at ~3.4 GB plus a 5.15 GB
+E4B comes to more than 8 GB, so an 8 GB machine can't hold both at once. It escalates
+by swapping — unload the orchestrator, load E4B, answer, swap back — or by going off the
+box to a builder or to cloud. The earlier claim that the floor board can keep its
+orchestrator resident and load a 7B beside it doesn't survive this pin. 16 GB machines
+can do both.
 
 ## Decisions
 
 | # | Decision | Why |
 |---|---|---|
 | 1 | Kernel notices, userspace reasons | No floating point in ring 0, no forked kernel, keeps stock Ubuntu kernel updates and Secure Boot |
-| 2 | 8 GB ARM64 board is the floor | If it doesn't work there it isn't in the design. Buys a 3-4B orchestrator and enough headroom to load a 7B transiently |
+| 2 | 8 GB ARM64 board is the floor | If it doesn't work there it isn't in the design. Buys a resident orchestrator (decision 22) with room for the OS and its capabilities beside it |
 | 3 | One deb source, two image builders | amd64 ISO for desktops, arm64 `.img` for boards, one rootfs recipe |
 | 4 | Autonomy as far as things can be undone, and set per profile | See decision 15 for the reversibility line, and 16 for why `server` defaults lower |
 | 5 | Rust userspace, C for module and BPF | Shell integration pays interpreter startup per keypress (~250ms on a Pi vs ~2ms). CPython is 55 MB in the initramfs vs ~3 MB. Python also can't read BPF ringbufs without a C shim |
@@ -103,6 +118,8 @@ box. That's the main practical gain over 4 GB.
 | 19 | `realtime` nodes keep a resident model where the hardware can isolate it | Affinity alone doesn't stop bandwidth and cache contention, but AMP, MPAM/RDT and NPUs do. The node proves its own timing rather than trusting a spec sheet |
 | 20 | Natural language lives in `command_not_found_handle`, interactive shells only | Real commands resolve first and are never touched. A typo in a script must still fail loudly |
 | 21 | One inbox, three renderers | Terminal, push to existing tools, then web UI. Same data model. The web UI goes last because it is an authenticated network surface on a box running an autonomous root daemon |
+| 22 | Gemma 4 for the local tiers: E2B orchestrator, E4B desktop | Apache-2.0 and ungated, so it ships inside an image with no download token and no use policy passed on to users. Google publishes quantization-aware-trained q4_0 GGUFs, which hold up better at int4 than quantizing afterwards. US origin keeps it clear of procurement rules that bar Chinese-origin models, whether or not the weights run locally. Chosen over Qwen3.5-4B (Chinese origin; stays a supported swap) and Phi-4-mini (a generation older). A tier is still a role, not a filename |
+| 23 | No hosted decision model for now, including TypeSafe's Jev | Jev is a closed API: no weights, no offline mode, 70-500 ms over the network. That breaks offline operation and sends user content off the machine. Its documented weak spots — counting, numeric precision, ordering dates — are exactly what autonomy triage runs on. Revisit if weights or an on-device runtime ship. The one plausible fit is a second opinion on whether the catalogue can satisfy an intent, and only in the opt-in cloud tier |
 
 ## Machine profiles
 
@@ -112,7 +129,7 @@ settings, so they collapse into one declared profile with individual overrides.
 
 | Profile | Autonomy | Latency | Resident model |
 |---|---|---|---|
-| `workstation` | full | interactive | orchestrator + 7B on demand |
+| `workstation` | full | interactive | orchestrator + desktop tier on demand |
 | `appliance` | full | standard | orchestrator |
 | `realtime` | full, capped to reflexes | realtime | **orchestrator, isolation-gated** |
 | `server` | **propose-only by default** | standard | orchestrator |
@@ -554,15 +571,22 @@ pipeline that already runs. If it doesn't, we find out in a week.
 
 ## Still open
 
-1. Which 3-4B and 1.5B GGUF builds to pin (orchestrator and initramfs tiers). Also whether
-   their licences allow shipping them in an image and redistributing a LoRA adapter
-   trained on them.
+1. The initramfs tier's model. Orchestrator and desktop are pinned to Gemma 4 (decision
+   22), whose Apache-2.0 licence permits shipping it in an image and redistributing a
+   LoRA adapter trained on it. Gemma 4 has nothing near 1 GB, though. Gemma 3 1B has an
+   official QAT build, but under the gated Gemma 3 licence, which is the friction
+   decision 22 was chosen to avoid. Two checks remain on the pin itself: measure E2B's
+   real resident memory on the floor board, and run `omni eval` against it once a model
+   server exists. The decision assumes it clears the frozen set.
 2. Whether escalation defaults to a big local model, a cloud API, or a builder box on the
-   LAN when more than one is available. 8 GB makes local escalation to a 7B genuinely
-   viable on the floor target, which it wasn't at 4 GB.
+   LAN when more than one is available. On an 8 GB board, local escalation now means
+   swapping the orchestrator out for E4B, not loading it alongside (see Model tiers).
+   Only 16 GB machines keep both resident.
 3. How much of the parts library ships in v1. This decides whether a board can build
    anything useful offline.
-4. What's in the frozen general-capability eval set, and who owns it. It's the only thing
-   between incremental learning and a model that quietly forgot its job.
+4. ~~What's in the frozen general-capability eval set, and who owns it.~~ Settled: the
+   set is `runtime/crates/omnia-forge/eval/cases.toml`, run with `omni eval` and frozen by
+   a checksum. It's owned through `.github/CODEOWNERS`, which only takes effect once
+   branch protection requires code-owner review.
 5. When off-box audit anchoring becomes necessary. It does the moment this runs on
    someone else's hardware.

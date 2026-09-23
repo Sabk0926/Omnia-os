@@ -154,10 +154,14 @@ Next: the driver ladder, then the autonomous daemon and the shell integration.
 
 ## Targets
 
-The floor is an 8 GB ARM64 board running a 3-4B model at int4, about 2-2.5 GB resident.
-If it doesn't work there, it isn't in the design. There's enough headroom left to load a
-7B transiently, so the floor target can handle its own escalation rather than always
-needing a bigger machine.
+The floor is an 8 GB ARM64 board running Gemma 4 E2B at int4 (a 3.35 GB file) as its
+resident model. If it doesn't work there, it isn't in the design. To escalate, the floor
+board swaps the resident model out for the larger Gemma 4 E4B, since both won't fit in
+8 GB at once. A 16 GB machine keeps both loaded. See "Model tiers" in
+`docs/DESIGN.md`.
+
+No hosted model is used. TypeSafe's Jev was considered and set aside for now: it's
+API-only, and Omnia has to work offline.
 
 Clears the floor: Pi 5 8GB, Orange Pi 5, Radxa Rock 5B, Jetson Orin Nano 8GB. Rules out
 Pi 4, Pi Zero and most cheap industrial boards.
