@@ -81,7 +81,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang linux-tools-generic dpkg-dev lintian \
+            clang libbpf-dev linux-tools-generic dpkg-dev lintian \
             mmdebstrap squashfs-tools xorriso mtools \
             grub-common grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 ovmf

@@ -51,6 +51,9 @@ if [ -z "${BPFTOOL:-}" ]; then
 fi
 [ -n "${BPFTOOL:-}" ] || die "no bpftool found; apt install linux-tools-generic"
 command -v clang >/dev/null || die "no clang; apt install clang"
+# The BPF programs include libbpf's helper headers. Only the headers: nothing
+# links against libbpf, and the image ships none (see DESIGN.md).
+[ -r /usr/include/bpf/bpf_helpers.h ] || die "no BPF helper headers; apt install libbpf-dev"
 command -v cargo >/dev/null || die "no cargo"
 
 mkdir -p "$OUT"
