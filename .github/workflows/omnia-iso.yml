@@ -1,0 +1,164 @@
+# Build Omnia OS, boot it, and publish the ISO.
+#
+# Three jobs:
+#
+#   runtime  fmt, clippy and the Rust test suite
+#   iso      build the packages and the live ISO, then boot it in QEMU on BIOS
+#            and UEFI and run the in-image self-test. The ISO is uploaded as an
+#            artifact of every run, so every green run has a downloadable image
+#   release  on a tag like omnia-v0.1.0, attach that ISO to a GitHub release
+#
+# An ISO is only published after it has booted and passed its self-test. That
+# is the point of running all of this in one pipeline: the image you download
+# is the one that was proven, not a rebuild of it.
+#
+# Only runs when something under distro/ changes. The rest of this repository
+# is a website, and a 20-minute image build on every copy edit would be waste.
+
+name: Omnia ISO
+
+on:
+  push:
+    branches: [main]
+    tags: ['omnia-v*']
+    paths:
+      - 'distro/**'
+      - '.github/workflows/omnia-iso.yml'
+  pull_request:
+    paths:
+      - 'distro/**'
+      - '.github/workflows/omnia-iso.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: omnia-iso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  runtime:
+    name: Rust checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: distro/runtime
+    steps:
+      - uses: actions/checkout@v4
+
+      # rust-toolchain.toml names the channel and components; rustup installs
+      # them on first use. Shown here so the log says what ran.
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+  iso:
+    name: Build and boot the ISO
+    needs: runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The image build needs a few GB of scratch space; the runner image
+      # ships toolchains this job never uses.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang linux-tools-generic dpkg-dev lintian \
+            mmdebstrap squashfs-tools xorriso mtools \
+            grub-common grub-pc-bin grub-efi-amd64-bin \
+            qemu-system-x86 ovmf
+
+      - name: Build the packages
+        working-directory: distro
+        run: packaging/build-debs.sh
+
+      - name: Build the ISO
+        working-directory: distro
+        run: sudo images/iso/build-iso.sh
+
+      # KVM is available on GitHub's Linux runners, so this takes minutes
+      # rather than the better part of an hour under emulation. run.sh falls
+      # back to TCG on its own if it isn't.
+      - name: Boot it and run the self-test
+        working-directory: distro
+        run: sudo tests/iso-boot/run.sh
+
+      - name: Upload the boot logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-logs
+          path: distro/tests/iso-boot/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload the ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnia-iso
+          path: |
+            distro/images/iso/out/*.iso
+            distro/images/iso/out/*.iso.sha256
+          if-no-files-found: error
+          # Already xz-compressed inside; compressing again only costs time.
+          compression-level: 0
+          retention-days: 30
+
+  release:
+    name: Publish the ISO
+    needs: iso
+    if: startsWith(github.ref, 'refs/tags/omnia-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ISO is named from distro/VERSION. A tag that disagrees would
+      # publish omnia-v0.2.0 carrying a 0.1.0 image.
+      - name: Check the tag matches distro/VERSION
+        run: |
+          version=$(cat distro/VERSION)
+          [ "$GITHUB_REF_NAME" = "omnia-v$version" ] || {
+            echo "tag $GITHUB_REF_NAME does not match distro/VERSION ($version)"
+            exit 1
+          }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: omnia-iso
+          path: iso
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" iso/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Omnia OS ${GITHUB_REF_NAME#omnia-v}" \
+            --prerelease \
+            --notes "Live ISO for amd64. Boots on BIOS and UEFI with Secure Boot off.
+
+          This exact image was booted in QEMU and passed its self-test before being published; the boot logs are on the workflow run.
+
+          Verify the download with: sha256sum -c omnia-*.iso.sha256
+          Write it to a USB stick with: sudo dd if=omnia-*.iso of=/dev/sdX bs=4M conv=fsync"
