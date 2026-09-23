@@ -18,6 +18,15 @@ pub struct Unit {
     pub description: String,
     pub kind: UnitKind,
     pub argv: Vec<String>,
+    /// Who the unit runs as. `None` is root.
+    ///
+    /// A capability that works on someone's files runs as them: it gets
+    /// exactly that user's access and no more. Root can't even do the job
+    /// without extra privilege -- a 0750 home is closed to a root with no
+    /// capabilities, and under PrivateUsers the user's files belong to nobody.
+    /// Units that must be root, like a driver writing to sysfs, leave this
+    /// unset.
+    pub user: Option<String>,
     pub permissions: Permissions,
 }
 
@@ -45,6 +54,10 @@ impl Unit {
 
         let _ = writeln!(out, "[Service]");
         let _ = writeln!(out, "Type=oneshot");
+        if let Some(user) = &self.user {
+            // Group defaults to the user's login group, which is right.
+            let _ = writeln!(out, "User={user}");
+        }
         let _ = writeln!(out, "ExecStart={}", quote_argv(&self.argv));
         let _ = writeln!(out);
 
@@ -323,6 +336,7 @@ mod systemd_tests {
             description: "A generated capability".into(),
             kind: UnitKind::OneShot,
             argv: vec!["/usr/bin/true".into()],
+            user: None,
             permissions: Permissions {
                 read_paths: vec!["/home/sam/Pictures".into()],
                 write_paths: vec!["/var/backups/pictures".into()],
@@ -388,6 +402,7 @@ mod device_tests {
             description: "Drive 1234:5678".into(),
             kind: UnitKind::OneShot,
             argv: vec!["/usr/lib/omnia/drivers/thing".into()],
+            user: None,
             permissions: Permissions {
                 read_paths: Vec::new(),
                 write_paths: Vec::new(),
@@ -500,6 +515,7 @@ mod tests {
                 "/home/sam/Pictures/".into(),
                 "/var/backups/pictures/".into(),
             ],
+            user: None,
             permissions: Permissions {
                 read_paths: read.iter().map(|s| s.to_string()).collect(),
                 write_paths: write.iter().map(|s| s.to_string()).collect(),
@@ -540,6 +556,37 @@ mod tests {
         );
         assert!(
             rendered.contains("ReadWritePaths=/var/backups/pictures"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_capability_runs_as_the_user_whose_files_it_touches() {
+        let mut service = unit(&["/home/sam/Pictures"], &["/var/backups/pictures"], false);
+        service.user = Some("sam".into());
+        let rendered = service.render_service();
+        assert!(rendered.lines().any(|l| l == "User=sam"), "{rendered}");
+        // Running as the user does not loosen anything else.
+        assert!(rendered.contains("PrivateUsers=yes"));
+        assert!(rendered.contains("CapabilityBoundingSet=\n"));
+    }
+
+    #[test]
+    fn what_a_capability_creates_is_private_to_whoever_it_runs_as() {
+        // Load-bearing, not tidy. `snapshot` deliberately doesn't preserve
+        // modes, so a backup's files get their source mode masked by this.
+        // Loosen it and a user's photos, private only because their home is
+        // 0750, become readable by everyone in /var/backups.
+        let rendered =
+            unit(&["/home/sam/Pictures"], &["/var/backups/pictures"], false).render_service();
+        assert!(rendered.lines().any(|l| l == "UMask=0077"), "{rendered}");
+    }
+
+    #[test]
+    fn a_unit_with_no_user_runs_as_root_and_says_nothing_about_it() {
+        let rendered = unit(&[], &["/var/cache/x"], false).render_service();
+        assert!(
+            !rendered.lines().any(|l| l.starts_with("User=")),
             "{rendered}"
         );
     }

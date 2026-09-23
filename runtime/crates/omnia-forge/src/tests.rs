@@ -68,6 +68,7 @@ fn asking_for_a_backup_builds_a_tested_installable_package() {
         planner: &planner,
         config: &config.settings.forge,
         home: Some("/home/tester".into()),
+        run_as: None,
         workdir: harness.workdir(),
     };
 
@@ -178,6 +179,111 @@ fn assert_shipped_unit_is_runnable(deb: &std::path::Path, unpacked: PathBuf) {
 }
 
 #[test]
+fn a_capability_asked_for_by_a_user_runs_as_that_user() {
+    if !dpkg_available() {
+        return;
+    }
+    let harness = Harness::new("owner");
+    let catalog = Catalog::builtin().unwrap();
+    let config = Config::builtin();
+    let mut registry = harness.registry();
+    let planner = StubPlanner;
+    let mut forge = Forge {
+        catalog: &catalog,
+        registry: &mut registry,
+        planner: &planner,
+        config: &config.settings.forge,
+        home: Some("/home/tester".into()),
+        run_as: Some("tester".into()),
+        workdir: harness.workdir(),
+    };
+
+    let Outcome::Built {
+        capability, deb, ..
+    } = forge.build("back up my photos every night").unwrap()
+    else {
+        panic!("expected a build");
+    };
+    // Named for its owner, so another user's backup is a different package.
+    assert_eq!(capability.name, "backup-pictures-tester");
+    assert_eq!(capability.package, "omnia-cap-backup-pictures-tester");
+    assert_eq!(capability.owner, "tester");
+
+    let unpacked = harness.workdir().join("unpacked-owner");
+    let status = std::process::Command::new("dpkg-deb")
+        .arg("--raw-extract")
+        .arg(&deb)
+        .arg(&unpacked)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let service = fs::read_to_string(
+        unpacked.join("lib/systemd/system/omnia-cap-backup-pictures-tester.service"),
+    )
+    .unwrap();
+    assert!(service.lines().any(|l| l == "User=tester"), "{service}");
+
+    // The package hands its destination to the owner, and refuses to take a
+    // directory that already holds someone else's files.
+    let postinst = fs::read_to_string(unpacked.join("DEBIAN/postinst")).unwrap();
+    assert!(
+        postinst.contains("chown 'tester': '/var/backups/pictures'"),
+        "{postinst}"
+    );
+    assert!(postinst.contains("refusing to hand it to"), "{postinst}");
+}
+
+#[test]
+fn a_user_name_that_would_need_escaping_is_refused_before_anything_is_built() {
+    // It ends up in a package name and in a maintainer script run as root.
+    let harness = Harness::new("badowner");
+    let catalog = Catalog::builtin().unwrap();
+    let config = Config::builtin();
+    let mut registry = harness.registry();
+    let planner = StubPlanner;
+    for owner in ["Sam", "sam; rm -rf /", "sam'", "", "1sam"] {
+        let mut forge = Forge {
+            catalog: &catalog,
+            registry: &mut registry,
+            planner: &planner,
+            config: &config.settings.forge,
+            home: Some("/home/tester".into()),
+            run_as: Some(owner.into()),
+            workdir: harness.workdir(),
+        };
+        let err = forge
+            .build("back up my photos every night")
+            .expect_err(owner);
+        assert!(err.to_string().contains("only names matching"), "{err}");
+    }
+    assert!(registry.is_empty(), "nothing was recorded");
+}
+
+#[test]
+fn a_path_with_a_quote_cannot_break_out_of_the_maintainer_script() {
+    // Directories can come from a model's plan, and postinst runs as root.
+    let scripts = package::capability_scripts(
+        "omnia-cap-x",
+        false,
+        &["/var/backups/it's; rm -rf /".to_string()],
+        "sam",
+    );
+    let postinst = &scripts[0].1;
+    assert!(
+        postinst.contains("chown 'sam': '/var/backups/it'\\''s; rm -rf /'"),
+        "{postinst}"
+    );
+    // And sh agrees it is one word: parse it without running anything.
+    let status = std::process::Command::new("sh")
+        .arg("-n")
+        .arg("-c")
+        .arg(postinst)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
 fn asking_twice_does_not_build_a_second_one() {
     if !dpkg_available() {
         return;
@@ -195,6 +301,7 @@ fn asking_twice_does_not_build_a_second_one() {
             planner: &planner,
             config: &config.settings.forge,
             home: Some("/home/tester".into()),
+            run_as: None,
             workdir: harness.workdir(),
         };
         forge.build("back up my photos every night").unwrap();
@@ -207,6 +314,7 @@ fn asking_twice_does_not_build_a_second_one() {
         planner: &planner,
         config: &config.settings.forge,
         home: Some("/home/tester".into()),
+        run_as: None,
         workdir: harness.workdir(),
     };
     let outcome = forge.build("backup the photos nightly please").unwrap();
@@ -254,6 +362,7 @@ fn a_capability_that_cannot_be_proven_is_never_installed() {
         planner: &planner,
         config: &config.settings.forge,
         home: Some("/home/tester".into()),
+        run_as: None,
         workdir: harness.workdir(),
     };
 
@@ -301,6 +410,7 @@ fn a_plan_aimed_at_secrets_is_refused_before_anything_is_built() {
         planner: &planner,
         config: &config.settings.forge,
         home: Some("/home/tester".into()),
+        run_as: None,
         workdir: harness.workdir(),
     };
 
@@ -362,6 +472,7 @@ fn rejections_are_fed_back_so_a_retry_can_correct() {
         planner: &planner,
         config: &config.settings.forge,
         home: Some("/home/tester".into()),
+        run_as: None,
         workdir: harness.workdir(),
     };
 
@@ -389,11 +500,11 @@ fn the_capability_name_comes_from_the_plan_not_the_wording() {
         .unwrap();
 
     assert_eq!(
-        capability_name("back up my photos", &steps),
+        capability_name("back up my photos", &steps, "root"),
         "backup-pictures"
     );
     assert_eq!(
-        capability_name("please backup the photos nightly", &steps),
+        capability_name("please backup the photos nightly", &steps, "root"),
         "backup-pictures",
         "different wording, same name"
     );

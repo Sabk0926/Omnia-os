@@ -87,6 +87,7 @@ pub fn capability_detail(capability: &Capability) -> String {
             }
         ),
     );
+    field(&mut out, "runs as", &capability.owner);
     field(&mut out, "reaches", &reach(&capability.permissions));
     field(&mut out, "package", &capability.package);
 

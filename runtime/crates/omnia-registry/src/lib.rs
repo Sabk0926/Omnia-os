@@ -158,9 +158,18 @@ impl Registry {
     }
 
     /// The reliable dedup check. Run after planning, before building.
-    pub fn find(&self, steps: &[ResolvedStep]) -> Option<Match> {
+    ///
+    /// Identical means the same plan *for the same owner*. "Back up ~/Pictures"
+    /// resolves to the same steps whoever asks, but sam's backup and alice's
+    /// are different capabilities running as different users, and telling
+    /// alice she already has sam's would leave her with no backup at all.
+    pub fn find(&self, steps: &[ResolvedStep], owner: &str) -> Option<Match> {
         let fingerprint = record::fingerprint(steps);
-        if let Some(existing) = self.entries.values().find(|c| c.fingerprint == fingerprint) {
+        if let Some(existing) = self
+            .entries
+            .values()
+            .find(|c| c.fingerprint == fingerprint && c.owner == owner)
+        {
             return Some(Match::Identical(existing.clone()));
         }
         let shape = record::shape(steps);

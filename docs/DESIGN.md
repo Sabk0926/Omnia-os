@@ -120,6 +120,7 @@ can do both.
 | 21 | One inbox, three renderers | Terminal, push to existing tools, then web UI. Same data model. The web UI goes last because it is an authenticated network surface on a box running an autonomous root daemon |
 | 22 | Gemma 4 for the local tiers: E2B orchestrator, E4B desktop | Apache-2.0 and ungated, so it ships inside an image with no download token and no use policy passed on to users. Google publishes quantization-aware-trained q4_0 GGUFs, which hold up better at int4 than quantizing afterwards. US origin keeps it clear of procurement rules that bar Chinese-origin models, whether or not the weights run locally. Chosen over Qwen3.5-4B (Chinese origin; stays a supported swap) and Phi-4-mini (a generation older). A tier is still a role, not a filename |
 | 23 | No hosted decision model for now, including TypeSafe's Jev | Jev is a closed API: no weights, no offline mode, 70-500 ms over the network. That breaks offline operation and sends user content off the machine. Its documented weak spots — counting, numeric precision, ordering dates — are exactly what autonomy triage runs on. Revisit if weights or an on-device runtime ship. The one plausible fit is a second opinion on whether the catalogue can satisfy an intent, and only in the opt-in cloud tier |
+| 24 | A capability runs as the user who asked for it | A backup of someone's photos should have exactly their access. Root with no capabilities can't enter a 0750 home, and giving root more would widen every unit to reach one user's files. Asking still needs root, since it installs a system package, so `sudo omni ask` builds for the person who ran sudo. `SUDO_USER` is trusted only when omni really is root, and the home comes from the user database, because sudo sets `$HOME` to root's. The package hands its destination to the user, mode 0700, and refuses to take one that already holds someone else's files. Capabilities are named and deduplicated per user, so two users' backups never collide in dpkg or in the registry |
 
 ## Machine profiles
 
@@ -593,25 +594,8 @@ pipeline that already runs. If it doesn't, we find out in a week.
    branch protection requires code-owner review.
 5. When off-box audit anchoring becomes necessary. It does the moment this runs on
    someone else's hardware.
-6. **Whose privileges a capability runs with.** Today every capability is a system unit
-   running as root, with an empty capability set and `PrivateUsers=yes`. That's proven to
-   work when root backs up root's own files: the live image's self-test does exactly
-   that. It doesn't cover the case the product is for, which is an ordinary user backing
-   up their own files:
-   - `omni ask` as that user fails outright: the build area under `/var/lib/omnia` is
-     root's. (Verified.)
-   - `sudo omni ask` builds the wrong thing. Ubuntu's sudo sets `HOME` to root's, so
-     `~/Pictures` becomes `/root/Pictures`.
-   - If a unit were built for `/home/sam/Pictures`, root without `CAP_DAC_READ_SEARCH`
-     couldn't enter a 0750 home, and under `PrivateUsers` sam's files belong to nobody.
-     (Read from the unit, not yet tested.)
-
-   Two ways out. Run each capability as the user whose files it touches (`User=`), which
-   is least privilege and needs the package to hand that user its destination directory.
-   Or keep root and grant exactly `CAP_DAC_READ_SEARCH`, derived from the parts like any
-   other permission. The first is the better default. Either way the requester and the
-   builder have to be separated, which is what `omniad` was always for. The self-test
-   should gain a non-root case once this is decided.
+6. ~~Whose privileges a capability runs with.~~ Settled by decision 24: as the user who
+   asked.
 7. **The proof tests the command, not the unit.** It runs a capability's argv in a
    scratch directory with no sandbox, so it can't see anything the unit adds: `~` it
    can't expand, a destination it can't write, a syscall it denies. All three shipped

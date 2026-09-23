@@ -65,11 +65,25 @@ pub struct Forge<'a> {
     pub planner: &'a dyn Planner,
     pub config: &'a ForgeConfig,
     pub home: Option<String>,
+    /// The user the capability will run as: whoever asked for it. `None` is
+    /// root. `home` must be this user's home, since that is what `~` in the
+    /// plan means.
+    pub run_as: Option<String>,
     pub workdir: std::path::PathBuf,
 }
 
 impl Forge<'_> {
     pub fn build(&mut self, intent: &str) -> Result<Outcome, ForgeError> {
+        let owner = self.owner();
+        // Checked before anything is planned: the name ends up in a package
+        // name and in a maintainer script that runs as root.
+        if !package::valid_owner(&owner) {
+            return Err(ForgeError::Sandbox(format!(
+                "cannot build a capability for user '{owner}': only names matching \
+                 [a-z_][a-z0-9_-]* are supported"
+            )));
+        }
+
         let mut rejections: Vec<String> = Vec::new();
         let mut feedback: Option<String> = None;
 
@@ -105,7 +119,7 @@ impl Forge<'_> {
             // --- step 1: do we already have it? ---
             // After planning, because the fingerprint is what makes this
             // reliable across differently-worded requests.
-            if let Some(Match::Identical(existing)) = self.registry.find(&steps) {
+            if let Some(Match::Identical(existing)) = self.registry.find(&steps, &owner) {
                 return Ok(Outcome::AlreadyHave(Box::new(existing)));
             }
 
@@ -155,7 +169,7 @@ impl Forge<'_> {
             }
 
             // --- step 5: declare it ---
-            let name = capability_name(intent, &steps);
+            let name = capability_name(intent, &steps, &owner);
 
             // The command gets the same `~` expansion the permissions did. A
             // system unit has no home directory to expand against -- systemd
@@ -186,6 +200,7 @@ impl Forge<'_> {
                     UnitKind::OneShot
                 },
                 argv,
+                user: self.run_as.clone(),
                 permissions: permissions.clone(),
             };
 
@@ -201,6 +216,7 @@ impl Forge<'_> {
                 permissions,
                 steps: steps.clone(),
                 package: format!("omnia-cap-{name}"),
+                owner: owner.clone(),
                 installed_at: omnia_registry::now_epoch_seconds(),
                 provenance: Provenance {
                     intent: intent.to_string(),
@@ -233,6 +249,10 @@ impl Forge<'_> {
         Ok(Outcome::Refused {
             attempts: rejections,
         })
+    }
+
+    fn owner(&self) -> String {
+        self.run_as.clone().unwrap_or_else(|| "root".into())
     }
 
     fn missing_binaries(&self, steps: &[ResolvedStep]) -> Option<String> {
@@ -274,17 +294,20 @@ impl Forge<'_> {
             ),
         ];
 
-        let mut scripts = Vec::new();
+        let mut timer = false;
         if let Some(at) = steps
             .iter()
             .find(|s| s.part == "schedule")
             .and_then(|s| s.args.get("at"))
         {
-            if let Some(timer) = unit.render_timer(&format!("*-*-* {at}:00")) {
-                files.push((format!("/lib/systemd/system/{}.timer", unit.name), timer));
-                scripts = package::timer_scripts(&unit.name);
+            if let Some(rendered) = unit.render_timer(&format!("*-*-* {at}:00")) {
+                files.push((format!("/lib/systemd/system/{}.timer", unit.name), rendered));
+                timer = true;
             }
         }
+
+        let directories = owned_directories(&unit.permissions);
+        let scripts = package::capability_scripts(&unit.name, timer, &directories, &self.owner());
 
         PackageSpec {
             name: unit.name.clone(),
@@ -292,7 +315,7 @@ impl Forge<'_> {
             description: unit.description.clone(),
             files,
             executable: Vec::new(),
-            directories: owned_directories(&unit.permissions),
+            directories,
             scripts,
         }
         .build(&self.workdir)
@@ -317,7 +340,13 @@ fn owned_directories(permissions: &omnia_parts::Permissions) -> Vec<String> {
 ///
 /// Derived from the plan rather than the wording, so the same capability gets
 /// the same name however it was asked for.
-fn capability_name(intent: &str, steps: &[ResolvedStep]) -> String {
+///
+/// Named for its owner too, unless that is root. Two users' backups of their
+/// own ~/Pictures are different capabilities; with one name, dpkg would treat
+/// the second as an upgrade of the first and replace it. `_` becomes `.`,
+/// which package names allow and valid owner names can't contain, so the
+/// mapping never merges two users.
+fn capability_name(intent: &str, steps: &[ResolvedStep], owner: &str) -> String {
     let target = steps
         .iter()
         .find(|s| s.part == "snapshot")
@@ -337,7 +366,12 @@ fn capability_name(intent: &str, steps: &[ResolvedStep]) -> String {
     } else {
         "manage"
     };
-    format!("{verb}-{}", slug(&target))
+    let base = format!("{verb}-{}", slug(&target));
+    if owner == "root" {
+        base
+    } else {
+        format!("{base}-{}", owner.replace('_', "."))
+    }
 }
 
 fn slug(text: &str) -> String {

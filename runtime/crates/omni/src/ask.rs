@@ -13,7 +13,7 @@ use omnia_forge::{Forge, ModelPlanner, Outcome, Planner, StubPlanner};
 use omnia_model::{ModelClient, Tier};
 
 use crate::args::{Ask, Install, PlannerChoice};
-use crate::context::Context;
+use crate::context::{effective_uid, Context};
 use crate::render;
 
 pub fn run(ask: &Ask, context: &mut Context, json: bool) -> Result<i32> {
@@ -22,8 +22,16 @@ pub fn run(ask: &Ask, context: &mut Context, json: bool) -> Result<i32> {
     // A cheap text hint before spending a planning call. Deliberately advisory:
     // the fingerprint check inside the forge is what actually prevents
     // duplicates, and it needs a plan first.
+    let owner = context.run_as.clone().unwrap_or_else(|| "root".into());
     if !json {
-        for existing in context.registry.similar_intents(&ask.intent) {
+        // Only this requester's capabilities: another user's backup is not one
+        // this person already has.
+        for existing in context
+            .registry
+            .similar_intents(&ask.intent)
+            .into_iter()
+            .filter(|c| c.owner == owner)
+        {
             eprintln!(
                 "note: this machine already has '{}' — {}",
                 existing.name, existing.intent
@@ -32,8 +40,20 @@ pub fn run(ask: &Ask, context: &mut Context, json: bool) -> Result<i32> {
     }
 
     let workdir = context.build_dir();
-    std::fs::create_dir_all(&workdir)
-        .map_err(|e| Error::io(format!("cannot create {}", workdir.display()), e))?;
+    std::fs::create_dir_all(&workdir).map_err(|e| {
+        // The common case, and a raw EACCES explains nothing: an ordinary
+        // user typing `omni ask`.
+        if e.kind() == std::io::ErrorKind::PermissionDenied && effective_uid() != 0 {
+            Error::config_detail(
+                format!("cannot create {}: permission denied", workdir.display()),
+                "building a capability changes this machine, so it needs root: \
+                 sudo omni ask ... It still runs as you, not as root."
+                    .to_string(),
+            )
+        } else {
+            Error::io(format!("cannot create {}", workdir.display()), e)
+        }
+    })?;
 
     let forge_config = context.config.settings.forge.clone();
     let home = context.home.clone();
@@ -45,6 +65,7 @@ pub fn run(ask: &Ask, context: &mut Context, json: bool) -> Result<i32> {
             planner: planner.as_ref(),
             config: &forge_config,
             home,
+            run_as: context.run_as.clone(),
             workdir: workdir.clone(),
         };
         forge
@@ -239,15 +260,6 @@ fn install(deb: &Path, choice: Install) -> Result<Installed> {
     ))
 }
 
-/// One call, no arguments, infallible — the same reason `omnia-core::paths`
-/// declares `getuid` itself rather than pulling in libc.
-fn effective_uid() -> u32 {
-    extern "C" {
-        fn geteuid() -> u32;
-    }
-    unsafe { geteuid() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +341,7 @@ mod tests {
                 .unwrap(),
             installed_parts: 0,
             home: Some("/home/test".into()),
+            run_as: None,
         }
     }
 }

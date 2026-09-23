@@ -45,9 +45,21 @@ pub struct Capability {
     /// through this registry -- the package manager is the source of truth for
     /// what is on disk.
     pub package: String,
+    /// The user the capability runs as: whoever asked for it. Its unit carries
+    /// `User=` this, so it reaches that user's files with that user's rights
+    /// and nobody else's.
+    ///
+    /// Records written before capabilities ran as their requester have no
+    /// owner field; they ran as root, which is what the default says.
+    #[serde(default = "root")]
+    pub owner: String,
     pub installed_at: u64,
     pub provenance: Provenance,
     pub test: TestOutcome,
+}
+
+fn root() -> String {
+    "root".into()
 }
 
 impl Capability {

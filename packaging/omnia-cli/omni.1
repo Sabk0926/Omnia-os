@@ -27,6 +27,14 @@ The result is proven before anything is kept \(em for a backup, a file must
 restore byte for byte \(em and only then packaged and installed. Removing the
 package removes the capability.
 .PP
+Building a capability installs a system package, so
+.B ask
+needs root: run it as
+.BR "sudo omni ask" .
+The capability still runs as the person who ran
+.BR sudo ,
+over their own home directory, and nobody else's.
+.PP
 Several words with no recognised subcommand are treated as a request, so
 .B ask
 may be left out. A single unrecognised word is treated as a mistyped
@@ -142,7 +150,7 @@ Capabilities this machine has built. Each unit's sandboxing is rendered from
 the permissions its parts declared.
 .SH EXAMPLES
 .EX
-omni back up my photos every night
+sudo omni back up my photos every night
 omni capabilities
 omni show backup\-pictures
 sudo apt remove omnia\-cap\-backup\-pictures

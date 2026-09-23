@@ -8,6 +8,17 @@ images/iso/build-iso.sh          # the live ISO      -> images/iso/out/
 tests/iso-boot/run.sh            # boot it in QEMU and run the self-test
 ```
 
+## Or let GitHub build it
+
+`.github/workflows/omnia-iso.yml` runs all three steps on every push to `distro/`,
+using KVM so the boot test takes minutes. Each green run uploads the ISO as an artifact
+named `omnia-iso`, downloadable from the run's page for 30 days. Pushing a tag like
+`omnia-v0.1.0` also attaches the ISO to a GitHub release. The tag must match
+`distro/VERSION`.
+
+Either way, the image you download is the one that booted and passed its self-test,
+not a rebuild of it.
+
 ## What you need
 
 ```bash
@@ -101,6 +112,10 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `asking_again_builds_nothing` | asking twice doesn't build a second one |
 | `remove_leaves_it_clean` | `apt remove` takes the units and enablement away and leaves the backups |
 | `reasking_after_remove_rebuilds` | after removal, the machine no longer claims to have it |
+| `refuses_someone_elses_directory` | an ordinary user's install refuses to take over a directory holding root's backups |
+| `user_builds_and_installs` | `sudo omni ask`, typed by an ordinary user in their own login shell, builds a capability for *them* |
+| `user_unit_runs_as_the_user` | its unit has `User=` that user and reads their home, even though sudo gave omni root's `$HOME` |
+| `user_unit_really_backs_up` | a 0600 file in their 0750 home is copied as them into a 0700 directory they own |
 
 ### What it found
 
@@ -128,3 +143,12 @@ Three more turned up while building the packages, before anything booted:
 That's six defects between "the proof passed" and "the backup works". The
 forge's proof still tests the command, not the unit, so this boot test is what
 catches that class of bug today.
+
+Adding the ordinary-user case (decision 24) found a seventh, and it was a
+privacy leak. `cp --archive src/. dest/` copies the source directory's mode
+onto the destination on every run. `~/Pictures` is 0755 and photos are 0644,
+private only because the home above them is 0750. So after one backup, anyone on
+the machine could read them in `/var/backups`. The package had made the
+directory 0700; the first run reset it to 0755. `snapshot` no longer preserves
+modes, so every file gets its source mode masked by the unit's `UMask=0077`.
+The self-test now asserts the backup is 700/600.

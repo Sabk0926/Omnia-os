@@ -175,8 +175,9 @@ mod tests {
             steps[0].argv,
             vec![
                 "cp",
-                "--archive",
-                "--no-preserve=ownership",
+                "--recursive",
+                "--no-dereference",
+                "--preserve=timestamps,links",
                 "--force",
                 "~/Pictures/.",
                 "/var/backups/pictures/"
@@ -286,8 +287,8 @@ mod tests {
         );
         assert_eq!(
             steps[0].argv.len(),
-            6,
-            "still six argv elements, not a shell line"
+            7,
+            "still seven argv elements, not a shell line"
         );
     }
 
