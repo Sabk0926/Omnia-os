@@ -1,6 +1,6 @@
 name = "snapshot"
 summary = "Copy a directory tree to a destination, preserving permissions and times. Additive: files deleted from the source stay in the copy."
-version = "1.0"
+version = "1.1"
 
 # Binaries this part needs. Checked before a plan is accepted, so a capability
 # that could not run is refused at build time rather than failing at 03:00.
@@ -31,5 +31,12 @@ network = false
 # argv, never a shell string. Arguments are substituted as whole elements, so
 # there is no shell to inject into. "{source}/." copies the contents rather
 # than nesting the directory inside itself on a second run.
+#
+# --no-preserve=ownership (1.1): every generated unit denies the @privileged
+# syscall group, which includes chown, and cp running as root treats a failed
+# chown as fatal. With plain --archive the unit exited 1 on every run -- found
+# by running one on a booted image, since the proof runs cp outside the
+# sandbox and never saw it. Ownership was never in this part's contract (see
+# the summary); permissions and times still are.
 [exec]
-argv = ["cp", "--archive", "--force", "{source}/.", "{destination}/"]
+argv = ["cp", "--archive", "--no-preserve=ownership", "--force", "{source}/.", "{destination}/"]

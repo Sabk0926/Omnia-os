@@ -53,8 +53,21 @@ impl Unit {
         // write paths are punched back in explicitly below.
         let _ = writeln!(out, "ProtectSystem=strict");
         let _ = writeln!(out, "ProtectHome={}", self.protect_home());
-        if !self.permissions.read_paths.is_empty() {
-            let _ = writeln!(out, "ReadOnlyPaths={}", join(&self.permissions.read_paths));
+        // A path that is written is also read, and must be listed only as
+        // read-write. Listed as both, systemd applies read-only and the
+        // capability fails every run with EROFS on its own destination -- which
+        // is what a booted image showed: verify-restore reads the backup
+        // directory that snapshot writes, so the union of the two parts named
+        // it twice.
+        let read_only: Vec<String> = self
+            .permissions
+            .read_paths
+            .iter()
+            .filter(|path| !self.permissions.write_paths.contains(path))
+            .cloned()
+            .collect();
+        if !read_only.is_empty() {
+            let _ = writeln!(out, "ReadOnlyPaths={}", join(&read_only));
         }
         if !self.permissions.write_paths.is_empty() {
             let _ = writeln!(
@@ -529,6 +542,27 @@ mod tests {
             rendered.contains("ReadWritePaths=/var/backups/pictures"),
             "{rendered}"
         );
+    }
+
+    #[test]
+    fn a_path_that_is_written_is_never_also_listed_read_only() {
+        // Found by running a generated unit on a booted image: the backup
+        // destination was in both lists, systemd applied read-only, and cp
+        // failed with EROFS on the directory it existed to write.
+        let rendered = unit(
+            &["/var/backups/pictures", "/home/sam/Pictures"],
+            &["/var/backups/pictures"],
+            false,
+        )
+        .render_service();
+        let read_only = rendered
+            .lines()
+            .find(|l| l.starts_with("ReadOnlyPaths="))
+            .expect("the source is still read-only");
+        assert_eq!(read_only, "ReadOnlyPaths=/home/sam/Pictures");
+        assert!(rendered
+            .lines()
+            .any(|l| l == "ReadWritePaths=/var/backups/pictures"));
     }
 
     #[test]

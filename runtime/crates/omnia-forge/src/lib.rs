@@ -156,6 +156,27 @@ impl Forge<'_> {
 
             // --- step 5: declare it ---
             let name = capability_name(intent, &steps);
+
+            // The command gets the same `~` expansion the permissions did. A
+            // system unit has no home directory to expand against -- systemd
+            // does not interpret `~` in ExecStart at all -- so an argv carrying
+            // `~/Pictures/.` into the unit makes `cp` look for a directory
+            // literally named `~` under `/`, and every run fails. The proof
+            // never saw this, because it rewrites paths into scratch before
+            // running anything.
+            let argv = steps
+                .iter()
+                .find(|s| !s.argv.is_empty())
+                .map(|s| {
+                    s.argv
+                        .iter()
+                        .map(|arg| omnia_sandbox::expand_home(arg, self.home.as_deref()))
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()
+                .map_err(|e| ForgeError::Sandbox(e.to_string()))?
+                .unwrap_or_default();
+
             let unit = Unit {
                 name: format!("omnia-cap-{name}"),
                 description: summarise(intent),
@@ -164,11 +185,7 @@ impl Forge<'_> {
                 } else {
                     UnitKind::OneShot
                 },
-                argv: steps
-                    .iter()
-                    .find(|s| !s.argv.is_empty())
-                    .map(|s| s.argv.clone())
-                    .unwrap_or_default(),
+                argv,
                 permissions: permissions.clone(),
             };
 
@@ -257,6 +274,7 @@ impl Forge<'_> {
             ),
         ];
 
+        let mut scripts = Vec::new();
         if let Some(at) = steps
             .iter()
             .find(|s| s.part == "schedule")
@@ -264,6 +282,7 @@ impl Forge<'_> {
         {
             if let Some(timer) = unit.render_timer(&format!("*-*-* {at}:00")) {
                 files.push((format!("/lib/systemd/system/{}.timer", unit.name), timer));
+                scripts = package::timer_scripts(&unit.name);
             }
         }
 
@@ -273,9 +292,25 @@ impl Forge<'_> {
             description: unit.description.clone(),
             files,
             executable: Vec::new(),
+            directories: owned_directories(&unit.permissions),
+            scripts,
         }
         .build(&self.workdir)
     }
+}
+
+/// The write targets the package should create and own.
+///
+/// Only those outside home directories. A user's own directories already exist
+/// and belong to them; a package owning a path under /home would mean `apt
+/// remove` deleting it whenever it happened to be empty.
+fn owned_directories(permissions: &omnia_parts::Permissions) -> Vec<String> {
+    permissions
+        .write_paths
+        .iter()
+        .filter(|path| !(path.starts_with("/home/") || path.starts_with("/root/")))
+        .cloned()
+        .collect()
 }
 
 /// A stable, readable package name derived from what the capability does.

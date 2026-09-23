@@ -18,6 +18,16 @@ pub struct PackageSpec {
     pub files: Vec<(String, String)>,
     /// Files that must be executable.
     pub executable: Vec<String>,
+    /// Empty directories the package owns, created on install.
+    ///
+    /// A unit's `ReadWritePaths=` must exist when the unit starts, or systemd
+    /// refuses to set up its mount namespace and the run fails with status
+    /// 226/NAMESPACE -- before the command is even attempted. The package is
+    /// the right owner: `apt remove` then takes the directory away with it
+    /// when it is empty, and leaves it (with the user's backups) when it isn't.
+    pub directories: Vec<String>,
+    /// Maintainer scripts, as (name, contents): `postinst`, `prerm`, `postrm`.
+    pub scripts: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -65,7 +75,19 @@ impl PackageSpec {
             }
         }
 
+        for directory in &self.directories {
+            fs::create_dir_all(root.join(directory.trim_start_matches('/')))?;
+        }
+
         fs::write(root.join("DEBIAN/control"), self.control())?;
+
+        for (name, contents) in &self.scripts {
+            let target = root.join("DEBIAN").join(name);
+            fs::write(&target, contents)?;
+            // dpkg refuses a package whose maintainer scripts are not
+            // executable, so this is not optional.
+            set_executable(&target)?;
+        }
 
         let output = Command::new("dpkg-deb")
             .args(["--root-owner-group", "--build"])
@@ -117,6 +139,61 @@ impl PackageSpec {
     }
 }
 
+/// Maintainer scripts for a capability that runs on a timer.
+///
+/// Without these, installing the package puts a timer on disk that nothing
+/// ever starts, and "back up my photos every night" backs up nothing, ever.
+///
+/// Removal is a full purge of the enablement state rather than the usual
+/// Debian mask-on-remove. Masking exists to remember an admin's choice across
+/// a remove and reinstall of a package with conffiles; a capability has none,
+/// and a leftover mask symlink in /etc is exactly the residue `apt remove` is
+/// promised not to leave.
+///
+/// `/run/systemd/system` is the standard test for "is systemd running here".
+/// Inside an image build's chroot it isn't, and enabling (which only writes
+/// symlinks) must still happen there while starting must not.
+pub fn timer_scripts(unit: &str) -> Vec<(String, String)> {
+    let timer = format!("{unit}.timer");
+    let service = format!("{unit}.service");
+    vec![
+        (
+            "postinst".into(),
+            format!(
+                "#!/bin/sh\nset -e\n\
+                 if [ \"$1\" = \"configure\" ]; then\n\
+                 \tdeb-systemd-helper enable {timer} >/dev/null\n\
+                 \tif [ -d /run/systemd/system ]; then\n\
+                 \t\tsystemctl daemon-reload\n\
+                 \t\tdeb-systemd-invoke start {timer} >/dev/null\n\
+                 \tfi\n\
+                 fi\n"
+            ),
+        ),
+        (
+            "prerm".into(),
+            format!(
+                "#!/bin/sh\nset -e\n\
+                 if [ -d /run/systemd/system ]; then\n\
+                 \tdeb-systemd-invoke stop {timer} {service} >/dev/null || true\n\
+                 fi\n"
+            ),
+        ),
+        (
+            "postrm".into(),
+            format!(
+                "#!/bin/sh\nset -e\n\
+                 if [ \"$1\" = \"remove\" ] || [ \"$1\" = \"purge\" ]; then\n\
+                 \tdeb-systemd-helper purge {timer} >/dev/null || true\n\
+                 \tif [ -d /run/systemd/system ]; then\n\
+                 \t\tsystemctl daemon-reload || true\n\
+                 \tfi\n\
+                 fi\n"
+            ),
+        ),
+    ]
+}
+
 fn set_executable(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut permissions = fs::metadata(path)?.permissions();
@@ -149,6 +226,8 @@ mod tests {
                 ),
             ],
             executable: vec!["/usr/share/omnia/capabilities/backup-pictures/test.sh".into()],
+            directories: vec!["/var/backups/pictures".into()],
+            scripts: timer_scripts("omnia-cap-backup-pictures"),
         };
 
         let deb = match spec.build(&workdir) {
@@ -172,6 +251,27 @@ mod tests {
             listing.contains("omnia-cap-backup-pictures.service"),
             "{listing}"
         );
+        // The destination ships as a directory, so the unit's ReadWritePaths
+        // exists on the very first run.
+        assert!(listing.contains("./var/backups/pictures/"), "{listing}");
+
+        // The timer is enabled by the package, not left on disk inert.
+        let control = workdir.join("control");
+        let _ = fs::remove_dir_all(&control);
+        let status = Command::new("dpkg-deb")
+            .arg("--control")
+            .arg(&deb)
+            .arg(&control)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let postinst = fs::read_to_string(control.join("postinst")).unwrap();
+        assert!(
+            postinst.contains("deb-systemd-helper enable omnia-cap-backup-pictures.timer"),
+            "{postinst}"
+        );
+        let postrm = fs::read_to_string(control.join("postrm")).unwrap();
+        assert!(postrm.contains("deb-systemd-helper purge"), "{postrm}");
 
         let info = Command::new("dpkg-deb")
             .arg("--field")

@@ -35,12 +35,21 @@ impl Context {
         })?;
 
         let registry_dir = paths::registry_dir();
-        let registry = Registry::open(&registry_dir).map_err(|e| {
+        let mut registry = Registry::open(&registry_dir).map_err(|e| {
             Error::config(format!(
                 "cannot read what this machine knows, at {}: {e}",
                 registry_dir.display()
             ))
         })?;
+        // dpkg, not the registry, knows what is installed. Without this a
+        // capability removed with apt is still listed, and asking for it again
+        // is answered "already have" and builds nothing.
+        for name in registry.forget_uninstalled(package_installed) {
+            omnia_core::debug!(
+                "registry",
+                "'{name}' was built here but its package is not installed; ignoring it"
+            );
+        }
 
         Ok(Context {
             config,
@@ -75,6 +84,19 @@ impl Context {
         }
         facts.join("\n")
     }
+}
+
+/// Is this package installed, according to dpkg?
+///
+/// `None` when dpkg cannot be asked at all, which is a development machine,
+/// not evidence of removal. A package dpkg has never heard of is `Some(false)`;
+/// so is one that is removed but not purged (`rc`), or half-configured.
+fn package_installed(package: &str) -> Option<bool> {
+    let output = std::process::Command::new("dpkg-query")
+        .args(["--show", "--showformat=${db:Status-Abbrev}", package])
+        .output()
+        .ok()?;
+    Some(output.status.success() && output.stdout.starts_with(b"ii"))
 }
 
 /// `PRETTY_NAME` from /etc/os-release, unquoted.

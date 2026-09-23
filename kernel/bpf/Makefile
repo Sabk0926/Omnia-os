@@ -21,9 +21,17 @@ all: vmlinux.h $(OBJS)
 vmlinux.h:
 	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
 
+# Compile, then link through bpftool, which finalises the object the way libbpf
+# expects. The link writes to a separate file: `gen object $@ $@` opens its
+# output for writing before reading its input, truncating the object to zero
+# bytes. That line used to end in `2>/dev/null || true`, so every object this
+# Makefile produced was empty and nothing said so until one failed to load on a
+# booted image. Errors now stop the build.
 %.bpf.o: %.bpf.c omnia_bpf.h vmlinux.h
-	$(CLANG) $(CFLAGS) -c $< -o $@
-	@$(BPFTOOL) gen object $@ $@ 2>/dev/null || true
+	$(CLANG) $(CFLAGS) -c $< -o $@.unlinked
+	$(BPFTOOL) gen object $@ $@.unlinked
+	rm -f $@.unlinked
+	@test -s $@ || { echo "$@ is empty" >&2; exit 1; }
 
 verify: $(OBJS)
 	@for obj in $(OBJS); do \

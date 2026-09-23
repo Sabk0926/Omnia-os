@@ -48,6 +48,64 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 #[test]
+fn a_removed_package_is_no_longer_something_the_machine_has() {
+    // After `apt remove`, asking again must build again. With a stale record
+    // the fingerprint matched and the answer was "already have".
+    let dir = scratch("forget");
+    let mut registry = Registry::open(&dir).unwrap();
+    let steps = backup_steps("~/Pictures", "/var/backups/pictures");
+    registry
+        .insert(capability(
+            "backup-pictures",
+            "back up my photos",
+            steps.clone(),
+        ))
+        .unwrap();
+    registry
+        .insert(capability(
+            "backup-documents",
+            "back up my documents",
+            backup_steps("~/Documents", "/var/backups/documents"),
+        ))
+        .unwrap();
+
+    let gone = registry.forget_uninstalled(|package| match package {
+        "omnia-cap-backup-pictures" => Some(false),
+        _ => Some(true),
+    });
+    assert_eq!(gone, vec!["backup-pictures".to_string()]);
+    // Not Identical, which is what answers "already have". It may still be the
+    // same *shape* as the documents backup, which is only a hint.
+    assert!(
+        !matches!(registry.find(&steps), Some(Match::Identical(_))),
+        "a removed capability must not dedup"
+    );
+    assert!(registry.get("backup-documents").is_some());
+
+    // In memory only: the file stays for a rebuild to overwrite, because the
+    // commands that read the registry usually cannot write it.
+    assert_eq!(Registry::open(&dir).unwrap().len(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn not_being_able_to_tell_keeps_the_record() {
+    // No dpkg (a development machine) is not evidence that anything was removed.
+    let dir = scratch("forget-unknown");
+    let mut registry = Registry::open(&dir).unwrap();
+    registry
+        .insert(capability(
+            "backup-pictures",
+            "back up my photos",
+            backup_steps("~/Pictures", "/var/backups/pictures"),
+        ))
+        .unwrap();
+    assert!(registry.forget_uninstalled(|_| None).is_empty());
+    assert_eq!(registry.len(), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_missing_directory_is_an_empty_registry() {
     // A machine that has learned nothing yet is normal, not broken.
     let registry = Registry::open(&scratch("missing").join("never-created")).unwrap();

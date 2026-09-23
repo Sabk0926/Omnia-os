@@ -253,6 +253,34 @@ impl Registry {
         Ok(())
     }
 
+    /// Drop records whose package is no longer installed, in memory only.
+    ///
+    /// The registry records what the forge *built*; dpkg records what the
+    /// machine *has*. They part ways the moment someone runs `apt remove`, and
+    /// the registry is the one that is then wrong: it goes on reporting a
+    /// capability the machine no longer has, and answers the next request for it
+    /// with "already have" -- so asking again after removing it builds nothing.
+    ///
+    /// `installed` answers for one package name: `Some(true)`, `Some(false)`,
+    /// or `None` for "cannot tell" (no dpkg on a development machine), which
+    /// keeps the record. Only a definite `false` forgets one.
+    ///
+    /// In memory rather than on disk because the commands that read the
+    /// registry mostly run as a user who cannot write it. Every command still
+    /// sees the truth, and a rebuild overwrites the stale file.
+    pub fn forget_uninstalled(&mut self, installed: impl Fn(&str) -> Option<bool>) -> Vec<String> {
+        let gone: Vec<String> = self
+            .entries
+            .values()
+            .filter(|c| installed(&c.package) == Some(false))
+            .map(|c| c.name.clone())
+            .collect();
+        for name in &gone {
+            self.entries.remove(name);
+        }
+        gone
+    }
+
     pub fn remove(&mut self, name: &str) -> Result<bool> {
         if self.entries.remove(name).is_none() {
             return Ok(false);

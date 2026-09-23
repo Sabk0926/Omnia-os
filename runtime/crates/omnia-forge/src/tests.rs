@@ -124,9 +124,57 @@ fn asking_for_a_backup_builds_a_tested_installable_package() {
             assert_eq!(capability.provenance.attempts, 1);
             assert!(capability.provenance.model.contains("stub"));
             assert_eq!(capability.intent, "back up my photos every night");
+
+            // 5. the unit that ships is one systemd can actually run
+            assert_shipped_unit_is_runnable(&deb, harness.workdir().join("unpacked"));
         }
         other => panic!("expected a build, got {other:?}"),
     }
+}
+
+/// Read the unit out of the built package -- the artifact, not the plan.
+///
+/// Everything above checks the plan and the proof, and all of it passed while
+/// the shipped unit could never have run: its ExecStart carried a literal `~`,
+/// which systemd does not expand, and the directory its ReadWritePaths named
+/// did not exist. The proof missed both because it rewrites paths into scratch
+/// and runs the command outside the unit. So this reads what dpkg would
+/// actually install.
+fn assert_shipped_unit_is_runnable(deb: &std::path::Path, unpacked: PathBuf) {
+    let _ = fs::remove_dir_all(&unpacked);
+    let status = std::process::Command::new("dpkg-deb")
+        .arg("--raw-extract")
+        .arg(deb)
+        .arg(&unpacked)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let service =
+        fs::read_to_string(unpacked.join("lib/systemd/system/omnia-cap-backup-pictures.service"))
+            .unwrap();
+    let exec = service
+        .lines()
+        .find(|l| l.starts_with("ExecStart="))
+        .expect("the unit runs something");
+    assert!(
+        !exec.contains('~'),
+        "systemd does not expand ~ in ExecStart, so this can never run: {exec}"
+    );
+    assert!(exec.contains("/home/tester/Pictures/."), "{exec}");
+
+    // ReadWritePaths must exist at start, or the unit dies with 226/NAMESPACE.
+    assert!(
+        unpacked.join("var/backups/pictures").is_dir(),
+        "the package must create the directory its unit writes to"
+    );
+
+    // A nightly job whose timer is never enabled never runs.
+    let postinst = fs::read_to_string(unpacked.join("DEBIAN/postinst")).unwrap();
+    assert!(
+        postinst.contains("enable omnia-cap-backup-pictures.timer"),
+        "{postinst}"
+    );
 }
 
 #[test]

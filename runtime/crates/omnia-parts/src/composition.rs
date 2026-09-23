@@ -176,6 +176,7 @@ mod tests {
             vec![
                 "cp",
                 "--archive",
+                "--no-preserve=ownership",
                 "--force",
                 "~/Pictures/.",
                 "/var/backups/pictures/"
@@ -279,11 +280,14 @@ mod tests {
                 r#"{"steps":[{"part":"snapshot","args":{"source":"~/Pictures","destination":"/tmp/a; rm -rf /"}}]}"#,
             ))
             .unwrap();
-        assert_eq!(steps[0].argv[4], "/tmp/a; rm -rf //");
+        assert_eq!(
+            steps[0].argv.last().map(String::as_str),
+            Some("/tmp/a; rm -rf //")
+        );
         assert_eq!(
             steps[0].argv.len(),
-            5,
-            "still five argv elements, not a shell line"
+            6,
+            "still six argv elements, not a shell line"
         );
     }
 
