@@ -11,9 +11,6 @@
 # An ISO is only published after it has booted and passed its self-test. That
 # is the point of running all of this in one pipeline: the image you download
 # is the one that was proven, not a rebuild of it.
-#
-# Only runs when something under distro/ changes. The rest of this repository
-# is a website, and a 20-minute image build on every copy edit would be waste.
 
 name: Omnia ISO
 
@@ -21,13 +18,7 @@ on:
   push:
     branches: [main]
     tags: ['omnia-v*']
-    paths:
-      - 'distro/**'
-      - '.github/workflows/omnia-iso.yml'
   pull_request:
-    paths:
-      - 'distro/**'
-      - '.github/workflows/omnia-iso.yml'
   workflow_dispatch:
 
 permissions:
@@ -44,7 +35,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: distro/runtime
+        working-directory: runtime
     steps:
       - uses: actions/checkout@v5
 
@@ -87,18 +78,15 @@ jobs:
             qemu-system-x86 ovmf
 
       - name: Build the packages
-        working-directory: distro
         run: packaging/build-debs.sh
 
       - name: Build the ISO
-        working-directory: distro
         run: sudo images/iso/build-iso.sh
 
       # KVM is available on GitHub's Linux runners, so this takes minutes
       # rather than the better part of an hour under emulation. run.sh falls
       # back to TCG on its own if it isn't.
       - name: Boot it and run the self-test
-        working-directory: distro
         run: sudo tests/iso-boot/run.sh
 
       - name: Upload the boot logs
@@ -106,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: boot-logs
-          path: distro/tests/iso-boot/logs/
+          path: tests/iso-boot/logs/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -115,8 +103,8 @@ jobs:
         with:
           name: omnia-iso
           path: |
-            distro/images/iso/out/*.iso
-            distro/images/iso/out/*.iso.sha256
+            images/iso/out/*.iso
+            images/iso/out/*.iso.sha256
           if-no-files-found: error
           # Already xz-compressed inside; compressing again only costs time.
           compression-level: 0
@@ -133,13 +121,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # The ISO is named from distro/VERSION. A tag that disagrees would
+      # The ISO is named from VERSION. A tag that disagrees would
       # publish omnia-v0.2.0 carrying a 0.1.0 image.
-      - name: Check the tag matches distro/VERSION
+      - name: Check the tag matches VERSION
         run: |
-          version=$(cat distro/VERSION)
+          version=$(cat VERSION)
           [ "$GITHUB_REF_NAME" = "omnia-v$version" ] || {
-            echo "tag $GITHUB_REF_NAME does not match distro/VERSION ($version)"
+            echo "tag $GITHUB_REF_NAME does not match VERSION ($version)"
             exit 1
           }
 

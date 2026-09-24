@@ -1,6 +1,6 @@
 # Building the ISO
 
-Three commands, run from `distro/`, on Ubuntu 24.04 as root:
+Three commands, run from the repository root, on Ubuntu 24.04 as root:
 
 ```bash
 packaging/build-debs.sh          # Omnia's packages  -> packaging/out/
@@ -10,11 +10,11 @@ tests/iso-boot/run.sh            # boot it in QEMU and run the self-test
 
 ## Or let GitHub build it
 
-`.github/workflows/omnia-iso.yml` runs all three steps on every push to `distro/`,
+`.github/workflows/omnia-iso.yml` runs all three steps on every push and pull request,
 using KVM so the boot test takes minutes. Each green run uploads the ISO as an artifact
 named `omnia-iso`, downloadable from the run's page for 30 days. Pushing a tag like
 `omnia-v0.1.0` also attaches the ISO to a GitHub release. The tag must match
-`distro/VERSION`.
+`VERSION`.
 
 Either way, the image you download is the one that booted and passed its self-test,
 not a rebuild of it.

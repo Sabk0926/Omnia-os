@@ -23,7 +23,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/Sabk0926/omniversal-website"
+repository = "https://github.com/Sabk0926/omnia-os"
 
 [workspace.dependencies]
 omnia-abi = { path = "crates/omnia-abi" }

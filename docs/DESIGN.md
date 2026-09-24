@@ -522,7 +522,8 @@ it drops to watching instead of looping all night.
 ## Where the code lives
 
 ```
-distro/
+omnia-os/
+├── .github/       the ISO workflow, and CODEOWNERS for the files whose failure mode is silence
 ├── kernel/          C. Compiles; see kernel/BUILDING.md.
 │   ├── omnia-kmod/  char device, event ring, executor claim, watchdog
 │   └── bpf/         probes + the BPF-LSM floor + loader

@@ -41,8 +41,8 @@
 # reviewer rather than sliding in beside the model swap it was making room for.
 # That only works if there is a reviewer. These two lines are what make the
 # word "frozen" mean anything.
-/distro/runtime/crates/omnia-forge/eval/                @Sabk0926
-/distro/runtime/crates/omnia-forge/src/eval.rs          @Sabk0926
+/runtime/crates/omnia-forge/eval/                @Sabk0926
+/runtime/crates/omnia-forge/src/eval.rs          @Sabk0926
 
 # ---------------------------------------------------------------------------
 # The floors.
@@ -54,10 +54,10 @@
 # secrets floor that matched downward but not upward -- and neither was
 # visible by reading the diff that introduced it. Both were found by executing
 # something. Review these changes against a test, not against intuition.
-/distro/runtime/crates/omnia-sandbox/src/floor.rs       @Sabk0926
-/distro/runtime/crates/omnia-sandbox/src/device.rs      @Sabk0926
-/distro/runtime/crates/omnia-sandbox/src/unit.rs        @Sabk0926
-/distro/kernel/bpf/omnia_guard.bpf.c                    @Sabk0926
+/runtime/crates/omnia-sandbox/src/floor.rs       @Sabk0926
+/runtime/crates/omnia-sandbox/src/device.rs      @Sabk0926
+/runtime/crates/omnia-sandbox/src/unit.rs        @Sabk0926
+/kernel/bpf/omnia_guard.bpf.c                    @Sabk0926
 
 # ---------------------------------------------------------------------------
 # The parts library.
@@ -67,7 +67,7 @@
 # model, so this directory is the actual bound on what any generated
 # capability can reach. Widening a template here widens every capability built
 # from it, including ones already installed on someone's machine.
-/distro/runtime/crates/omnia-parts/parts/               @Sabk0926
+/runtime/crates/omnia-parts/parts/               @Sabk0926
 
 # ---------------------------------------------------------------------------
 # The gate that configuration cannot open.
@@ -76,7 +76,7 @@
 # `require_passing_test = false` is rejected as a config error rather than
 # honoured. Nothing is kept that did not prove itself, and that is the
 # invariant the rest of the system's trustworthiness rests on.
-/distro/runtime/crates/omnia-core/src/config.rs         @Sabk0926
+/runtime/crates/omnia-core/src/config.rs         @Sabk0926
 
 # ---------------------------------------------------------------------------
 # The kernel ABI, both halves.
@@ -86,8 +86,8 @@
 # against a userspace package built much earlier -- and the parity test is what
 # makes that safe. Changing one side without the other is precisely the bug
 # class it exists to prevent, so the two halves are owned together.
-/distro/kernel/omnia-kmod/omnia_abi.h                   @Sabk0926
-/distro/runtime/crates/omnia-abi/                       @Sabk0926
+/kernel/omnia-kmod/omnia_abi.h                   @Sabk0926
+/runtime/crates/omnia-abi/                       @Sabk0926
 
 # ---------------------------------------------------------------------------
 # This file, so ownership cannot be dropped without the drop being reviewed.

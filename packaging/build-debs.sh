@@ -69,7 +69,7 @@ changelog() {
 	{
 		echo "$package ($VERSION) noble; urgency=medium"
 		echo
-		echo "  * Built from the omniversal-website repository, distro/."
+		echo "  * Built from https://github.com/Sabk0926/omnia-os."
 		echo
 		echo " -- $MAINTAINER  $(date -R)"
 	} | gzip -9n > "$dest"
@@ -87,7 +87,7 @@ copyright() {
 	cat > "$dir/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: omnia
-Source: https://github.com/Sabk0926/omniversal-website
+Source: https://github.com/Sabk0926/omnia-os
 
 Files: *
 Copyright: 2026 Sabk0926
@@ -148,7 +148,7 @@ Depends: $depends
 Recommends: omnia-kmod-dkms, omnia-bpf
 Section: admin
 Priority: optional
-Homepage: https://github.com/Sabk0926/omniversal-website
+Homepage: https://github.com/Sabk0926/omnia-os
 Description: ask the machine for a capability it does not have yet
  omni turns a request such as \"back up my photos every night\" into a tested,
  sandboxed, uninstallable package. It plans from a vetted library of parts,
@@ -174,7 +174,7 @@ Depends: dkms
 Recommends: linux-headers-generic | linux-headers
 Section: kernel
 Priority: optional
-Homepage: https://github.com/Sabk0926/omniversal-website
+Homepage: https://github.com/Sabk0926/omnia-os
 Description: Omnia kernel module (DKMS source)
  The event path between the kernel and the Omnia daemon: a character device,
  a ring of fixed-size events, the executor claim, and a watchdog that raises
@@ -223,7 +223,7 @@ Depends: linux-tools-common
 Recommends: linux-tools-generic
 Section: admin
 Priority: optional
-Homepage: https://github.com/Sabk0926/omniversal-website
+Homepage: https://github.com/Sabk0926/omnia-os
 Description: Omnia BPF telemetry probes and self-preservation floor
  CO-RE BPF objects: telemetry probes, and the BPF-LSM guard that stops the
  Omnia executor from damaging the system it is meant to maintain. The guard
@@ -248,7 +248,7 @@ Maintainer: $MAINTAINER
 Depends: omnia (= $VERSION), systemd
 Section: admin
 Priority: optional
-Homepage: https://github.com/Sabk0926/omniversal-website
+Homepage: https://github.com/Sabk0926/omnia-os
 Description: Omnia boot self-test
  Proves an installed Omnia system on the machine it is installed on: the
  module loads, the BPF programs pass the verifier and attach, and a generated
@@ -268,7 +268,7 @@ Maintainer: $MAINTAINER
 Depends: omnia-cli (>= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
 Section: metapackages
 Priority: optional
-Homepage: https://github.com/Sabk0926/omniversal-website
+Homepage: https://github.com/Sabk0926/omnia-os
 Description: userspace and kernel components of Omnia OS
  Installs the omni command, the Omnia kernel module (built by DKMS) and the
  BPF objects."
