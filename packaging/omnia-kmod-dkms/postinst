@@ -1,0 +1,10 @@
+#!/bin/sh
+# Build and install the module for every kernel on this machine that has
+# headers. This is the same call dh_dkms generates: common.postinst knows how
+# to behave inside a chroot, where `uname -r` names the build host's kernel
+# rather than any kernel installed in the image.
+set -e
+
+if [ "$1" = "configure" ]; then
+	/usr/lib/dkms/common.postinst omnia-kmod @VERSION@ "" "" "$2"
+fi

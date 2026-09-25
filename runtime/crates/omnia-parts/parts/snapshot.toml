@@ -1,6 +1,6 @@
 name = "snapshot"
-summary = "Copy a directory tree to a destination, preserving permissions and times. Additive: files deleted from the source stay in the copy."
-version = "1.0"
+summary = "Copy a directory tree to a destination, preserving times and links. The copy is private to whoever runs it. Additive: files deleted from the source stay in the copy."
+version = "1.2"
 
 # Binaries this part needs. Checked before a plan is accepted, so a capability
 # that could not run is refused at build time rather than failing at 03:00.
@@ -31,5 +31,26 @@ network = false
 # argv, never a shell string. Arguments are substituted as whole elements, so
 # there is no shell to inject into. "{source}/." copies the contents rather
 # than nesting the directory inside itself on a second run.
+#
+# Why not --archive (1.0-1.1):
+#
+# --archive preserves ownership, and every generated unit denies @privileged,
+# which includes chown; cp running as root treats a failed chown as fatal, so
+# the unit exited 1 on every run.
+#
+# It also preserves *mode*, which leaks. `src/.` makes cp copy the source
+# directory's mode onto the destination directory itself on every run. A
+# user's ~/Pictures is 0755 and the photos in it 0644 -- private only because
+# the home above them is 0750. The copy in /var/backups had no such parent, so
+# after one run anyone on the machine could read it. A booted image showed
+# this: the package made the destination 0700 and the first backup reset it to
+# 0755.
+#
+# Without mode preservation cp gives each new file its source mode masked by
+# the umask, and every generated unit sets UMask=0077. So the copy keeps its
+# owner's bits (a script stays executable) and loses everyone else's, and the
+# destination stays 0700. Timestamps and symlinks are kept. Ownership and
+# extended attributes are not: the copy belongs to whoever the capability runs
+# as, which is the person whose files they are.
 [exec]
-argv = ["cp", "--archive", "--force", "{source}/.", "{destination}/"]
+argv = ["cp", "--recursive", "--no-dereference", "--preserve=timestamps,links", "--force", "{source}/.", "{destination}/"]

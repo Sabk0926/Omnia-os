@@ -1,0 +1,160 @@
+.TH OMNI 1 "2026" "omnia 0.1.0" "Omnia OS"
+.SH NAME
+omni \- ask the machine for what you want
+.SH SYNOPSIS
+.B omni
+.RI [ options ]
+.br
+.B omni ask
+.RI [ options ] " what you want"
+.br
+.B omni
+.I what you want
+.br
+.B omni
+.RB { capabilities | show
+.IR name | \fBparts\fR | \fBdevices\fR | \fBfix\fR
+.IR name | \fBdoctor\fR | \fBeval\fR }
+.SH DESCRIPTION
+.B omni
+turns a request such as
+.I \(dqback up my photos every night\(dq
+into a capability: a tested, sandboxed Debian package that this machine then has.
+.PP
+A request is planned from a vetted library of parts. The permissions a
+capability receives are derived from those parts, never declared by a model.
+The result is proven before anything is kept \(em for a backup, a file must
+restore byte for byte \(em and only then packaged and installed. Removing the
+package removes the capability.
+.PP
+Building a capability installs a system package, so
+.B ask
+needs root: run it as
+.BR "sudo omni ask" .
+The capability still runs as the person who ran
+.BR sudo ,
+over their own home directory, and nobody else's.
+.PP
+Several words with no recognised subcommand are treated as a request, so
+.B ask
+may be left out. A single unrecognised word is treated as a mistyped
+subcommand instead.
+.SH COMMANDS
+.TP
+.B omni
+What happened, and what needs a decision.
+.TP
+.BI "ask " "what you want"
+Build a capability if this machine cannot do it yet. Asking for something it
+already has builds nothing.
+.TP
+.B capabilities
+What this machine has taught itself, with provenance for each.
+.TP
+.BI "show " name
+One capability: its plan, what it can reach, and what its proof asserted.
+.TP
+.B parts
+The vetted parts a plan may be built from. This list bounds what any generated
+capability can touch.
+.TP
+.B devices
+What hardware is present, and whether the kernel drives it.
+.TP
+.BI "fix " name
+Work down the driver ladder for one device.
+.TP
+.B doctor
+Re-run every test this machine relies on.
+.TP
+.B eval
+Score this machine's planner against the frozen capability set. Run it after
+changing the model or the prompt.
+.SH OPTIONS
+.TP
+.BR \-\-planner " model|stub"
+How a request becomes a plan.
+.B model
+(the default) asks the local model;
+.B stub
+is deterministic, needs no model, and only understands backup requests. There
+is no automatic fallback from one to the other.
+.TP
+.B \-\-install
+Install the built package, even if that needs root.
+.TP
+.B \-\-no\-install
+Build the package but leave it uninstalled.
+.TP
+.B \-\-offline
+doctor only: skip anything that touches the model.
+.TP
+.B \-\-dry\-run
+fix only: say what would be tried, change nothing.
+.TP
+.B \-\-json
+Machine-readable output.
+.TP
+.BR \-v ", " \-\-verbose
+Debug logging, including model cache statistics.
+.TP
+.BR \-h ", " \-\-help
+Usage summary.
+.TP
+.BR \-V ", " \-\-version
+Version.
+.SH EXIT STATUS
+.TP
+.B 0
+It worked.
+.TP
+.B 1
+I/O failure.
+.TP
+.B 2
+Bad usage or configuration.
+.TP
+.B 3
+A fix needs a decision.
+.TP
+.B 4
+No model is available at the requested tier.
+.TP
+.B 5
+The model backend is not answering.
+.TP
+.B 6
+A test did not pass, so nothing was kept. For
+.BR eval ,
+a case failed.
+.TP
+.B 7
+The sandbox refused the access a plan needed.
+.TP
+.B 8
+No plan survived validation; nothing was built.
+.SH FILES
+.TP
+.I /usr/share/omnia/config.toml
+Shipped defaults.
+.TP
+.I /etc/omnia/config.toml
+Machine configuration, and drop-ins in
+.IR /etc/omnia/config.d/ .
+.TP
+.I /var/lib/omnia/
+Machine state: the registry of built capabilities and the build area.
+.TP
+.I /lib/systemd/system/omnia\-cap\-*.service
+Capabilities this machine has built. Each unit's sandboxing is rendered from
+the permissions its parts declared.
+.SH EXAMPLES
+.EX
+sudo omni back up my photos every night
+omni capabilities
+omni show backup\-pictures
+sudo apt remove omnia\-cap\-backup\-pictures
+.EE
+.SH SEE ALSO
+.BR dpkg (1),
+.BR systemd.exec (5)

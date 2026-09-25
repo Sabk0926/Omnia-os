@@ -1,0 +1,20 @@
+# The self-preservation floor.
+#
+# Shipped disabled. The guard protects the executor daemon's cgroup, and there
+# is no executor yet: omniad is not written. Nor is omnia-guard-populate, which
+# fills the guard's maps -- and a guard with empty maps enforces nothing, so the
+# loader refuses to attach one. Enable this alongside omniad, not before.
+[Unit]
+Description=Omnia self-preservation floor (BPF LSM guard)
+Documentation=file:///usr/share/doc/omnia-bpf/copyright
+DefaultDependencies=no
+After=local-fs.target sys-fs-bpf.mount
+Before=omniad.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omnia/omnia-guard-load
+
+[Install]
+WantedBy=multi-user.target

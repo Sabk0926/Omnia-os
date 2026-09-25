@@ -121,43 +121,58 @@ autonomously unless the guard reports active.
 
 ## Status
 
-Alpha, in design. See [docs/DESIGN.md](docs/DESIGN.md).
+Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 
 | Part | State |
 |---|---|
-| `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | written, ~470 lines C, never compiled |
-| `kernel/bpf/` — probes + BPF-LSM floor | written, ~470 lines C, never compiled |
-| `runtime/` — Rust workspace, 15 crates | 8 done, 170 tests. The five-step pipeline runs end to end |
-| `images/` — amd64 ISO + arm64 flashable | not started |
+| `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
+| `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
+| `runtime/` — Rust workspace, 15 crates | 10 implemented, 372 tests. The daemon, model server, autonomy, audit and learning crates are stubs |
+| `packaging/` — Omnia's own `.deb`s | done: cli, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
+| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
+| `images/` — arm64 flashable `.img` | not started |
 
-Nothing boots yet, and no real model has planned anything yet. What does work, on any
-Ubuntu box: asking for a backup builds one, proves a file restores byte-for-byte, packages
-it, and installs it.
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 19-check self-test
+inside it, all passing. The self-test includes the whole backup capability: asking for it,
+installing it, then letting systemd actually run it in its sandbox and checking the files
+arrived byte for byte and private, both for root and for an ordinary user going through
+real `sudo`. See [images/BUILDING.md](images/BUILDING.md).
+
+No real model has planned anything yet: nothing serves one (`omnia-modeld` is a stub),
+so the image works with `--planner=stub`.
 
 ```
-$ omni ask "back up my photos every night" --planner=stub
-built backup-pictures 1.0.0
+$ sudo omni ask "back up my photos every night" --planner=stub
+built backup-pictures-sam 1.0.0
 
-    proves      a file written to the source is restored from the copy byte for byte
-    reaches     reads ~/Pictures · writes /var/backups/pictures · no network
-    package     /var/lib/omnia/build/omnia-cap-backup-pictures_1.0.0_all.deb
+    proves      a file written to the source is restored from the copy byte for byte, and subdirectories survive
+    reaches     reads /var/backups/pictures, /home/sam/Pictures · writes /var/backups/pictures · no network
+    package     /var/lib/omnia/build/omnia-cap-backup-pictures-sam_1.0.0_all.deb
 
 installed. The machine has this now.
 ```
+
+It needs `sudo` because it installs a system package, but the capability runs as *you*:
+its unit has `User=sam`, it reads your home with your permissions, and its backups land in a
+directory only you can read.
 
 `--planner=stub` is why that runs without a model: a real, selectable planner that only
 understands backup requests. Everything it produces goes through the same validation,
 sandboxing, proving and packaging as a model-planned capability, so the pipeline can be
 tested without the model and a failure points at one or the other.
 
-Next: the driver ladder, then the autonomous daemon and the shell integration.
+Next: the rest of the driver ladder, then the autonomous daemon and the shell integration.
 
 ## Targets
 
-The floor is an 8 GB ARM64 board running a 3-4B model at int4, about 2-2.5 GB resident.
-If it doesn't work there, it isn't in the design. There's enough headroom left to load a
-7B transiently, so the floor target can handle its own escalation rather than always
-needing a bigger machine.
+The floor is an 8 GB ARM64 board running Gemma 4 E2B at int4 (a 3.35 GB file) as its
+resident model. If it doesn't work there, it isn't in the design. To escalate, the floor
+board swaps the resident model out for the larger Gemma 4 E4B, since both won't fit in
+8 GB at once. A 16 GB machine keeps both loaded. See "Model tiers" in
+`docs/DESIGN.md`.
+
+No hosted model is used. TypeSafe's Jev was considered and set aside for now: it's
+API-only, and Omnia has to work offline.
 
 Clears the floor: Pi 5 8GB, Orange Pi 5, Radxa Rock 5B, Jetson Orin Nano 8GB. Rules out
 Pi 4, Pi Zero and most cheap industrial boards.

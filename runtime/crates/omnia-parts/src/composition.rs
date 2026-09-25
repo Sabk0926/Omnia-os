@@ -108,6 +108,10 @@ impl Catalog {
                 permissions: Permissions {
                     read_paths: expand(&part.permissions.read_paths),
                     write_paths: expand(&part.permissions.write_paths),
+                    // Device templates substitute the same way paths do, so a
+                    // part says devices = ["{node}"] and the reach still falls
+                    // out of the manifest rather than being declared.
+                    devices: expand(&part.permissions.devices),
                     network: part.permissions.network,
                 },
                 args: effective,
@@ -131,10 +135,16 @@ pub fn total_permissions(steps: &[ResolvedStep]) -> Permissions {
                 total.write_paths.push(path.clone());
             }
         }
+        for device in &step.permissions.devices {
+            if !total.devices.contains(device) {
+                total.devices.push(device.clone());
+            }
+        }
         total.network |= step.permissions.network;
     }
     total.read_paths.sort();
     total.write_paths.sort();
+    total.devices.sort();
     total
 }
 
@@ -165,7 +175,9 @@ mod tests {
             steps[0].argv,
             vec![
                 "cp",
-                "--archive",
+                "--recursive",
+                "--no-dereference",
+                "--preserve=timestamps,links",
                 "--force",
                 "~/Pictures/.",
                 "/var/backups/pictures/"
@@ -269,11 +281,14 @@ mod tests {
                 r#"{"steps":[{"part":"snapshot","args":{"source":"~/Pictures","destination":"/tmp/a; rm -rf /"}}]}"#,
             ))
             .unwrap();
-        assert_eq!(steps[0].argv[4], "/tmp/a; rm -rf //");
+        assert_eq!(
+            steps[0].argv.last().map(String::as_str),
+            Some("/tmp/a; rm -rf //")
+        );
         assert_eq!(
             steps[0].argv.len(),
-            5,
-            "still five argv elements, not a shell line"
+            7,
+            "still seven argv elements, not a shell line"
         );
     }
 

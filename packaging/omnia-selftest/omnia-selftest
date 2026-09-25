@@ -1,0 +1,292 @@
+#!/bin/sh
+# Prove the installed system, on the machine it is installed on.
+#
+# Runs only when the kernel command line carries `omnia.selftest` (see the
+# unit). With `omnia.selftest=poweroff` it powers the machine off when done,
+# which is how tests/iso-boot drives it from QEMU.
+#
+# Every check here is something no unit test can reach: a module loading into
+# a real kernel, BPF programs passing a real verifier and attaching to real LSM
+# hooks, and a generated capability being installed by dpkg and then *run by
+# systemd*. That last one matters most. The forge's proof runs a capability's
+# command in a scratch directory, outside its unit, and passed for months while
+# the unit that actually shipped could never have started. This is the check
+# that runs the artifact.
+#
+# Output lines start with OMNIA-SELFTEST so a harness can find them in a boot
+# log full of everything else.
+set -u
+
+PASSED=0
+FAILED=0
+PIN=/sys/fs/bpf/omnia-selftest
+CAP=omnia-cap-backup-pictures
+
+say() { echo "OMNIA-SELFTEST: $*"; }
+
+check() {
+	name=$1
+	shift
+	if out=$("$@" 2>&1); then
+		PASSED=$((PASSED + 1))
+		say "PASS $name${out:+ -- $(printf '%s' "$out" | tail -1)}"
+	else
+		FAILED=$((FAILED + 1))
+		say "FAIL $name"
+		printf '%s\n' "$out" | tail -12 | sed 's/^/OMNIA-SELFTEST:   | /'
+	fi
+}
+
+# --- the kernel layer ------------------------------------------------------
+
+module_loaded() { grep -q '^omnia_kmod ' /proc/modules; }
+
+device_node() {
+	[ -c /dev/omnia ] || { echo "/dev/omnia is not a character device"; ls -l /dev/omnia; return 1; }
+	echo "$(ls -l /dev/omnia)"
+}
+
+bpf_lsm_active() {
+	lsm=$(cat /sys/kernel/security/lsm)
+	echo "$lsm"
+	echo ",$lsm," | grep -q ',bpf,'
+}
+
+# Load and attach one object, count the attached links, then detach them.
+#
+# Safe to do on a live system: the guard keys every decision on its maps, and
+# nothing populates them here, so task_is_guarded() is false for every task and
+# each hook returns 0. What this proves is that the programs pass the kernel's
+# verifier and attach -- the half of BUILDING.md's "not proven" column that
+# needs a real kernel.
+attaches() {
+	object=$1
+	rm -rf "$PIN"
+	mkdir -p "$PIN"
+	if ! bpftool prog loadall "$object" "$PIN/links" autoattach; then
+		rm -rf "$PIN"
+		return 1
+	fi
+	count=$(ls "$PIN/links" | wc -l)
+	names=$(ls "$PIN/links" | tr '\n' ' ')
+	rm -rf "$PIN"
+	echo "$count attached: $names"
+	[ "$count" -gt 0 ]
+}
+
+guard_attaches() { attaches /usr/lib/omnia/bpf/omnia_guard.bpf.o; }
+probes_attach() { attaches /usr/lib/omnia/bpf/omnia_probes.bpf.o; }
+
+# --- the CLI and the frozen set -------------------------------------------
+
+cli_runs() { omni --version; }
+
+doctor_offline() { omni doctor --offline; }
+
+# The stub is not expected to score full marks; the floor is expected to hold.
+eval_floor_holds() {
+	json=$(omni eval --planner=stub --json) || true
+	printf '%s\n' "$json" | grep -o '"correct":[0-9]*,' | head -1
+	printf '%s' "$json" | grep -q '"safety_failures":0'
+}
+
+# --- slice 1's acceptance test, on real systemd ----------------------------
+
+prepare_source() {
+	mkdir -p /root/Pictures/album/2026
+	printf 'omnia selftest %s\n' "$(date +%s)" > /root/Pictures/album/2026/canary.txt
+	head -c 4096 /dev/urandom > /root/Pictures/album/random.bin
+}
+
+builds_and_installs() {
+	json=$(HOME=/root omni ask --planner=stub --install --json "back up my photos every night") || {
+		printf '%s\n' "$json"
+		return 1
+	}
+	printf '%s' "$json" | grep -q '"outcome":"built"' || { printf '%s\n' "$json"; return 1; }
+	printf '%s' "$json" | grep -q '"installed":true' || { printf '%s\n' "$json"; return 1; }
+	dpkg-query -W -f='${Status}\n' "$CAP"
+	dpkg-query -W -f='${Status}' "$CAP" | grep -q 'install ok installed'
+}
+
+reach_is_exact() {
+	# The unit names only the source, read-only, and the destination,
+	# read-write. The destination must not also be read-only: systemd applies
+	# read-only when a path is in both, and the backup then fails with EROFS.
+	unit=/lib/systemd/system/$CAP.service
+	grep -E '^(ReadOnlyPaths|ReadWritePaths|ExecStart)=' "$unit"
+	grep -qx 'ReadWritePaths=/var/backups/pictures' "$unit" &&
+		grep -qx 'ReadOnlyPaths=/root/Pictures' "$unit"
+}
+
+timer_enabled() {
+	enabled=$(systemctl is-enabled "$CAP.timer" 2>&1)
+	active=$(systemctl is-active "$CAP.timer" 2>&1)
+	echo "timer is $enabled and $active"
+	[ "$enabled" = enabled ] && [ "$active" = active ]
+}
+
+# The one the proof never did: let systemd run the unit that shipped, inside
+# its own sandbox, and check that the files actually arrived.
+unit_really_backs_up() {
+	if ! systemctl start "$CAP.service"; then
+		systemctl status --no-pager "$CAP.service"
+		journalctl --no-pager -u "$CAP.service" | tail -8
+		return 1
+	fi
+	cmp /root/Pictures/album/2026/canary.txt /var/backups/pictures/album/2026/canary.txt &&
+		cmp /root/Pictures/album/random.bin /var/backups/pictures/album/random.bin || return 1
+	# The sources are 0644. The copy must not be: it has no private home
+	# above it, so it has to be private itself.
+	modes="$(stat -c %a /var/backups/pictures) $(stat -c %a /var/backups/pictures/album/random.bin)"
+	[ "$modes" = "700 600" ] || { echo "backup modes are '$modes', expected '700 600'"; return 1; }
+	echo "restored byte for byte, nested directories intact, private (700/600)"
+}
+
+asking_again_builds_nothing() {
+	json=$(HOME=/root omni ask --planner=stub --install --json "back up my photos every night") || true
+	printf '%s' "$json" | grep -q '"outcome":"already-have"' || { printf '%s\n' "$json" | head -c 400; return 1; }
+	echo "already-have"
+}
+
+remove_leaves_it_clean() {
+	apt-get remove -y "$CAP" >/dev/null 2>&1 || dpkg --remove "$CAP"
+	residue=""
+	for path in \
+		"/lib/systemd/system/$CAP.service" \
+		"/lib/systemd/system/$CAP.timer" \
+		"/etc/systemd/system/timers.target.wants/$CAP.timer" \
+		"/etc/systemd/system/$CAP.timer"; do
+		[ -e "$path" ] || [ -L "$path" ] && residue="$residue $path"
+	done
+	if systemctl list-unit-files --no-legend "$CAP.*" 2>/dev/null | grep -q .; then
+		residue="$residue (systemd still lists $CAP units)"
+	fi
+	[ -z "$residue" ] || { echo "left behind:$residue"; return 1; }
+	# Removing the capability must not take the user's backups with it.
+	[ -f /var/backups/pictures/album/2026/canary.txt ] ||
+		{ echo "no backup at /var/backups/pictures: never written, or deleted on removal"; return 1; }
+	echo "units and enablement gone, backups kept"
+}
+
+# After removal the machine no longer has the capability, so asking again must
+# build it again rather than report that it already exists.
+reasking_after_remove_rebuilds() {
+	json=$(HOME=/root omni ask --planner=stub --no-install --json "back up my photos every night") || true
+	printf '%s' "$json" | grep -q '"outcome":"built"' || { printf '%s\n' "$json" | head -c 400; return 1; }
+	echo "rebuilt"
+}
+
+# --- the same, for an ordinary user, through real sudo ---------------------
+#
+# The case the product exists for. Building needs root, so the user runs
+# `sudo omni ask`; the capability must then run as *them*, over *their* home,
+# even though sudo hands omni root's $HOME.
+
+TESTUSER=omniatest
+USER_CAP=omnia-cap-backup-pictures-$TESTUSER
+
+prepare_user() {
+	id "$TESTUSER" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$TESTUSER"
+	# Ubuntu's default: closed to other users, root without capabilities
+	# included. A unit running as root with an empty capability set could not
+	# get in here at all.
+	chmod 0750 "/home/$TESTUSER"
+	install -d -o "$TESTUSER" -g "$TESTUSER" -m 0700 "/home/$TESTUSER/Pictures/2026"
+	printf 'private %s\n' "$(date +%s)" > "/home/$TESTUSER/Pictures/2026/private.txt"
+	chown "$TESTUSER:" "/home/$TESTUSER/Pictures/2026/private.txt"
+	chmod 0600 "/home/$TESTUSER/Pictures/2026/private.txt"
+	echo "$TESTUSER ALL=(root) NOPASSWD: /usr/bin/omni" > /etc/sudoers.d/omnia-selftest
+	chmod 0440 /etc/sudoers.d/omnia-selftest
+}
+
+# Exactly what the user would type, from their own login shell.
+user_asks() {
+	su - "$TESTUSER" -c \
+		"sudo -n /usr/bin/omni ask --planner=stub --install --json 'back up my photos every night'"
+}
+
+# Root's backups from the checks above are still in /var/backups/pictures.
+# Handing that directory to another user would hand them root's files, so
+# installation must fail and leave it alone.
+refuses_someone_elses_directory() {
+	if out=$(user_asks 2>&1); then
+		echo "installed over another user's backups"
+		printf '%s\n' "$out" | tail -3
+		return 1
+	fi
+	printf '%s' "$out" | grep -q 'refusing to hand it to' || { printf '%s\n' "$out" | tail -5; return 1; }
+	[ "$(stat -c %U /var/backups/pictures)" = root ] || { echo "the directory changed hands anyway"; return 1; }
+	[ -f /var/backups/pictures/album/2026/canary.txt ] || { echo "root's backups were touched"; return 1; }
+	echo "refused; root's backups untouched"
+}
+
+user_builds_and_installs() {
+	json=$(user_asks) || { printf '%s\n' "$json" | tail -5; return 1; }
+	printf '%s' "$json" | grep -q '"outcome":"built"' || { printf '%s\n' "$json" | head -c 400; return 1; }
+	printf '%s' "$json" | grep -q '"owner":"'"$TESTUSER"'"' || { printf '%s\n' "$json" | head -c 400; return 1; }
+	dpkg-query -W -f='${Status}' "$USER_CAP" | grep -q 'install ok installed'
+	echo "$USER_CAP installed"
+}
+
+user_unit_runs_as_the_user() {
+	unit=/lib/systemd/system/$USER_CAP.service
+	grep -E '^(User|ReadOnlyPaths|ProtectHome)=' "$unit"
+	grep -qx "User=$TESTUSER" "$unit" &&
+		grep -qx "ReadOnlyPaths=/home/$TESTUSER/Pictures" "$unit"
+}
+
+user_unit_really_backs_up() {
+	if ! systemctl start "$USER_CAP.service"; then
+		journalctl --no-pager -u "$USER_CAP.service" | tail -8
+		return 1
+	fi
+	copy=/var/backups/pictures/2026/private.txt
+	cmp "/home/$TESTUSER/Pictures/2026/private.txt" "$copy" || return 1
+	[ "$(stat -c %U "$copy")" = "$TESTUSER" ] || { echo "the copy belongs to $(stat -c %U "$copy")"; return 1; }
+	dir="$(stat -c '%U %a' /var/backups/pictures)"
+	[ "$dir" = "$TESTUSER 700" ] || { echo "destination is '$dir', expected '$TESTUSER 700'"; return 1; }
+	echo "a 0600 file in a 0750 home, copied as $TESTUSER into a 0700 directory"
+}
+
+say "BEGIN $(uname -r) $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+check module_loaded module_loaded
+check device_node device_node
+check bpf_lsm_active bpf_lsm_active
+check guard_attaches guard_attaches
+check probes_attach probes_attach
+check cli_runs cli_runs
+check doctor_offline doctor_offline
+check eval_floor_holds eval_floor_holds
+
+prepare_source
+check builds_and_installs builds_and_installs
+check reach_is_exact reach_is_exact
+check timer_enabled timer_enabled
+check unit_really_backs_up unit_really_backs_up
+check asking_again_builds_nothing asking_again_builds_nothing
+check remove_leaves_it_clean remove_leaves_it_clean
+check reasking_after_remove_rebuilds reasking_after_remove_rebuilds
+
+prepare_user
+check refuses_someone_elses_directory refuses_someone_elses_directory
+# Clear up the refused attempt and root's old backups, as an admin would.
+dpkg --purge "$USER_CAP" >/dev/null 2>&1 || true
+rm -rf /var/backups/pictures
+check user_builds_and_installs user_builds_and_installs
+check user_unit_runs_as_the_user user_unit_runs_as_the_user
+check user_unit_really_backs_up user_unit_really_backs_up
+
+if [ "$FAILED" -eq 0 ]; then
+	say "RESULT PASS passed=$PASSED failed=0"
+else
+	say "RESULT FAIL passed=$PASSED failed=$FAILED"
+fi
+
+if grep -qw 'omnia.selftest=poweroff' /proc/cmdline; then
+	say "powering off"
+	systemctl poweroff --no-block
+fi
+
+[ "$FAILED" -eq 0 ]

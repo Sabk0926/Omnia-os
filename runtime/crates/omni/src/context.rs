@@ -17,7 +17,10 @@ pub struct Context {
     pub registry: Registry,
     /// Parts loaded from disk on top of the compiled-in ones.
     pub installed_parts: usize,
+    /// The home of whoever is asking; see [`requester`].
     pub home: Option<String>,
+    /// Who a capability built now will run as. `None` is root.
+    pub run_as: Option<String>,
 }
 
 impl Context {
@@ -35,19 +38,30 @@ impl Context {
         })?;
 
         let registry_dir = paths::registry_dir();
-        let registry = Registry::open(&registry_dir).map_err(|e| {
+        let mut registry = Registry::open(&registry_dir).map_err(|e| {
             Error::config(format!(
                 "cannot read what this machine knows, at {}: {e}",
                 registry_dir.display()
             ))
         })?;
+        // dpkg, not the registry, knows what is installed. Without this a
+        // capability removed with apt is still listed, and asking for it again
+        // is answered "already have" and builds nothing.
+        for name in registry.forget_uninstalled(package_installed) {
+            omnia_core::debug!(
+                "registry",
+                "'{name}' was built here but its package is not installed; ignoring it"
+            );
+        }
 
+        let requester = requester();
         Ok(Context {
             config,
             catalog,
             registry,
             installed_parts,
-            home: std::env::var("HOME").ok(),
+            home: requester.home,
+            run_as: (requester.name != "root").then_some(requester.name),
         })
     }
 
@@ -77,6 +91,96 @@ impl Context {
     }
 }
 
+/// Who is asking, and where their home is.
+pub struct Requester {
+    pub name: String,
+    pub home: Option<String>,
+}
+
+/// Work out who is asking.
+///
+/// Under sudo it is the person who ran sudo, not root. Building a capability
+/// installs a system package, so it needs root; but `sudo omni ask "back up my
+/// photos"` means *their* photos, and the capability should run as them.
+///
+/// Two details matter. `SUDO_USER` is believed only when we really are root:
+/// root can act as anyone anyway, and anyone else could set the variable. And
+/// the home comes from the user database, never from `$HOME`, because sudo on
+/// Ubuntu sets `$HOME` to root's -- which would quietly turn "my photos" into
+/// /root/Pictures.
+pub fn requester() -> Requester {
+    let euid = effective_uid();
+    let sudo_user = std::env::var("SUDO_USER").ok();
+    let key = lookup_key(euid, sudo_user.as_deref());
+    if let Some(found) = passwd(&key) {
+        return found;
+    }
+    // No user database answer. A development machine without getent, or a
+    // SUDO_USER that no longer exists. Fall back to the process's own view,
+    // and say so rather than guessing quietly.
+    omnia_core::warn!(
+        "context",
+        "no user database entry for '{key}'; using $USER and $HOME"
+    );
+    Requester {
+        name: std::env::var("USER").unwrap_or_else(|_| euid.to_string()),
+        home: std::env::var("HOME").ok(),
+    }
+}
+
+/// Which user database entry describes the requester.
+fn lookup_key(euid: u32, sudo_user: Option<&str>) -> String {
+    match sudo_user {
+        Some(user) if euid == 0 && !user.is_empty() && user != "root" => user.to_string(),
+        _ => euid.to_string(),
+    }
+}
+
+/// One passwd entry by name or uid, through NSS, so LDAP and friends work.
+fn passwd(key: &str) -> Option<Requester> {
+    let output = std::process::Command::new("getent")
+        .args(["passwd", key])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_passwd(String::from_utf8_lossy(&output.stdout).lines().next()?)
+}
+
+fn parse_passwd(line: &str) -> Option<Requester> {
+    let fields: Vec<&str> = line.split(':').collect();
+    if fields.len() < 7 || fields[0].is_empty() {
+        return None;
+    }
+    Some(Requester {
+        name: fields[0].to_string(),
+        home: Some(fields[5].to_string()).filter(|home| !home.is_empty()),
+    })
+}
+
+/// One call, no arguments, infallible -- the same reason `omnia-core::paths`
+/// declares `getuid` itself rather than pulling in libc.
+pub fn effective_uid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    unsafe { geteuid() }
+}
+
+/// Is this package installed, according to dpkg?
+///
+/// `None` when dpkg cannot be asked at all, which is a development machine,
+/// not evidence of removal. A package dpkg has never heard of is `Some(false)`;
+/// so is one that is removed but not purged (`rc`), or half-configured.
+fn package_installed(package: &str) -> Option<bool> {
+    let output = std::process::Command::new("dpkg-query")
+        .args(["--show", "--showformat=${db:Status-Abbrev}", package])
+        .output()
+        .ok()?;
+    Some(output.status.success() && output.stdout.starts_with(b"ii"))
+}
+
 /// `PRETTY_NAME` from /etc/os-release, unquoted.
 fn os_release() -> Option<String> {
     let text = std::fs::read_to_string("/etc/os-release").ok()?;
@@ -93,6 +197,32 @@ fn parse_pretty_name(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn under_sudo_the_requester_is_the_person_who_ran_sudo() {
+        assert_eq!(lookup_key(0, Some("sam")), "sam");
+    }
+
+    #[test]
+    fn sudo_user_is_ignored_unless_we_really_are_root() {
+        // Anyone can set SUDO_USER. Only root is allowed to act for others.
+        assert_eq!(lookup_key(1000, Some("alice")), "1000");
+    }
+
+    #[test]
+    fn root_running_directly_is_root() {
+        assert_eq!(lookup_key(0, None), "0");
+        assert_eq!(lookup_key(0, Some("")), "0");
+        assert_eq!(lookup_key(0, Some("root")), "0");
+    }
+
+    #[test]
+    fn a_passwd_line_gives_the_name_and_home() {
+        let found = parse_passwd("sam:x:1000:1000:Sam,,,:/home/sam:/bin/bash").unwrap();
+        assert_eq!(found.name, "sam");
+        assert_eq!(found.home.as_deref(), Some("/home/sam"));
+        assert!(parse_passwd("garbage").is_none());
+    }
 
     #[test]
     fn pretty_name_is_unquoted() {

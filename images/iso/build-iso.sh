@@ -1,0 +1,198 @@
+#!/bin/sh
+# Build the amd64 live ISO.
+#
+#   images/iso/build-iso.sh [DEBS_DIR] [OUT_ISO]
+#
+#   DEBS_DIR  Omnia's packages (default: packaging/out; run build-debs.sh first)
+#   OUT_ISO   default: images/iso/out/omnia-<version>-amd64.iso
+#
+# The recipe, and why each piece is the one it is:
+#
+#   rootfs       mmdebstrap of Ubuntu 24.04 (noble) from the Ubuntu archive. A
+#                stock Ubuntu userland and a stock Ubuntu kernel, per decision 1:
+#                Omnia adds to Ubuntu, it does not fork it.
+#   live boot    casper, the same live-boot system Ubuntu's own ISOs use. The
+#                rootfs is a squashfs with a RAM overlay on top.
+#   kernel args  lsm=<Ubuntu's default list>,bpf. The BPF-LSM floor is compiled
+#                into Ubuntu's kernel (CONFIG_BPF_LSM=y) but not switched on;
+#                `lsm=` replaces the whole list, so it repeats Ubuntu's exactly
+#                and appends bpf.
+#   bootloader   grub-mkrescue: one hybrid image that boots on BIOS and UEFI,
+#                from optical media or written raw to a USB stick.
+#
+# What this image is not, yet:
+#
+#   * Secure Boot. grub-mkrescue's GRUB is unsigned, so the machine has to
+#     have Secure Boot off. Ubuntu's signed shim and GRUB are the fix, and are
+#     a separate job.
+#   * A desktop. It boots to a console. Super+Space and the rest arrive with
+#     the interaction work in slice 4.
+#   * Carrying a model. Nothing serves one yet (omnia-modeld is a stub), so
+#     the ~3.4 GB of Gemma 4 E2B would be dead weight. `omni` works with
+#     --planner=stub.
+#   * An installer. It is a live image. Installing to disk is a separate job.
+#
+# Needs root, network access to the Ubuntu archive, and: mmdebstrap,
+# squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, mtools, xorriso.
+set -eu
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+DISTRO=$(cd "$HERE/../.." && pwd)
+VERSION=$(cat "$DISTRO/VERSION")
+DEBS=${1:-$DISTRO/packaging/out}
+OUT=${2:-$HERE/out/omnia-$VERSION-amd64.iso}
+MIRROR=${MIRROR:-http://archive.ubuntu.com/ubuntu}
+SUITE=noble
+
+# Ubuntu 24.04's CONFIG_LSM, verbatim, with bpf appended.
+LSM=landlock,lockdown,yama,integrity,apparmor,bpf
+
+log() { echo "build-iso: $*" >&2; }
+die() { log "$*"; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "needs root (mmdebstrap and the chroot hooks run as root)"
+for tool in mmdebstrap mksquashfs grub-mkrescue xorriso mformat; do
+	command -v "$tool" >/dev/null || die "missing $tool"
+done
+[ -d /usr/lib/grub/i386-pc ] || die "missing grub-pc-bin (BIOS boot)"
+[ -d /usr/lib/grub/x86_64-efi ] || die "missing grub-efi-amd64-bin (UEFI boot)"
+
+for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest; do
+	ls "$DEBS"/${package}_"$VERSION"_*.deb >/dev/null 2>&1 ||
+		die "no $package $VERSION in $DEBS; run packaging/build-debs.sh first"
+done
+
+WORK=${WORK:-$(mktemp -d)}
+trap 'rm -rf "$WORK"' EXIT
+ROOTFS=$WORK/rootfs
+ISO=$WORK/iso
+mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
+
+# --- the root filesystem ---------------------------------------------------
+
+# Everything the image needs beyond minbase, and why:
+#   linux-image/headers-generic  the kernel, and the headers DKMS builds against
+#   linux-tools-generic          bpftool for this exact kernel
+#   casper                       live boot
+#   dkms                         builds omnia_kmod for the image's kernel
+#   systemd-resolved, iproute2   networking by DHCP on any wired interface
+#   sudo                         the live user administers the machine
+#   apt                          not in mmdebstrap's minbase on Ubuntu, where it
+#                                is Priority: important rather than required --
+#                                and the hook below installs Omnia with it
+PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
+ca-certificates systemd-resolved
+linux-image-generic linux-headers-generic linux-tools-generic
+casper initramfs-tools dkms"
+
+# APT_CACHE, if set, keeps downloaded packages between builds. Opt-in: the
+# default build fetches everything from the archive, so what it produces does
+# not depend on what happened to be lying around.
+set --
+if [ -n "${APT_CACHE:-}" ]; then
+	mkdir -p "$APT_CACHE"
+	# shellcheck disable=SC2016
+	set -- --skip=download/empty \
+		--setup-hook='mkdir -p "$1/var/cache/apt/archives"' \
+		--setup-hook="sync-in $APT_CACHE /var/cache/apt/archives" \
+		--customize-hook="sync-out /var/cache/apt/archives $APT_CACHE"
+fi
+
+log "bootstrapping $SUITE into $ROOTFS"
+# shellcheck disable=SC2086
+mmdebstrap "$@" \
+	--variant=minbase \
+	--include="$(echo $PACKAGES | tr ' ' ',')" \
+	--aptopt='APT::Install-Recommends "false"' \
+	--customize-hook='mkdir -p "$1/tmp/omnia-debs"' \
+	--customize-hook="copy-in $(ls "$DEBS"/*_"$VERSION"_*.deb | tr '\n' ' ') /tmp/omnia-debs" \
+	--customize-hook='chroot "$1" sh -c "apt-get install -y --no-install-recommends /tmp/omnia-debs/*.deb"' \
+	--customize-hook='rm -rf "$1/tmp/omnia-debs"' \
+	"$SUITE" "$ROOTFS" \
+	"deb $MIRROR $SUITE main restricted universe" \
+	"deb $MIRROR $SUITE-updates main restricted universe" \
+	"deb $MIRROR $SUITE-security main restricted universe"
+
+# --- configure it ----------------------------------------------------------
+
+log "configuring the image"
+echo omnia > "$ROOTFS/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\tomnia\n' > "$ROOTFS/etc/hosts"
+
+# casper creates the live user at boot. Its password is empty, as on Ubuntu's
+# own live images: this is a machine you are sitting in front of.
+cat > "$ROOTFS/etc/casper.conf" <<'EOF'
+export USERNAME="omnia"
+export USERFULLNAME="Omnia live user"
+export HOST="omnia"
+export BUILD_SYSTEM="Ubuntu"
+export FLAVOUR="Omnia"
+EOF
+
+# DHCP on whatever wired interface turns up.
+mkdir -p "$ROOTFS/etc/systemd/network"
+cat > "$ROOTFS/etc/systemd/network/20-wired.network" <<'EOF'
+[Match]
+Name=en* eth*
+
+[Network]
+DHCP=yes
+EOF
+chroot "$ROOTFS" systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1
+
+# The module must have been built for the image's kernel, not the build host's.
+KVER=$(ls "$ROOTFS/lib/modules" | sort -V | tail -1)
+[ -f "$ROOTFS/lib/modules/$KVER/updates/dkms/omnia_kmod.ko" ] ||
+	[ -f "$ROOTFS/lib/modules/$KVER/updates/dkms/omnia_kmod.ko.zst" ] ||
+	die "DKMS did not build omnia_kmod for $KVER; see the mmdebstrap output above"
+log "kernel $KVER, omnia_kmod built for it"
+
+# Each booted machine gets its own machine-id, rather than every copy of this
+# image sharing one.
+: > "$ROOTFS/etc/machine-id"
+rm -f "$ROOTFS/var/lib/dbus/machine-id"
+chroot "$ROOTFS" apt-get clean
+rm -rf "$ROOTFS/var/lib/apt/lists/"* "$ROOTFS/tmp/"* "$ROOTFS/var/tmp/"*
+
+# --- the live medium -------------------------------------------------------
+
+cp "$ROOTFS/boot/vmlinuz-$KVER" "$ISO/casper/vmlinuz"
+cp "$ROOTFS/boot/initrd.img-$KVER" "$ISO/casper/initrd"
+
+log "compressing the root filesystem"
+mksquashfs "$ROOTFS" "$ISO/casper/filesystem.squashfs" -comp xz -noappend -quiet
+du -sx --block-size=1 "$ROOTFS" | cut -f1 > "$ISO/casper/filesystem.size"
+chroot "$ROOTFS" dpkg-query -W --showformat='${Package} ${Version}\n' \
+	> "$ISO/casper/filesystem.manifest"
+
+echo "Omnia OS $VERSION \"live\" - amd64 ($(date -u +%Y%m%d))" > "$ISO/.disk/info"
+
+# Serial as well as screen, so a headless board or a VM can be driven and
+# logged. tty0 comes last, which makes the screen /dev/console on a normal
+# machine; the kernel still writes its messages to both.
+cat > "$ISO/boot/grub/grub.cfg" <<EOF
+serial --unit=0 --speed=115200
+terminal_input console serial
+terminal_output console serial
+set timeout=5
+set default=0
+
+menuentry "Omnia OS $VERSION (live)" {
+	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 ---
+	initrd /casper/initrd
+}
+
+menuentry "Omnia OS $VERSION (live) - run the self-test" {
+	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 omnia.selftest ---
+	initrd /casper/initrd
+}
+EOF
+
+log "writing $OUT"
+grub-mkrescue -o "$OUT" "$ISO" -- -volid "OMNIA_$(echo "$VERSION" | tr . _)" 2>&1 |
+	grep -v '^xorriso\|^Drive\|^Media\|^Added\|^$' >&2 || true
+[ -s "$OUT" ] || die "grub-mkrescue produced nothing"
+
+sha256sum "$OUT" | sed "s|  .*/|  |" > "$OUT.sha256"
+log "done: $OUT ($(du -h "$OUT" | cut -f1))"
+cat "$OUT.sha256"
