@@ -139,7 +139,14 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+        # A release made on github.com creates its tag, and that tag push
+        # is what runs this job, so the release can already exist. Attach
+        # to it rather than fail.
         run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" iso/* --repo "$GITHUB_REPOSITORY" --clobber
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" iso/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Omnia OS ${GITHUB_REF_NAME#omnia-v}" \
