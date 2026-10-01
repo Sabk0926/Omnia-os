@@ -121,7 +121,7 @@ can do both.
 | 22 | Gemma 4 for the local tiers: E2B orchestrator, E4B desktop | Apache-2.0 and ungated, so it ships inside an image with no download token and no use policy passed on to users. Google publishes quantization-aware-trained q4_0 GGUFs, which hold up better at int4 than quantizing afterwards. US origin keeps it clear of procurement rules that bar Chinese-origin models, whether or not the weights run locally. Chosen over Qwen3.5-4B (Chinese origin; stays a supported swap) and Phi-4-mini (a generation older). A tier is still a role, not a filename |
 | 23 | No hosted decision model for now, including TypeSafe's Jev | Jev is a closed API: no weights, no offline mode, 70-500 ms over the network. That breaks offline operation and sends user content off the machine. Its documented weak spots — counting, numeric precision, ordering dates — are exactly what autonomy triage runs on. Open-weight models with Jev's interface have since shipped (Kev, Laya), and decision 25 makes room to run one locally. The one plausible fit for Jev itself is a second opinion on whether the catalogue can satisfy an intent, and only in the opt-in cloud tier |
 | 24 | A capability runs as the user who asked for it | A backup of someone's photos should have exactly their access. Root with no capabilities can't enter a 0750 home, and giving root more would widen every unit to reach one user's files. Asking still needs root, since it installs a system package, so `sudo omni ask` builds for the person who ran sudo. `SUDO_USER` is trusted only when omni really is root, and the home comes from the user database, because sudo sets `$HOME` to root's. The package hands its destination to the user, mode 0700, and refuses to take one that already holds someone else's files. Capabilities are named and deduplicated per user, so two users' backups never collide in dpkg or in the registry |
-| 25 | Python is allowed for the decision-model service, and nowhere else | The open decision models ship as PyTorch code, and running them under their own reference code beats a converted ONNX graph that can quietly drift from it. Decision 5's reasons still hold where they apply: the service is long-running, so nothing starts an interpreter per keypress; it is not in the initramfs; it never reads BPF. It runs as its own unprivileged, sandboxed unit, listens only on a local socket, and installs hash-pinned wheels into its own venv under `/opt`. It speaks TypeSafe's public decision contract, so the model behind it can be swapped without touching omni. When it is down, omni falls back to its rules and asks rather than acts. Which model it serves is still open (open question 8) |
+| 25 | Python is allowed for the decision-model service, and nowhere else | The open decision models ship as PyTorch code, and running them under their own reference code beats a converted ONNX graph that can quietly drift from it. Decision 5's reasons still hold where they apply: the service is long-running, so nothing starts an interpreter per keypress; it is not in the initramfs; it never reads BPF. It runs as its own unprivileged, sandboxed unit, listens only on loopback or a local socket (never the 0.0.0.0 some of these servers default to), and installs hash-pinned wheels into its own venv under `/opt`. It speaks TypeSafe's public decision contract, so the model behind it can be swapped without touching omni. When it is down, omni falls back to its rules and asks rather than acts. Which model it serves is still open (open question 8) |
 
 ## Machine profiles
 
@@ -605,9 +605,17 @@ pipeline that already runs. If it doesn't, we find out in a week.
    e.g. a transient `systemd-run` with the rendered properties against scratch paths.
    Until then, `tests/iso-boot` is the only check that runs the artifact.
 8. Which decision model the decision 25 service runs. Candidates: Kev-4B (Apache-2.0,
-   strongest at saying it doesn't know, too big for the floor board), Laya (421M, ~33 ms,
-   512-token context, fits the board; accuracy not yet checked) and CLM-8B (ranks long
-   candidate lists rather than answering questions). Kev and CLM sit on Qwen bases, so
-   decision 22's origin reasoning decides whether either can be the default; Laya's base
-   is not yet checked. Settle it by measuring them on one frozen set of Omnia decisions
-   (act or ask, which subsystem, which driver rung) on the floor board and a workstation.
+   strongest at saying it doesn't know, too big for the floor board), Laya and CLM-8B
+   (ranks long candidate lists rather than answering questions). Kev and CLM sit on Qwen
+   bases, so decision 22's origin reasoning keeps them out of the default image. Laya
+   leads: Apache-2.0, on ModernBERT-large (421M, English) or mmBERT-base (322M, 100+
+   languages), small enough for the floor board, and `laya-serve` already speaks Jev's
+   contract. Its own card lists the catches. The base checkpoints are near chance on
+   typed decisions zero-shot (0.36), and the 0.77 comes from fine-tuning, so Omnia would
+   fine-tune it on its own decisions on a builder (decision 14). It ships over-confident
+   until a temperature is refitted on our data. Its yes/no type can follow its own labels
+   instead of the input, so ask those as two-option choices. Its act/escalate output
+   carries no signal, so gate on confidence. `laya-serve` binds 0.0.0.0 with no auth by
+   default, so ours must bind loopback. CPU latency is 0.2-0.5 s on x86 and unmeasured on
+   the board. Settle it by measuring on one frozen set of Omnia decisions (act or ask,
+   which subsystem, which driver rung) on the floor board and a workstation.
