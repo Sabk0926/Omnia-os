@@ -11,10 +11,12 @@ tests/iso-boot/run.sh            # boot it in QEMU and run the self-test
 ## Or let GitHub build it
 
 `.github/workflows/omnia-iso.yml` runs all three steps on every push and pull request,
-using KVM so the boot test takes minutes. Each green run uploads the ISO as an artifact
-named `omnia-iso`, downloadable from the run's page for 30 days. Pushing a tag like
-`omnia-v0.1.0` also attaches the ISO to a GitHub release. The tag must match
-`VERSION`.
+using KVM so the boot test takes minutes. Pushing a tag like `omnia-v0.1.0` attaches
+the ISO to a GitHub release; the tag must match `VERSION`. To get an image without
+releasing, start the workflow by hand (Actions → Omnia ISO → Run workflow): that run
+uploads it as an artifact named `omnia-iso`, kept for 3 days. Ordinary pushes and pull
+requests build and boot the ISO but don't keep it. At 1.1 GB an image, keeping one per
+run filled the account's artifact storage within days.
 
 Either way, the image you download is the one that booted and passed its self-test,
 not a rebuild of it.
