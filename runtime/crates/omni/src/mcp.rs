@@ -214,9 +214,11 @@ impl Server {
         let composition: Composition =
             match serde_json::from_value(json!({ "steps": args.get("steps").cloned() })) {
                 Ok(composition) => composition,
-                Err(e) => return failure(&format!(
+                Err(e) => {
+                    return failure(&format!(
                     "steps must be a list of {{\"part\": NAME, \"args\": {{KEY: \"VALUE\"}}}}: {e}"
-                )),
+                ))
+                }
             };
         if !self.env.privileged {
             return failure(
