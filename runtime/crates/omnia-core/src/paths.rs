@@ -65,6 +65,13 @@ pub fn build_dir() -> PathBuf {
     state().join("build")
 }
 
+/// Every change an agent proposed, who decided it, and what became of it.
+/// Machine state rather than user state: it records changes to the machine,
+/// and only root may write it.
+pub fn changes_ledger() -> PathBuf {
+    state().join("changes.jsonl")
+}
+
 /// Reverse actions, written before anything is applied.
 pub fn undo_dir() -> PathBuf {
     state().join("undo")

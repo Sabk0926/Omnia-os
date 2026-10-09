@@ -128,6 +128,23 @@ pub fn requester() -> Requester {
     }
 }
 
+/// Look up one account by name, home included.
+pub fn user(name: &str) -> Option<Requester> {
+    passwd(name)
+}
+
+/// Is a person plausibly at the other end of stdin and stdout?
+///
+/// A terminal on both. A pipe, a file or `/dev/null` on either is a script or
+/// an agent, and confirmation read from it means nothing.
+pub fn interactive() -> bool {
+    extern "C" {
+        fn isatty(fd: i32) -> i32;
+    }
+    // SAFETY: isatty takes a descriptor number and touches no memory.
+    unsafe { isatty(0) == 1 && isatty(1) == 1 }
+}
+
 /// Which user database entry describes the requester.
 fn lookup_key(euid: u32, sudo_user: Option<&str>) -> String {
     match sudo_user {
@@ -173,7 +190,7 @@ pub fn effective_uid() -> u32 {
 /// `None` when dpkg cannot be asked at all, which is a development machine,
 /// not evidence of removal. A package dpkg has never heard of is `Some(false)`;
 /// so is one that is removed but not purged (`rc`), or half-configured.
-fn package_installed(package: &str) -> Option<bool> {
+pub fn package_installed(package: &str) -> Option<bool> {
     let output = std::process::Command::new("dpkg-query")
         .args(["--show", "--showformat=${db:Status-Abbrev}", package])
         .output()

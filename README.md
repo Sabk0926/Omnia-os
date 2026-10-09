@@ -15,6 +15,42 @@ a sandboxed userspace driver, keeping it only if the device returns sane data.
 
 This isn't Ubuntu with a chatbot in the dock.
 
+## For AI agents: they propose, a person decides
+
+Omnia is also the way to let an AI agent change a Linux server without giving it a shell.
+Claude Code, Codex or an AI SRE tool connects over MCP and gets four tools: read the vetted
+parts, propose a change built from them, and follow a change up. None of them changes the
+machine.
+
+```
+agent  ──propose_change──▶  omni mcp   checks the plan against the parts,
+                                       derives what it may touch from them,
+                                       tests it in scratch, records a proposal
+person ──sudo omni approve──▶          re-checks it, installs it as a package,
+                                       records who approved it
+person ──sudo omni undo──▶             removes it, records that too
+```
+
+Every step lands in a hash-chained change ledger (`omni changes`): which agent asked, the
+account it runs as, what it may touch, what its test showed, who approved it, and how it
+was undone. An edited or deleted entry breaks the chain and is reported.
+
+The agent's account needs one sudo rule and nothing else:
+
+```
+# /etc/sudoers.d/omnia-agent
+agent ALL=(root) NOPASSWD: /usr/bin/omni mcp
+```
+
+```json
+{ "mcpServers": { "omnia": { "command": "ssh", "args": ["agent@server", "sudo", "-n", "omni", "mcp"] } } }
+```
+
+`omni approve` insists on a terminal, so a script piping in a yes is refused. That is a
+speed bump, not a boundary: an account that can run arbitrary commands can fake a terminal.
+The boundary is the sudo rule above. An agent whose only privilege is `omni mcp` can
+propose and nothing more.
+
 ## Why generated things become .deb packages
 
 Anything the OS builds has to be undoable, explainable and copyable. Packages already do
@@ -127,16 +163,19 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 10 implemented, 372 tests. The daemon, model server, autonomy, audit and learning crates are stubs |
+| `runtime/` — Rust workspace, 15 crates | 11 implemented, 399 tests. The daemon, model server, autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 19-check self-test
-inside it, all passing. The self-test includes the whole backup capability: asking for it,
-installing it, then letting systemd actually run it in its sandbox and checking the files
-arrived byte for byte and private, both for root and for an ordinary user going through
-real `sudo`. See [images/BUILDING.md](images/BUILDING.md).
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 27-check self-test
+inside it. The self-test includes the whole backup capability: asking for it, installing
+it, then letting systemd actually run it in its sandbox and checking the files arrived
+byte for byte and private, both for root and for an ordinary user going through real
+`sudo`. It also runs the agent path end to end: an account whose only privilege is
+`omni mcp` proposes a change, is refused everything else, and a person approves it at a
+terminal; systemd runs it, `omni undo` takes it back, and the ledger tells that story. See
+[images/BUILDING.md](images/BUILDING.md).
 
 No real model has planned anything yet: nothing serves one (`omnia-modeld` is a stub),
 so the image works with `--planner=stub`.
@@ -161,7 +200,8 @@ understands backup requests. Everything it produces goes through the same valida
 sandboxing, proving and packaging as a model-planned capability, so the pipeline can be
 tested without the model and a failure points at one or the other.
 
-Next: the rest of the driver ladder, then the autonomous daemon and the shell integration.
+Next: prove each capability inside its own unit's sandbox rather than in bare scratch, and
+grow the parts library from what real operators ask agents to do.
 
 ## Targets
 

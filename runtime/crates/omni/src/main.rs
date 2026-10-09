@@ -23,11 +23,13 @@
 
 mod args;
 mod ask;
+mod changes;
 mod context;
 mod devices;
 mod doctor;
 mod eval;
 mod list;
+mod mcp;
 mod render;
 
 use args::{Command, Invocation};
@@ -89,6 +91,12 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Doctor { offline } => doctor::run(&context, offline, json),
         Command::Eval { planner } => eval::run(planner, &context, json),
         Command::Ask(ref ask) => ask::run(ask, &mut context, json),
+        Command::Mcp => mcp::run(context),
+        Command::Changes { id: None } => changes::list(json),
+        Command::Changes { id: Some(ref id) } => changes::show(id, json),
+        Command::Approve { ref id } => changes::approve(id, &mut context, json),
+        Command::Reject { ref id, ref reason } => changes::reject(id, reason, json),
+        Command::Undo { ref id } => changes::undo(id, &mut context, json),
         // Both are handled in `run`, before any configuration is loaded.
         Command::Help | Command::Version => unreachable!("handled before dispatch"),
     }

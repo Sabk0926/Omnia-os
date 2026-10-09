@@ -70,6 +70,20 @@
 /runtime/crates/omnia-parts/parts/               @Sabk0926
 
 # ---------------------------------------------------------------------------
+# Who decides an agent's change.
+# ---------------------------------------------------------------------------
+#
+# The ledger's state table is the rule that nothing is applied without an
+# approval; the MCP server is the list of what an agent can do; the approval
+# command is what insists on a person. A new MCP tool, a relaxed transition, or
+# an approve that stops checking for a terminal would each pass every test
+# written for the feature it was added for, and quietly hand the decision to
+# the agent.
+/runtime/crates/omnia-audit/                     @Sabk0926
+/runtime/crates/omni/src/mcp.rs                  @Sabk0926
+/runtime/crates/omni/src/changes.rs              @Sabk0926
+
+# ---------------------------------------------------------------------------
 # The gate that configuration cannot open.
 # ---------------------------------------------------------------------------
 #

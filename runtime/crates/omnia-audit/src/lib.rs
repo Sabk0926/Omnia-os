@@ -10,5 +10,28 @@
 //!
 //! Records carry the *reasoning*, not only the action: inputs, the plan chosen,
 //! alternatives rejected, and the test result.
+//!
+//! # The change ledger
+//!
+//! The first record kind is the one an auditor asks for: what an agent asked
+//! this machine to change, who approved it, what it was allowed to touch, what
+//! its test showed, and how it was undone. [`Ledger`] is that log. Each change
+//! moves through a fixed set of states, and the ledger refuses any other
+//! order, so "applied without approval" cannot be written down at all, let
+//! alone happen quietly.
+//!
+//! ```text
+//!   proposed ──approve──▶ approved ──apply──▶ applied ──remove──▶ removed
+//!      │                     │
+//!      └──reject──▶ rejected └──fail──▶ failed
+//! ```
 
 #![forbid(unsafe_op_in_unsafe_fn)]
+
+mod chain;
+mod ledger;
+
+pub use chain::{hash_hex, GENESIS};
+pub use ledger::{
+    new_change_id, Agent, Change, Entry, Event, Ledger, LedgerError, ProofRecord, State, Verified,
+};

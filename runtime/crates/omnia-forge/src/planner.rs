@@ -77,6 +77,33 @@ impl Planner for StubPlanner {
     }
 }
 
+/// A plan that arrived already written, from an agent outside the machine.
+///
+/// The agent is the planner: it read the catalogue and chose parts and
+/// arguments itself. Nothing about that is trusted more than a local model's
+/// plan. It goes through the same validation, reach derivation and proof.
+#[derive(Debug, Clone)]
+pub struct SubmittedPlan {
+    pub composition: Composition,
+    /// Who wrote it, for the provenance record.
+    pub author: String,
+}
+
+impl Planner for SubmittedPlan {
+    fn plan(
+        &self,
+        _intent: &str,
+        _catalog: &Catalog,
+        _feedback: Option<&str>,
+    ) -> Result<Composition, String> {
+        Ok(self.composition.clone())
+    }
+
+    fn describe(&self) -> String {
+        format!("submitted by {}", self.author)
+    }
+}
+
 /// Asks the local model for a composition.
 pub struct ModelPlanner {
     client: ModelClient,
