@@ -15,6 +15,17 @@ omni \- ask the machine for what you want
 .RB { capabilities | show
 .IR name | \fBparts\fR | \fBdevices\fR | \fBfix\fR
 .IR name | \fBdoctor\fR | \fBeval\fR }
+.br
+.B omni
+.RB { mcp | changes
+.RI [ id ]
+.RB | approve
+.I id
+.RB | reject
+.I id
+.RI [ reason ]
+.RB | undo
+.IR id }
 .SH DESCRIPTION
 .B omni
 turns a request such as
@@ -70,6 +81,36 @@ Re-run every test this machine relies on.
 .B eval
 Score this machine's planner against the frozen capability set. Run it after
 changing the model or the prompt.
+.SH AGENT COMMANDS
+An AI agent never gets a shell. It connects to
+.B omni mcp
+and proposes changes built from the parts library; a person decides them with
+the commands below. Every step is recorded in the change ledger.
+.TP
+.B mcp
+Serve an agent over the Model Context Protocol on standard input and output.
+The agent can list the parts, propose a change, and follow changes up. It
+cannot approve, apply or undo anything. A proposal is validated, its reach
+derived from its parts, and its test run in scratch, but nothing on the
+machine changes. Run it as root, normally through a sudoers rule that allows
+the agent's account
+.B /usr/bin/omni mcp
+and nothing else; changes then run as that account.
+.TP
+.BR changes " [\fIid\fR]"
+Every change agents proposed and where it stands, or one change in full with
+its history. Fails if the ledger's hash chain is broken.
+.TP
+.BI "approve " id
+Approve a proposed change and apply it: check and prove it again, build its
+package, install it. Needs root and a terminal; confirmation piped from a
+script is refused.
+.TP
+.BI "reject " "id \fR[\fPreason\fR]"
+Close a proposal without changing anything.
+.TP
+.BI "undo " id
+Remove an applied change's package from this machine.
 .SH OPTIONS
 .TP
 .BR \-\-planner " model|stub"
@@ -145,6 +186,10 @@ Machine configuration, and drop-ins in
 .I /var/lib/omnia/
 Machine state: the registry of built capabilities and the build area.
 .TP
+.I /var/lib/omnia/changes.jsonl
+The change ledger: one hash-chained JSON line per event. Each entry commits to
+the one before it, so an edited or deleted entry is detected.
+.TP
 .I /lib/systemd/system/omnia\-cap\-*.service
 Capabilities this machine has built. Each unit's sandboxing is rendered from
 the permissions its parts declared.
@@ -154,6 +199,9 @@ sudo omni back up my photos every night
 omni capabilities
 omni show backup\-pictures
 sudo apt remove omnia\-cap\-backup\-pictures
+omni changes
+sudo omni approve ch\-3f9a0c41d2
+sudo omni undo ch\-3f9a0c41d2
 .EE
 .SH SEE ALSO
 .BR dpkg (1),

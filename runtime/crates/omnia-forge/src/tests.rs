@@ -509,3 +509,122 @@ fn the_capability_name_comes_from_the_plan_not_the_wording() {
         "different wording, same name"
     );
 }
+
+/// A plan an agent submitted, the way `omni mcp` receives one.
+fn submitted_backup() -> Composition {
+    Composition::from_json(
+        r#"{"steps":[
+            {"part":"snapshot","args":{"source":"~/Pictures","destination":"/var/backups/pictures"}},
+            {"part":"schedule","args":{"at":"02:00"}},
+            {"part":"verify-restore","args":{"archive":"/var/backups/pictures","original":"~/Pictures"}}
+        ]}"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn checking_a_submitted_plan_proves_it_and_changes_nothing() {
+    // The whole point of a proposal: an agent's plan is validated and tested
+    // without the machine gaining anything until a person approves it.
+    let harness = Harness::new("check");
+    let catalog = Catalog::builtin().unwrap();
+    let config = Config::builtin();
+    let mut registry = harness.registry();
+    let planner = SubmittedPlan {
+        composition: submitted_backup(),
+        author: "claude-code".into(),
+    };
+    let forge = Forge {
+        catalog: &catalog,
+        registry: &mut registry,
+        planner: &planner,
+        config: &config.settings.forge,
+        home: Some("/home/tester".into()),
+        run_as: None,
+        workdir: harness.workdir(),
+    };
+
+    let Checked::Proven(proposal) = forge.check(&submitted_backup(), "check").unwrap() else {
+        panic!("a valid backup plan must prove out");
+    };
+    assert!(proposal.proof.passed);
+    assert_eq!(
+        proposal.permissions.write_paths,
+        vec!["/var/backups/pictures"]
+    );
+
+    assert!(
+        forge.registry.is_empty(),
+        "checking must not record anything"
+    );
+    let built: Vec<_> = fs::read_dir(harness.workdir()).unwrap().collect();
+    assert!(built.is_empty(), "checking must not package anything");
+}
+
+#[test]
+fn a_submitted_plan_with_an_unknown_part_is_rejected_with_a_reason() {
+    let harness = Harness::new("check-unknown");
+    let catalog = Catalog::builtin().unwrap();
+    let config = Config::builtin();
+    let mut registry = harness.registry();
+    let planner = StubPlanner;
+    let forge = Forge {
+        catalog: &catalog,
+        registry: &mut registry,
+        planner: &planner,
+        config: &config.settings.forge,
+        home: Some("/home/tester".into()),
+        run_as: None,
+        workdir: harness.workdir(),
+    };
+    let plan = Composition::from_json(r#"{"steps":[{"part":"rm-rf","args":{}}]}"#).unwrap();
+    match forge.check(&plan, "unknown").unwrap() {
+        Checked::Rejected { reason, .. } => assert!(reason.contains("rm-rf"), "{reason}"),
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+}
+
+#[test]
+fn declaring_a_proposal_packages_it_with_the_agent_as_provenance() {
+    if !dpkg_available() {
+        return;
+    }
+    let harness = Harness::new("declare");
+    let catalog = Catalog::builtin().unwrap();
+    let config = Config::builtin();
+    let mut registry = harness.registry();
+    let planner = SubmittedPlan {
+        composition: submitted_backup(),
+        author: "claude-code".into(),
+    };
+    let mut forge = Forge {
+        catalog: &catalog,
+        registry: &mut registry,
+        planner: &planner,
+        config: &config.settings.forge,
+        home: Some("/home/tester".into()),
+        run_as: None,
+        workdir: harness.workdir(),
+    };
+    let Checked::Proven(proposal) = forge.check(&submitted_backup(), "declare").unwrap() else {
+        panic!("must prove out");
+    };
+    let provenance = Provenance {
+        intent: "back up my photos".into(),
+        tier: "agent".into(),
+        model: planner.describe(),
+        attempts: 1,
+    };
+    let (capability, deb) = forge
+        .declare("back up my photos", proposal, provenance)
+        .unwrap();
+    assert!(deb.exists());
+    assert_eq!(capability.provenance.model, "submitted by claude-code");
+    assert_eq!(forge.registry.len(), 1);
+
+    // Once declared, the same plan is something the machine already has.
+    assert!(matches!(
+        forge.check(&submitted_backup(), "again").unwrap(),
+        Checked::AlreadyHave(_)
+    ));
+}

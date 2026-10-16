@@ -44,6 +44,24 @@ pub enum Command {
     Eval {
         planner: PlannerChoice,
     },
+    /// Serve agents over the Model Context Protocol on stdio.
+    Mcp,
+    /// Changes agents proposed, or one of them in full.
+    Changes {
+        id: Option<String>,
+    },
+    /// A person says yes to a proposed change.
+    Approve {
+        id: String,
+    },
+    Reject {
+        id: String,
+        reason: String,
+    },
+    /// Take an applied change back off the machine.
+    Undo {
+        id: String,
+    },
     Help,
     Version,
 }
@@ -81,8 +99,13 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 11] = [
+const SUBCOMMANDS: [&str; 16] = [
     "ask",
+    "mcp",
+    "changes",
+    "approve",
+    "reject",
+    "undo",
     "capabilities",
     "caps",
     "show",
@@ -207,6 +230,25 @@ fn command_from(
         },
         "doctor" => Ok(Command::Doctor { offline }),
         "eval" => Ok(Command::Eval { planner }),
+        "mcp" => Ok(Command::Mcp),
+        "changes" => Ok(Command::Changes {
+            id: rest.first().cloned(),
+        }),
+        "approve" => match rest.first() {
+            Some(id) => Ok(Command::Approve { id: id.clone() }),
+            None => Err("approve which change? omni changes lists them".into()),
+        },
+        "reject" => match rest.first() {
+            Some(id) => Ok(Command::Reject {
+                id: id.clone(),
+                reason: rest[1..].join(" "),
+            }),
+            None => Err("reject which change? omni changes lists them".into()),
+        },
+        "undo" => match rest.first() {
+            Some(id) => Ok(Command::Undo { id: id.clone() }),
+            None => Err("undo which change? omni changes lists them".into()),
+        },
         "help" => Ok(Command::Help),
         "version" => Ok(Command::Version),
         _ => {
@@ -273,6 +315,16 @@ USAGE
   omni doctor                   re-run every test this machine relies on
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
+
+AGENTS
+  omni mcp                      serve an AI agent over MCP on stdio. It can read
+                                the parts and propose changes; it cannot apply
+                                them. Start it as root: sudo -n omni mcp
+  omni changes [<id>]           what agents proposed, and what became of it
+  omni approve <id>             approve and apply a proposed change. Needs root
+                                and a person at a terminal
+  omni reject <id> [<reason>]   close a proposal without changing anything
+  omni undo <id>                remove an applied change from this machine
 
 OPTIONS
   --planner model|stub   how the intent becomes a plan. 'model' (default) asks

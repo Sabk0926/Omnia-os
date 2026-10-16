@@ -197,7 +197,7 @@ pub fn planner_for(choice: PlannerChoice, context: &Context) -> Result<Box<dyn P
     }
 }
 
-enum Installed {
+pub(crate) enum Installed {
     Yes,
     Skipped(String),
 }
@@ -208,7 +208,7 @@ enum Installed {
 /// and putting that file on the system is a privileged act that can be declined,
 /// deferred, or done on another machine entirely. Copying the `.deb` to a second
 /// box and installing it there is the intended path, not a workaround.
-fn install(deb: &Path, choice: Install) -> Result<Installed> {
+pub(crate) fn install(deb: &Path, choice: Install) -> Result<Installed> {
     if choice == Install::Never {
         return Ok(Installed::Skipped(format!(
             "--no-install was given. To install it: sudo dpkg --install {}",

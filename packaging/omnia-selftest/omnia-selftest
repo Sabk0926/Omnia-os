@@ -249,6 +249,129 @@ user_unit_really_backs_up() {
 	echo "a 0600 file in a 0750 home, copied as $TESTUSER into a 0700 directory"
 }
 
+# --- an agent, through MCP, with a person approving ------------------------
+#
+# The setup Omnia is for: an agent's account whose only privilege is a sudo
+# rule for `omni mcp`. It can propose; it cannot approve, apply, or run
+# anything else, and nothing changes until a person approves at a terminal.
+
+AGENT=omniagent
+AGENT_CAP=omnia-cap-backup-documents-$AGENT
+# Each check runs in a subshell, so the id the first one learns is passed on
+# through a file rather than a variable.
+CHANGE_FILE=/run/omnia-selftest.change
+change() { cat "$CHANGE_FILE" 2>/dev/null; }
+
+prepare_agent() {
+	id "$AGENT" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$AGENT"
+	install -d -o "$AGENT" -g "$AGENT" -m 0700 "/home/$AGENT/Documents/runbooks"
+	printf 'agent %s\n' "$(date +%s)" > "/home/$AGENT/Documents/runbooks/disk-full.md"
+	chown "$AGENT:" "/home/$AGENT/Documents/runbooks/disk-full.md"
+	# Exactly `omni mcp`, nothing else: sudoers matches the arguments too.
+	echo "$AGENT ALL=(root) NOPASSWD: /usr/bin/omni mcp" > /etc/sudoers.d/omnia-agent
+	chmod 0440 /etc/sudoers.d/omnia-agent
+}
+
+# One MCP session, as an MCP client would run it, from the agent's account.
+agent_session() {
+	su - "$AGENT" -c "sudo -n /usr/bin/omni mcp" <<-'EOF'
+		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"omnia-selftest-agent","version":"1"}}}
+		{"jsonrpc":"2.0","method":"notifications/initialized"}
+		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"propose_change","arguments":{"intent":"back up my runbooks every night","steps":[{"part":"snapshot","args":{"source":"~/Documents","destination":"/var/backups/agent-documents"}},{"part":"schedule","args":{"at":"03:30"}},{"part":"verify-restore","args":{"archive":"/var/backups/agent-documents","original":"~/Documents"}}]}}}
+		{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"propose_change","arguments":{"intent":"run a command","steps":[{"part":"shell","args":{"cmd":"id"}}]}}}
+	EOF
+}
+
+agent_proposes() {
+	out=$(agent_session) || { printf '%s\n' "$out" | tail -4; return 1; }
+	id=$(printf '%s' "$out" | grep -o '"change_id":"ch-[0-9a-f]*"' | head -1 | cut -d'"' -f4)
+	[ -n "$id" ] || { printf '%s\n' "$out" | tail -4; return 1; }
+	echo "$id" > "$CHANGE_FILE"
+	# The second request named a part that does not exist, and was turned away.
+	printf '%s' "$out" | grep -q "no part called 'shell'" || { echo "a shell part was not refused"; return 1; }
+	echo "$id proposed; 'shell' refused"
+}
+
+nothing_changes_before_approval() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	if dpkg-query -W -f='${Status}' "$AGENT_CAP" 2>/dev/null | grep -q 'install ok installed'; then
+		echo "$AGENT_CAP was installed before anyone approved it"
+		return 1
+	fi
+	[ ! -e /var/backups/agent-documents ] || { echo "the destination exists already"; return 1; }
+	omni changes "$CHANGE" | grep -q "$CHANGE  proposed" || { omni changes "$CHANGE"; return 1; }
+	echo "proposed and recorded; nothing installed"
+}
+
+agent_cannot_do_anything_else() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	for attempt in "approve $CHANGE" "ask --planner=stub --install back up my documents" "undo $CHANGE"; do
+		if su - "$AGENT" -c "sudo -n /usr/bin/omni $attempt" </dev/null >/dev/null 2>&1; then
+			echo "the agent's account could run: omni $attempt"
+			return 1
+		fi
+	done
+	echo "approve, ask and undo all refused by sudo"
+}
+
+approval_needs_a_terminal() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	if out=$(echo "$CHANGE" | omni approve "$CHANGE" 2>&1); then
+		echo "approved without a terminal"
+		return 1
+	fi
+	printf '%s' "$out" | grep -q 'needs a person at a terminal' || { printf '%s\n' "$out"; return 1; }
+	echo "refused without a terminal, even as root"
+}
+
+# A person at a terminal. `script` gives omni a real pty, the way an ssh
+# session would.
+person_approves() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	out=$(printf '%s\n' "$CHANGE" | script -qec "omni approve $CHANGE" /dev/null 2>&1) ||
+		{ printf '%s\n' "$out" | tail -6; return 1; }
+	printf '%s' "$out" | grep -q 'approved and applied' || { printf '%s\n' "$out" | tail -6; return 1; }
+	dpkg-query -W -f='${Status}' "$AGENT_CAP" | grep -q 'install ok installed' || return 1
+	grep -qx "User=$AGENT" "/lib/systemd/system/$AGENT_CAP.service" || return 1
+	echo "$AGENT_CAP installed, runs as $AGENT"
+}
+
+agent_change_really_runs() {
+	if ! systemctl start "$AGENT_CAP.service"; then
+		journalctl --no-pager -u "$AGENT_CAP.service" | tail -8
+		return 1
+	fi
+	cmp "/home/$AGENT/Documents/runbooks/disk-full.md" /var/backups/agent-documents/runbooks/disk-full.md || return 1
+	echo "copied by systemd, as $AGENT"
+}
+
+undo_takes_it_back() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	omni undo "$CHANGE" || return 1
+	if dpkg-query -W -f='${Status}' "$AGENT_CAP" 2>/dev/null | grep -q 'install ok installed'; then
+		echo "still installed after undo"
+		return 1
+	fi
+	[ ! -e "/lib/systemd/system/$AGENT_CAP.service" ] || { echo "unit left behind"; return 1; }
+	echo "removed"
+}
+
+ledger_tells_the_story() {
+	CHANGE=$(change)
+	[ -n "$CHANGE" ] || { echo "no change was proposed"; return 1; }
+	story=$(omni changes "$CHANGE") || { printf '%s\n' "$story"; return 1; }
+	for line in "proposed by omnia-selftest-agent" "approved by root (terminal)" "applied as $AGENT_CAP" "removed by root"; do
+		printf '%s' "$story" | grep -q "$line" || { echo "history lacks: $line"; printf '%s\n' "$story"; return 1; }
+	done
+	omni changes | grep -q 'ledger intact' || return 1
+	echo "proposed, approved, applied, removed; chain intact"
+}
+
 say "BEGIN $(uname -r) $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 check module_loaded module_loaded
@@ -277,6 +400,16 @@ rm -rf /var/backups/pictures
 check user_builds_and_installs user_builds_and_installs
 check user_unit_runs_as_the_user user_unit_runs_as_the_user
 check user_unit_really_backs_up user_unit_really_backs_up
+
+prepare_agent
+check agent_proposes agent_proposes
+check nothing_changes_before_approval nothing_changes_before_approval
+check agent_cannot_do_anything_else agent_cannot_do_anything_else
+check approval_needs_a_terminal approval_needs_a_terminal
+check person_approves person_approves
+check agent_change_really_runs agent_change_really_runs
+check undo_takes_it_back undo_takes_it_back
+check ledger_tells_the_story ledger_tells_the_story
 
 if [ "$FAILED" -eq 0 ]; then
 	say "RESULT PASS passed=$PASSED failed=0"

@@ -42,6 +42,7 @@ omnia-learn = { path = "crates/omnia-learn" }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 toml = "0.8"
 
 # Release profile tuned for the embedded target: the binaries live on a board

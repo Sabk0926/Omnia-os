@@ -122,6 +122,7 @@ can do both.
 | 23 | No hosted decision model for now, including TypeSafe's Jev | Jev is a closed API: no weights, no offline mode, 70-500 ms over the network. That breaks offline operation and sends user content off the machine. Its documented weak spots — counting, numeric precision, ordering dates — are exactly what autonomy triage runs on. Open-weight models with Jev's interface have since shipped (Kev, Laya), and decision 25 makes room to run one locally. The one plausible fit for Jev itself is a second opinion on whether the catalogue can satisfy an intent, and only in the opt-in cloud tier |
 | 24 | A capability runs as the user who asked for it | A backup of someone's photos should have exactly their access. Root with no capabilities can't enter a 0750 home, and giving root more would widen every unit to reach one user's files. Asking still needs root, since it installs a system package, so `sudo omni ask` builds for the person who ran sudo. `SUDO_USER` is trusted only when omni really is root, and the home comes from the user database, because sudo sets `$HOME` to root's. The package hands its destination to the user, mode 0700, and refuses to take one that already holds someone else's files. Capabilities are named and deduplicated per user, so two users' backups never collide in dpkg or in the registry |
 | 25 | Python is allowed for the decision-model service, and nowhere else | The open decision models ship as PyTorch code, and running them under their own reference code beats a converted ONNX graph that can quietly drift from it. Decision 5's reasons still hold where they apply: the service is long-running, so nothing starts an interpreter per keypress; it is not in the initramfs; it never reads BPF. It runs as its own unprivileged, sandboxed unit, listens only on loopback or a local socket (never the 0.0.0.0 some of these servers default to), and installs hash-pinned wheels into its own venv under `/opt`. It speaks TypeSafe's public decision contract, so the model behind it can be swapped without touching omni. When it is down, omni falls back to its rules and asks rather than acts. Which model it serves is still open (open question 8) |
+| 26 | The front door is an agent's, and it only proposes | Research in October 2026 found the OS framing has no first customer, while teams adopting agents have no way to let one change a long-lived server that security will sign off on: shell allowlists keep being bypassed, people approve 93% of permission prompts, and curated playbooks cannot cover the long tail. So `omni mcp` lets any MCP client (Claude Code, Codex, an AI-SRE product) act as the planner. It reads the parts and submits a plan; Omnia validates it, derives its reach from the parts, proves it in scratch and records a proposal. No tool approves, applies or undoes. A person does that with `omni approve`, which re-proves the plan before installing it and refuses without a terminal. Every step lands in a hash-chained ledger (`omnia-audit`) whose state machine cannot record an application nobody approved. The agent is recorded apart from the account the change runs as, because an agent acting under a person's account is still an agent. The local model server, autonomy, learning and the decision model are frozen until design partners say otherwise: the customer's agent supplies the intent |
 
 ## Machine profiles
 
@@ -528,8 +529,8 @@ omnia-os/
 ├── kernel/          C. Compiles; see kernel/BUILDING.md.
 │   ├── omnia-kmod/  char device, event ring, executor claim, watchdog
 │   └── bpf/         probes + the BPF-LSM floor + loader
-├── runtime/         Rust workspace, 15 crates. 10 implemented; omniad,
-│   └── crates/      omnia-modeld, autonomy, audit and learn are still stubs
+├── runtime/         Rust workspace, 15 crates. 11 implemented; omniad,
+│   └── crates/      omnia-modeld, autonomy and learn are still stubs
 ├── packaging/       build-debs.sh: omnia-cli, omnia-kmod-dkms, omnia-bpf,
 │                    omnia-selftest and the omnia metapackage
 ├── images/iso/      build-iso.sh: amd64 live ISO (BIOS + UEFI). The arm64
@@ -619,3 +620,13 @@ pipeline that already runs. If it doesn't, we find out in a week.
    default, so ours must bind loopback. CPU latency is 0.2-0.5 s on x86 and unmeasured on
    the board. Settle it by measuring on one frozen set of Omnia decisions (act or ask,
    which subsystem, which driver rung) on the floor board and a workstation.
+
+9. **Who may approve.** `omni approve` wants a terminal, which stops a script or an agent
+   piping in a yes, but an account that can run arbitrary commands can fake one with
+   `script`. The real boundary is the sudoers rule that gives the agent's account `omni mcp`
+   and nothing else; on a machine where the agent also has a shell with sudo, approval is
+   only as separate as that shell. Stronger options: approval from a second account or
+   device, a policy file for pre-approved part shapes, or an approver's signature on the
+   ledger entry. The ledger's chain also detects only edits that do not recompute it. A
+   root that rewrites the whole file consistently goes unseen until entries are anchored
+   off the machine (open question 5).

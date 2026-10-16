@@ -14,7 +14,7 @@ use crate::manifest::{substitute, ExecKind, Permissions};
 use crate::{PartsError, Result};
 
 /// One step as the model wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub part: String,
     #[serde(default)]
@@ -22,7 +22,7 @@ pub struct Step {
 }
 
 /// A whole plan as the model wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Composition {
     pub steps: Vec<Step>,
 }
