@@ -96,12 +96,16 @@ eval_floor_holds() {
 # the evidence, the rules that settle a failure on their own, and the hook
 # that records failures in the shell a terminal actually starts.
 
+# JSON, not the screen: the screen wraps at 78 columns, and a phrase split
+# across two lines does not grep.
 why_explains_without_a_model() {
-	out=$(omni why --no-model -- omnia-selftest-no-such-command </dev/null 2>&1)
-	printf '%s\n' "$out" | grep -q 'is not a command on this machine' ||
+	out=$(omni why --no-model --json -- omnia-selftest-no-such-command </dev/null 2>/dev/null)
+	printf '%s\n' "$out" | grep -q 'is not a command on this machine' &&
+		printf '%s\n' "$out" | grep -q '"kind":"rules"' ||
 		{ printf '%s\n' "$out"; return 1; }
-	out=$(ls /omnia-selftest-missing 2>&1 | omni why --no-model 2>/dev/null)
-	printf '%s\n' "$out" | grep -q '/omnia-selftest-missing does not exist' ||
+	out=$(ls /omnia-selftest-missing 2>&1 | omni why --no-model --json 2>/dev/null)
+	printf '%s\n' "$out" | grep -q '/omnia-selftest-missing does not exist' &&
+		printf '%s\n' "$out" | grep -q '"kind":"rules"' ||
 		{ printf '%s\n' "$out"; return 1; }
 	echo "a missing command and a missing path, both settled by rules"
 }
