@@ -31,6 +31,7 @@ mod eval;
 mod list;
 mod mcp;
 mod render;
+mod why;
 
 use args::{Command, Invocation};
 use context::Context;
@@ -68,6 +69,18 @@ fn run() -> i32 {
         std::env::set_var("OMNIA_GENERAL_LOG_LEVEL", "debug");
     }
 
+    // Before the context, which asks dpkg about every capability: `why` is
+    // typed straight after something went wrong, and should answer at once.
+    if let Command::Why(ref why) = invocation.command {
+        return match why::run(why, invocation.json) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("omni: {error}");
+                error.exit_code()
+            }
+        };
+    }
+
     match dispatch(invocation) {
         Ok(code) => code,
         Err(error) => {
@@ -97,7 +110,9 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Approve { ref id } => changes::approve(id, &mut context, json),
         Command::Reject { ref id, ref reason } => changes::reject(id, reason, json),
         Command::Undo { ref id } => changes::undo(id, &mut context, json),
-        // Both are handled in `run`, before any configuration is loaded.
-        Command::Help | Command::Version => unreachable!("handled before dispatch"),
+        // Handled in `run`, before the context is loaded.
+        Command::Help | Command::Version | Command::Why(_) => {
+            unreachable!("handled before dispatch")
+        }
     }
 }

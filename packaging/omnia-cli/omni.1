@@ -16,6 +16,11 @@ omni \- ask the machine for what you want
 .IR name | \fBparts\fR | \fBdevices\fR | \fBfix\fR
 .IR name | \fBdoctor\fR | \fBeval\fR }
 .br
+.B omni why
+.RB [ \-\-no\-model | \-\-model ]
+.RB [ \-\-
+.IR command ...]
+.br
 .B omni
 .RB { mcp | changes
 .RI [ id ]
@@ -81,6 +86,29 @@ Re-run every test this machine relies on.
 .B eval
 Score this machine's planner against the frozen capability set. Run it after
 changing the model or the prompt.
+.SH WHEN SOMETHING FAILS
+.TP
+.B why
+Explain the last command that failed in this shell. The shell hook prints a
+one-line hint after a failure, records the command, and defines
+.B why
+as a short name for this. First the machine is examined with read-only probes
+chosen by what failed, and every finding is numbered so the explanation can
+cite it. Failures the evidence settles alone are explained by rules, with no
+model. Otherwise the local model is asked, then the Claude API if
+.B cloud = true
+under
+.BR [explain] .
+Secrets are removed from everything a model sees. The failed command is never
+run again and nothing suggested is run.
+.TP
+.BI "why \-\- " command
+Run
+.I command
+once, showing its output as usual, and explain it if it fails.
+.TP
+.IB command " 2>&1 | omni why"
+Explain whatever is piped in.
 .SH AGENT COMMANDS
 An AI agent never gets a shell. It connects to
 .B omni mcp
@@ -132,6 +160,12 @@ doctor only: skip anything that touches the model.
 .TP
 .B \-\-dry\-run
 fix only: say what would be tried, change nothing.
+.TP
+.B \-\-no\-model
+why only: evidence and rules; ask no model.
+.TP
+.B \-\-model
+why only: ask a model even when a rule already settles it.
 .TP
 .B \-\-json
 Machine-readable output.
@@ -193,6 +227,42 @@ the one before it, so an edited or deleted entry is detected.
 .I /lib/systemd/system/omnia\-cap\-*.service
 Capabilities this machine has built. Each unit's sandboxing is rendered from
 the permissions its parts declared.
+.TP
+.I /usr/share/omnia/shell/omnia.bash\fR, \fP/usr/share/omnia/shell/omnia.zsh
+The shell hook behind
+.BR why .
+Login shells load the bash one from
+.IR /etc/profile.d/omnia.sh ;
+Omnia images also load it from
+.IR /etc/bash.bashrc .
+Elsewhere, source it from
+.I ~/.bashrc
+or
+.IR ~/.zshrc .
+.TP
+.I ~/.config/omnia/anthropic\-key
+The Claude API key for
+.BR why ,
+when
+.B ANTHROPIC_API_KEY
+is not set. Refused unless only its owner can read it.
+.SH ENVIRONMENT
+.TP
+.B OMNIA_WHY_CAPTURE=1
+Set before the shell hook loads: keep what failed commands print on stderr, so
+.B why
+can read the error message. Off by default, because stderr then becomes a pipe
+rather than the terminal, and programs that check for a terminal behave as if
+piped.
+.TP
+.B OMNIA_WHY=0
+Do not load the shell hook.
+.TP
+.B ANTHROPIC_API_KEY
+The Claude API key, for
+.B why
+with
+.BR "cloud = true" .
 .SH EXAMPLES
 .EX
 sudo omni back up my photos every night
@@ -202,6 +272,9 @@ sudo apt remove omnia\-cap\-backup\-pictures
 omni changes
 sudo omni approve ch\-3f9a0c41d2
 sudo omni undo ch\-3f9a0c41d2
+why
+why \-\- make
+make 2>&1 | omni why
 .EE
 .SH SEE ALSO
 .BR dpkg (1),

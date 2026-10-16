@@ -84,6 +84,18 @@
 /runtime/crates/omni/src/changes.rs              @Sabk0926
 
 # ---------------------------------------------------------------------------
+# What leaves the machine when `omni why` asks the Claude API.
+# ---------------------------------------------------------------------------
+#
+# Redaction is the only thing between a failed command's output and a request
+# to a remote API, and a pattern that stops matching fails silently: the
+# explanation still arrives, with a token in the request behind it. The
+# reasoner is where cloud calls are gated on `cloud = true` and where the key
+# is kept off the command line.
+/runtime/crates/omni/src/why/redact.rs           @Sabk0926
+/runtime/crates/omni/src/why/reason.rs           @Sabk0926
+
+# ---------------------------------------------------------------------------
 # The gate that configuration cannot open.
 # ---------------------------------------------------------------------------
 #
