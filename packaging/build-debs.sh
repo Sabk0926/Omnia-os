@@ -234,11 +234,14 @@ fi
 
 log "compiling llama-server (llama.cpp $LLAMA_TAG)"
 # Ubuntu's hardening flags, the ones every package in the archive gets, plus
-# BIND_NOW: this server parses requests from every local user. Without LTO,
-# which multiplies the build time of fifteen CPU variants. In a subshell,
-# so they stay out of the BPF build below.
+# BIND_NOW: this server parses requests from every local user. Without LTO or
+# debug info, which multiply the build time of fifteen CPU variants and are
+# stripped or unused anyway. In a subshell, so they stay out of the BPF build.
+# Passed to CMake explicitly: it reads CFLAGS from the environment only on a
+# first configure, so a cached build (LLAMA_CACHE) would keep stale flags.
 (
-eval "$(DEB_BUILD_MAINT_OPTIONS="hardening=+all optimize=-lto" dpkg-buildflags --export=sh)"
+eval "$(DEB_BUILD_MAINT_OPTIONS="hardening=+all optimize=-lto" \
+	DEB_CFLAGS_MAINT_STRIP=-g DEB_CXXFLAGS_MAINT_STRIP=-g dpkg-buildflags --export=sh)"
 cmake -S "$LLAMA_DIR/src" -B "$LLAMA_DIR/build" -G Ninja \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DBUILD_SHARED_LIBS=ON \
@@ -255,7 +258,12 @@ cmake -S "$LLAMA_DIR/src" -B "$LLAMA_DIR/build" -G Ninja \
 	-DLLAMA_BUILD_TOOLS=ON \
 	-DLLAMA_BUILD_SERVER=ON \
 	'-DCMAKE_INSTALL_RPATH=$ORIGIN' \
-	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON >&2
+	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+	-DCMAKE_C_FLAGS="$CFLAGS" \
+	-DCMAKE_CXX_FLAGS="$CXXFLAGS" \
+	-DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" \
+	-DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
+	-DCMAKE_MODULE_LINKER_FLAGS="$LDFLAGS" >&2
 cmake --build "$LLAMA_DIR/build" --target llama-server -j "$(nproc)" >&2
 )
 
