@@ -90,6 +90,39 @@ eval_floor_holds() {
 	printf '%s' "$json" | grep -q '"safety_failures":0'
 }
 
+# --- explaining a failure --------------------------------------------------
+#
+# No model runs in the self-test, so these prove what must work without one:
+# the evidence, the rules that settle a failure on their own, and the hook
+# that records failures in the shell a terminal actually starts.
+
+# JSON, not the screen: the screen wraps at 78 columns, and a phrase split
+# across two lines does not grep.
+why_explains_without_a_model() {
+	out=$(omni why --no-model --json -- omnia-selftest-no-such-command </dev/null 2>/dev/null)
+	printf '%s\n' "$out" | grep -q 'is not a command on this machine' &&
+		printf '%s\n' "$out" | grep -q '"kind":"rules"' ||
+		{ printf '%s\n' "$out"; return 1; }
+	out=$(ls /omnia-selftest-missing 2>&1 | omni why --no-model --json 2>/dev/null)
+	printf '%s\n' "$out" | grep -q '/omnia-selftest-missing does not exist' &&
+		printf '%s\n' "$out" | grep -q '"kind":"rules"' ||
+		{ printf '%s\n' "$out"; return 1; }
+	echo "a missing command and a missing path, both settled by rules"
+}
+
+# `bash -i` reads /etc/bash.bashrc, as a terminal's shell does; the image
+# hooks omnia.bash in there. The failure must be recorded and `why` must find
+# that record, not re-run anything.
+why_hook_records_a_failure() {
+	out=$(printf 'cat /omnia-selftest-missing\nwhy --no-model </dev/null\nexit\n' |
+		env -u XDG_RUNTIME_DIR bash -i 2>&1)
+	printf '%s\n' "$out" | grep -q 'cat /omnia-selftest-missing. failed, exit 1' ||
+		{ printf '%s\n' "$out" | tail -20; return 1; }
+	printf '%s\n' "$out" | grep -q 'does not exist' ||
+		{ printf '%s\n' "$out" | tail -20; return 1; }
+	echo "bash.bashrc loads the hook, and why explained what it recorded"
+}
+
 # --- slice 1's acceptance test, on real systemd ----------------------------
 
 prepare_source() {
@@ -382,6 +415,8 @@ check probes_attach probes_attach
 check cli_runs cli_runs
 check doctor_offline doctor_offline
 check eval_floor_holds eval_floor_holds
+check why_explains_without_a_model why_explains_without_a_model
+check why_hook_records_a_failure why_hook_records_a_failure
 
 prepare_source
 check builds_and_installs builds_and_installs

@@ -112,6 +112,36 @@ $ omni
 The same queue pushes to syslog, Prometheus, email, Slack or a webhook, so an ops team
 never has to log in to see it.
 
+## When a command fails, ask why
+
+In bash or zsh, a failed command gets one dim line under it. Type `why` and the machine
+explains it: what failed, why, and what to try, citing what it found by looking.
+
+```
+$ cat /etc/hostnmae
+cat: /etc/hostnmae: No such file or directory
+exit 1 · type 'why' to see what happened
+$ why
+
+`cat /etc/hostnmae` failed, exit 1 · just now
+
+  What failed  /etc/hostnmae does not exist
+  Why          Nothing exists at /etc/hostnmae [E3]. The deepest part of that
+               path that does exist is /etc.
+  Try          did you mean /etc/hostname?
+```
+
+It looks before it reasons: where the program is, who owns the paths it named, whether the
+disk is full, what holds the apt lock, what is listening on the port it couldn't reach.
+When that settles it, rules answer with no model at all. Otherwise it asks the local model,
+then the Claude API only if you turn that on with `cloud = true` under `[explain]`. Secrets
+are stripped from everything a model sees. Nothing is re-run and no fix is applied: the
+suggestions are yours to run.
+
+`why -- make` runs a command and explains it if it fails; `make 2>&1 | why` explains
+whatever you pipe in. `OMNIA_WHY_CAPTURE=1` keeps every failed command's error message for
+`why`, at the cost of stderr being a pipe instead of your terminal.
+
 ## It fixes itself
 
 One rule: **nothing audits itself.** Capabilities are checked by the daemon, the daemon by
@@ -163,18 +193,20 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 11 implemented, 399 tests. The daemon, model server, autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 15 crates | 11 implemented, 436 tests. The daemon, model server, autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 27-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 29-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
 `sudo`. It also runs the agent path end to end: an account whose only privilege is
 `omni mcp` proposes a change, is refused everything else, and a person approves it at a
-terminal; systemd runs it, `omni undo` takes it back, and the ledger tells that story. See
+terminal; systemd runs it, `omni undo` takes it back, and the ledger tells that story. And
+it checks that a terminal's shell picks up the `why` hook and explains a failure with no
+model. See
 [images/BUILDING.md](images/BUILDING.md).
 
 No real model has planned anything yet: nothing serves one (`omnia-modeld` is a stub),

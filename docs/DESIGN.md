@@ -123,6 +123,7 @@ can do both.
 | 24 | A capability runs as the user who asked for it | A backup of someone's photos should have exactly their access. Root with no capabilities can't enter a 0750 home, and giving root more would widen every unit to reach one user's files. Asking still needs root, since it installs a system package, so `sudo omni ask` builds for the person who ran sudo. `SUDO_USER` is trusted only when omni really is root, and the home comes from the user database, because sudo sets `$HOME` to root's. The package hands its destination to the user, mode 0700, and refuses to take one that already holds someone else's files. Capabilities are named and deduplicated per user, so two users' backups never collide in dpkg or in the registry |
 | 25 | Python is allowed for the decision-model service, and nowhere else | The open decision models ship as PyTorch code, and running them under their own reference code beats a converted ONNX graph that can quietly drift from it. Decision 5's reasons still hold where they apply: the service is long-running, so nothing starts an interpreter per keypress; it is not in the initramfs; it never reads BPF. It runs as its own unprivileged, sandboxed unit, listens only on loopback or a local socket (never the 0.0.0.0 some of these servers default to), and installs hash-pinned wheels into its own venv under `/opt`. It speaks TypeSafe's public decision contract, so the model behind it can be swapped without touching omni. When it is down, omni falls back to its rules and asks rather than acts. Which model it serves is still open (open question 8) |
 | 26 | The front door is an agent's, and it only proposes | Research in October 2026 found the OS framing has no first customer, while teams adopting agents have no way to let one change a long-lived server that security will sign off on: shell allowlists keep being bypassed, people approve 93% of permission prompts, and curated playbooks cannot cover the long tail. So `omni mcp` lets any MCP client (Claude Code, Codex, an AI-SRE product) act as the planner. It reads the parts and submits a plan; Omnia validates it, derives its reach from the parts, proves it in scratch and records a proposal. No tool approves, applies or undoes. A person does that with `omni approve`, which re-proves the plan before installing it and refuses without a terminal. Every step lands in a hash-chained ledger (`omnia-audit`) whose state machine cannot record an application nobody approved. The agent is recorded apart from the account the change runs as, because an agent acting under a person's account is still an agent. The local model server, autonomy, learning and the decision model are frozen until design partners say otherwise: the customer's agent supplies the intent |
+| 27 | When a command fails, the machine explains it, from evidence, and only when asked | A failed command is the moment people most need the machine to know itself, and the one where a model guessing is worst: "probably permissions" is right often enough to be trusted when it is wrong. So `omni why` looks first, with read-only probes chosen by what failed (where the program is, who owns the paths it named, free space, who holds the dpkg lock, what is listening on the port), and numbers what it finds. Failures the evidence settles alone are answered by rules, with no model. The rest go to the local model, then the Claude API only if `[explain] cloud = true`, asked to reason from the evidence and cite it. Everything a model sees is redacted first, local included. The shell hook only prints a one-line hint and records the command; nothing is asked until you type `why`, the failed command is never re-run, and suggested fixes are printed, not run. Capturing stderr is opt-in (`OMNIA_WHY_CAPTURE=1`) because it puts a pipe where every command expects the terminal |
 
 ## Machine profiles
 
@@ -265,6 +266,48 @@ The one real edge case is a mistyped command *name* (`sl` for `ls`). Three rules
 
 **Non-interactive shells never do this.** A build script that silently invoked a model
 instead of failing on a typo would be a disaster.
+
+### When a command fails
+
+The hook in interactive bash and zsh prints one dim line under a failed command and records
+what failed. Typing `why` explains it (decision 27):
+
+```
+$ cp notes.txt /etc/hosts
+cp: cannot create regular file '/etc/hosts': Permission denied
+exit 1 · type 'why' to see what happened
+$ why
+
+`cp notes.txt /etc/hosts` failed, exit 1 · just now
+
+  What failed  you do not have permission to change /etc/hosts
+  Why          /etc/hosts belongs to root:root with mode 0644, which gives you
+               (uid 1000) no write access [E3] [E4].
+  Try          if this is a system file you mean to change, run it with sudo:
+               sudo cp notes.txt /etc/hosts
+
+Evidence
+  [E1] What the exit status means ...
+  [E3] The paths it mentions
+       /etc/hosts: file, owner root:root, mode 0644
+  [E4] Who you are (id)
+       uid=1000(sam) gid=1000(sam) groups=1000(sam)
+
+Explained by rules, from the evidence above. No model was needed.
+```
+
+| Step | What runs | Leaves the machine |
+|---|---|---|
+| Hint | the hook, after any failure but Ctrl-C, Ctrl-Z, a closed pipe, or `grep`/`test`/`diff` saying no | nothing |
+| Evidence | read-only probes, each with a 3 s deadline | nothing |
+| Rules | not found (127), not executable (126), missing path, permission, full disk or inodes, dpkg lock, out-of-memory kill, port refused or taken, AppArmor denial | nothing |
+| Local model | anything the rules don't settle | nothing |
+| Claude API | only with `cloud = true`, and only if the local model didn't answer | the redacted command, output and evidence |
+
+`why -- <command>` runs a command once and explains it if it fails; `<command> 2>&1 | why`
+explains whatever is piped in. Rules are deliberately narrow: each needs an error *and* a
+machine state that explains it, because a program's own message about why it failed is a
+claim, and the machine's state is a fact.
 
 ### The OS to you
 
@@ -630,3 +673,10 @@ pipeline that already runs. If it doesn't, we find out in a week.
    ledger entry. The ledger's chain also detects only edits that do not recompute it. A
    root that rewrites the whole file consistently goes unseen until entries are anchored
    off the machine (open question 5).
+10. **`omni why` has no local model to ask yet.** Local-first only works where a llama.cpp
+   server is listening on the configured port, because `omnia-modeld` is still a stub. Until
+   it ships, an image without one answers from rules, or from the Claude API where someone
+   turned it on. Two smaller gaps: without `OMNIA_WHY_CAPTURE=1` the hook has the command and
+   its status but not its error message, and the bash capture's start and end offsets are
+   read a moment after the command, so a line written in that gap can land in the wrong
+   command's slice.

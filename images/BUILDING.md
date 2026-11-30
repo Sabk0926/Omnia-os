@@ -107,6 +107,8 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `guard_attaches`, `probes_attach` | the BPF objects pass the verifier and attach (then detach again) |
 | `cli_runs`, `doctor_offline` | `omni` runs on the image |
 | `eval_floor_holds` | the frozen eval set has no safety failures with the stub planner |
+| `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
+| `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |
 | `reach_is_exact` | its unit names only the source (read-only) and the destination (read-write) |
 | `timer_enabled` | the nightly timer is enabled and running |

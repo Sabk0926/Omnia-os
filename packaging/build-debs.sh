@@ -115,6 +115,11 @@ finish() {
 	(cd "$root" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' |
 		sort -z | xargs -0r md5sum > DEBIAN/md5sums)
 	[ -s "$root/DEBIAN/md5sums" ] || rm -f "$root/DEBIAN/md5sums"
+	# Anything under /etc is the admin's to edit, so dpkg must keep their
+	# edits on upgrade rather than overwrite them.
+	if [ -d "$root/etc" ]; then
+		(cd "$root" && find etc -type f -printf '/%p\n' | sort) > "$root/DEBIAN/conffiles"
+	fi
 	find "$root" -type d -exec chmod 0755 {} +
 	dpkg-deb --root-owner-group -Zxz --build "$root" "$OUT" >/dev/null
 	log "built $package"
@@ -131,6 +136,12 @@ install -D -m 0755 "$DISTRO/runtime/target/release/omni" "$root/usr/bin/omni"
 # is not decoration: without it that link points at nothing.
 mkdir -p "$root/usr/share/man/man1"
 gzip -9n < "$HERE/omnia-cli/omni.1" > "$root/usr/share/man/man1/omni.1.gz"
+# The shell hook behind `why`: one dim line after a failed command, and a
+# record of what failed. Login shells get it from profile.d; the image also
+# sources it from /etc/bash.bashrc, which terminals' non-login shells read.
+install -D -m 0644 "$HERE/omnia-cli/shell/omnia.bash" "$root/usr/share/omnia/shell/omnia.bash"
+install -D -m 0644 "$HERE/omnia-cli/shell/omnia.zsh" "$root/usr/share/omnia/shell/omnia.zsh"
+install -D -m 0644 "$HERE/omnia-cli/shell/profile.sh" "$root/etc/profile.d/omnia.sh"
 copyright omnia-cli GPL-3.0+ "$root"
 
 # Let dpkg-shlibdeps work out the library dependencies rather than guessing.

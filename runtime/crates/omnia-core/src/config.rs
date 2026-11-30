@@ -64,6 +64,19 @@ default_syscall_filter = "@system-service"
 protect_system = "strict"
 private_network = true
 
+[explain]
+# `omni why` explains the last command that failed in your shell. It gathers
+# evidence from this machine first, and answers from rules alone when they are
+# conclusive. Otherwise it asks a model, the local one first.
+local = true
+# Ask the Claude API when no local model answers. Off unless you turn it on:
+# the command, its error output and the evidence leave the machine, with
+# tokens, keys and passwords stripped first. The key is read from
+# ANTHROPIC_API_KEY or ~/.config/omnia/anthropic-key, which must be mode 0600.
+cloud = false
+cloud_model = "claude-opus-5-5"
+timeout_seconds = 60
+
 [policy]
 locked = []
 "#;
@@ -111,6 +124,15 @@ pub struct SandboxConfig {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct ExplainConfig {
+    pub local: bool,
+    pub cloud: bool,
+    pub cloud_model: String,
+    pub timeout_seconds: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyConfig {
     pub locked: Vec<String>,
 }
@@ -122,6 +144,7 @@ pub struct Settings {
     pub model: ModelConfig,
     pub forge: ForgeConfig,
     pub sandbox: SandboxConfig,
+    pub explain: ExplainConfig,
     pub policy: PolicyConfig,
 }
 
@@ -345,14 +368,19 @@ fn strip_recursive(
 /// `OMNIA_<SECTION>_<KEY>=value`, e.g. `OMNIA_MODEL_PORT=9200`.
 ///
 /// Reserved variables that select paths rather than settings are skipped, or
-/// `OMNIA_STATE=/srv/x` would be parsed as section "state" with no key.
+/// `OMNIA_STATE=/srv/x` would be parsed as section "state" with no key. So are
+/// the shell hook's own: they live in people's environments, and
+/// `OMNIA_WHY_CAPTURE=1` must not make every `omni` refuse its configuration.
 fn environment_layer() -> toml::map::Map<String, Value> {
-    const RESERVED: [&str; 5] = [
+    const RESERVED: [&str; 8] = [
         "OMNIA_PREFIX",
         "OMNIA_ETC",
         "OMNIA_STATE",
         "OMNIA_CONFIG",
         "OMNIA_LOG",
+        "OMNIA_WHY",
+        "OMNIA_WHY_CAPTURE",
+        "OMNIA_WHY_SHELL",
     ];
 
     let mut sections: BTreeMap<String, toml::map::Map<String, Value>> = BTreeMap::new();

@@ -129,6 +129,16 @@ export BUILD_SYSTEM="Ubuntu"
 export FLAVOUR="Omnia"
 EOF
 
+# Terminals start non-login shells, which read /etc/bash.bashrc and never
+# profile.d. Ubuntu's bashrc has no drop-in directory, and a package may not
+# edit another package's conffile, so the image does it: this is the one place
+# the distribution, rather than a package, decides what every shell loads.
+cat >> "$ROOTFS/etc/bash.bashrc" <<'EOF'
+
+# Omnia: after a failed command, offer `why` to explain it.
+[ -r /usr/share/omnia/shell/omnia.bash ] && . /usr/share/omnia/shell/omnia.bash
+EOF
+
 # DHCP on whatever wired interface turns up.
 mkdir -p "$ROOTFS/etc/systemd/network"
 cat > "$ROOTFS/etc/systemd/network/20-wired.network" <<'EOF'

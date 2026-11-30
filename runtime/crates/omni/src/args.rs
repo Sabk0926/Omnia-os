@@ -62,6 +62,8 @@ pub enum Command {
     Undo {
         id: String,
     },
+    /// Explain the command that just failed.
+    Why(Why),
     Help,
     Version,
 }
@@ -84,6 +86,17 @@ pub enum PlannerChoice {
     Stub,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Why {
+    /// Run this command and explain it if it fails. Empty: explain the last
+    /// failure the shell hook recorded, or whatever is piped in.
+    pub run: Vec<String>,
+    /// Evidence and rules only. Nothing is asked of any model.
+    pub no_model: bool,
+    /// Ask a model even when a rule already settles it.
+    pub force_model: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Install {
     /// Install if this process can; otherwise print what to run.
@@ -99,8 +112,9 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 16] = [
+const SUBCOMMANDS: [&str; 17] = [
     "ask",
+    "why",
     "mcp",
     "changes",
     "approve",
@@ -126,6 +140,8 @@ where
     let mut verbose = false;
     let mut offline = false;
     let mut dry_run = false;
+    let mut no_model = false;
+    let mut force_model = false;
     let mut planner = PlannerChoice::Model;
     let mut install = Install::Auto;
     let mut positional: Vec<String> = Vec::new();
@@ -145,6 +161,8 @@ where
             "-V" | "--version" => return Ok(invocation(Command::Version, json, verbose)),
             "--offline" => offline = true,
             "--dry-run" => dry_run = true,
+            "--no-model" => no_model = true,
+            "--model" => force_model = true,
             "--install" => install = Install::Always,
             "--no-install" => install = Install::Never,
             "--planner" => {
@@ -163,7 +181,16 @@ where
         }
     }
 
-    let command = command_from(positional, planner, install, offline, dry_run)?;
+    let mut command = command_from(positional, planner, install, offline, dry_run)?;
+    if let Command::Why(why) = &mut command {
+        if no_model && force_model {
+            return Err("--model and --no-model contradict each other".into());
+        }
+        why.no_model = no_model;
+        why.force_model = force_model;
+    } else if no_model || force_model {
+        return Err("--model and --no-model only apply to omni why".into());
+    }
     Ok(invocation(command, json, verbose))
 }
 
@@ -249,6 +276,10 @@ fn command_from(
             Some(id) => Ok(Command::Undo { id: id.clone() }),
             None => Err("undo which change? omni changes lists them".into()),
         },
+        "why" => Ok(Command::Why(Why {
+            run: rest.to_vec(),
+            ..Why::default()
+        })),
         "help" => Ok(Command::Help),
         "version" => Ok(Command::Version),
         _ => {
@@ -283,7 +314,7 @@ fn nearest_subcommand(word: &str) -> Option<&'static str> {
 
 /// Levenshtein, two rows. Small inputs, so the allocation does not matter and
 /// the clarity does.
-fn edit_distance(left: &str, right: &str) -> usize {
+pub fn edit_distance(left: &str, right: &str) -> usize {
     let left: Vec<char> = left.chars().collect();
     let right: Vec<char> = right.chars().collect();
     let mut previous: Vec<usize> = (0..=right.len()).collect();
@@ -316,6 +347,12 @@ USAGE
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
 
+WHEN SOMETHING FAILS
+  omni why                      explain the last command that failed in this
+                                shell. The shell hook offers it, as plain 'why'
+  omni why -- <command>         run a command and explain it if it fails
+  <command> 2>&1 | omni why     explain whatever is piped in
+
 AGENTS
   omni mcp                      serve an AI agent over MCP on stdio. It can read
                                 the parts and propose changes; it cannot apply
@@ -334,6 +371,8 @@ OPTIONS
   --no-install           build the package but leave it uninstalled
   --offline              doctor only: skip anything that touches the model
   --dry-run              fix only: say what would be tried, change nothing
+  --no-model             why only: evidence and rules, ask no model
+  --model                why only: ask a model even when a rule settles it
   --json                 machine-readable output
   -v, --verbose          debug logging, including model cache statistics
   -h, --help             this
@@ -513,6 +552,29 @@ mod tests {
                 "'{subcommand}' is missing from the help text"
             );
         }
+    }
+
+    #[test]
+    fn why_takes_a_command_after_a_double_dash() {
+        let invocation = parse_args(&["why", "--no-model", "--", "ls", "-la", "/nope"]).unwrap();
+        assert_eq!(
+            invocation.command,
+            Command::Why(Why {
+                run: vec!["ls".into(), "-la".into(), "/nope".into()],
+                no_model: true,
+                force_model: false,
+            })
+        );
+        assert_eq!(
+            parse_args(&["why"]).unwrap().command,
+            Command::Why(Why::default())
+        );
+    }
+
+    #[test]
+    fn model_flags_belong_to_why_alone() {
+        assert!(parse_args(&["doctor", "--no-model"]).is_err());
+        assert!(parse_args(&["why", "--model", "--no-model"]).is_err());
     }
 
     #[test]
