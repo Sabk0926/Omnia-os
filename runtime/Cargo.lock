@@ -180,6 +180,13 @@ dependencies = [
 [[package]]
 name = "omnia-modeld"
 version = "0.1.0"
+dependencies = [
+ "libc",
+ "omnia-core",
+ "omnia-http",
+ "omnia-model",
+ "sha2",
+]
 
 [[package]]
 name = "omnia-parts"

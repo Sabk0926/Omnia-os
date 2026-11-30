@@ -193,12 +193,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 11 implemented, 436 tests. The daemon, model server, autonomy and learning crates are stubs |
-| `packaging/` — Omnia's own `.deb`s | done: cli, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
+| `runtime/` — Rust workspace, 15 crates | 12 implemented, 454 tests. The daemon, autonomy and learning crates are stubs |
+| `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 29-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 35-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -206,11 +206,27 @@ byte for byte and private, both for root and for an ordinary user going through 
 `omni mcp` proposes a change, is refused everything else, and a person approves it at a
 terminal; systemd runs it, `omni undo` takes it back, and the ledger tells that story. And
 it checks that a terminal's shell picks up the `why` hook and explains a failure with no
-model. See
+model, and runs the real model server through its sandboxed unit: ready only once the
+model has loaded, unprivileged, on loopback alone. See
 [images/BUILDING.md](images/BUILDING.md).
 
-No real model has planned anything yet: nothing serves one (`omnia-modeld` is a stub),
-so the image works with `--planner=stub`.
+**The local model is one command away.** No weights ship in the image (3.3 GB would
+triple it). On a machine with 8 GB of memory:
+
+```
+$ sudo omnia-modeld fetch
+Fetching the orchestrator model: gemma-4-E2B_q4_0-it.gguf (3.3 GB, Apache-2.0)
+  from google/gemma-4-E2B-it-qat-q4_0-gguf at commit 675cff42a74c
+Checking it against its pin...
+gemma-4-E2B_q4_0-it.gguf is verified and in place.
+omnia-modeld is serving it on this machine. `omni why` now asks it first.
+```
+
+`omnia-modeld` runs llama.cpp's server on loopback, sandboxed, with the file checked
+against its pinned SHA-256. `omni why` then explains what its rules cannot, on the machine:
+a C syntax error took 12 seconds on four x86 cores, citing the compiler's own line. The
+planner is not there yet. Against Gemma 4 E2B it scores 6 of 15 on the frozen eval, with
+three safety failures, so building on the image still uses `--planner=stub`:
 
 ```
 $ sudo omni ask "back up my photos every night" --planner=stub

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+	# Where fetched models go. Created here rather than shipped: dpkg owning
+	# it would mean `apt remove` deleting gigabytes someone downloaded on
+	# purpose, and a reinstall downloading them again.
+	mkdir -p /var/lib/omnia/models
+	chmod 0755 /var/lib/omnia /var/lib/omnia/models
+
+	# Enabled, and skipped by its ExecCondition until a model is fetched.
+	deb-systemd-helper enable omnia-modeld.service >/dev/null
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+		# An upgrade restarts a server that was running; a fresh install
+		# with nothing fetched starts nothing.
+		deb-systemd-invoke try-restart omnia-modeld.service >/dev/null || true
+	fi
+fi

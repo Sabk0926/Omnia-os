@@ -1,0 +1,423 @@
+//! What the server will run, decided before anything runs.
+//!
+//! Every refusal happens here, from configuration and the state of the disk,
+//! so that `omnia-modeld check` can say exactly what `serve` would do and why
+//! it would not. Nothing in this module starts a process or writes a file.
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+
+use omnia_core::config::Settings;
+use omnia_model::{PinnedModel, Tier};
+
+/// The server, its model and how it is started.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub tier: Tier,
+    pub server: PathBuf,
+    pub model: PathBuf,
+    /// The pin this file must match. `None` when an admin named a file with
+    /// `[modeld] model_file`, which is served as it is.
+    pub pinned: Option<&'static PinnedModel>,
+    pub host: String,
+    pub port: u16,
+    pub context: u32,
+    pub threads: u32,
+}
+
+/// Why there is nothing to serve.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refusal {
+    /// The usual state of a fresh machine: the tier is pinned, but its file
+    /// has not been downloaded. Not an error, and the unit is skipped rather
+    /// than failed.
+    NotFetched {
+        tier: Tier,
+        model: &'static PinnedModel,
+        path: PathBuf,
+    },
+    /// Something an admin has to change.
+    Misconfigured(String),
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::NotFetched { tier, model, path } => write!(
+                f,
+                "no model to serve: the {tier} tier runs {} ({}), which is not at {} yet. \
+                 Fetch it with: sudo omnia-modeld fetch",
+                model.file,
+                model.size_gb(),
+                path.display()
+            ),
+            Refusal::Misconfigured(why) => f.write_str(why),
+        }
+    }
+}
+
+/// What the machine offers, separated out so the decision can be tested.
+#[derive(Debug, Clone)]
+pub struct Machine {
+    pub models_dir: PathBuf,
+    /// Total memory in bytes, when it could be read.
+    pub memory: Option<u64>,
+}
+
+impl Machine {
+    pub fn this_one() -> Machine {
+        Machine {
+            models_dir: omnia_core::paths::models_dir(),
+            memory: total_memory(),
+        }
+    }
+}
+
+pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> {
+    let tier: Tier = settings
+        .model
+        .tier
+        .parse()
+        .map_err(|e| Refusal::Misconfigured(format!("[model] tier: {e}")))?;
+    if matches!(tier, Tier::Micro | Tier::Cloud) {
+        return Err(Refusal::Misconfigured(format!(
+            "[model] tier is {tier}, which omnia-modeld does not serve: micro has no pinned \
+             model yet, and cloud never runs on this machine. Use orchestrator or desktop."
+        )));
+    }
+
+    // The server has no authentication. Anything that can reach the port can
+    // use the model and read what it was last asked, so the port is for this
+    // machine and nobody else.
+    let host = settings.model.host.trim().to_string();
+    if !is_loopback(&host) {
+        return Err(Refusal::Misconfigured(format!(
+            "[model] host is {host}, but omnia-modeld only listens on loopback \
+             (127.0.0.1, ::1 or localhost): llama-server has no authentication"
+        )));
+    }
+
+    let modeld = &settings.modeld;
+    let server = PathBuf::from(&modeld.server);
+    if !is_executable(&server) {
+        return Err(Refusal::Misconfigured(format!(
+            "llama-server is not at {} (from [modeld] server). It comes with the \
+             omnia-llama package.",
+            server.display()
+        )));
+    }
+    if modeld.context < 512 {
+        return Err(Refusal::Misconfigured(format!(
+            "[modeld] context is {}; a request alone needs a few thousand tokens",
+            modeld.context
+        )));
+    }
+
+    let (model, pinned) = if modeld.model_file.trim().is_empty() {
+        let Some(pin) = omnia_model::pinned(tier) else {
+            return Err(Refusal::Misconfigured(format!(
+                "the {tier} tier has no pinned model"
+            )));
+        };
+        let path = machine.models_dir.join(pin.file);
+        if !path.is_file() {
+            return Err(Refusal::NotFetched {
+                tier,
+                model: pin,
+                path,
+            });
+        }
+        (path, Some(pin))
+    } else {
+        let path = PathBuf::from(modeld.model_file.trim());
+        if !path.is_file() {
+            return Err(Refusal::Misconfigured(format!(
+                "[modeld] model_file is {}, which is not a file",
+                path.display()
+            )));
+        }
+        (path, None)
+    };
+
+    let size = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
+    let headroom = modeld.memory_headroom_mb.saturating_mul(1 << 20);
+    if let Some(memory) = machine.memory {
+        if memory < size.saturating_add(headroom) {
+            return Err(Refusal::Misconfigured(format!(
+                "this machine has {} of memory, and {} needs {} for itself plus {} for \
+                 everything else ([modeld] memory_headroom_mb). Serving it would push the \
+                 machine into swap. Use a smaller tier, or a machine with more memory.",
+                human_size(memory),
+                model.file_name().unwrap_or_default().to_string_lossy(),
+                human_size(size),
+                human_size(headroom),
+            )));
+        }
+    }
+
+    Ok(Plan {
+        tier,
+        server,
+        model,
+        pinned,
+        host,
+        port: settings.model.port,
+        context: modeld.context,
+        threads: modeld.threads,
+    })
+}
+
+impl Plan {
+    /// The server's command line.
+    ///
+    /// Each flag is a decision, so each is explained:
+    pub fn argv(&self) -> Vec<String> {
+        let mut argv = vec![
+            self.server.display().to_string(),
+            "--model".into(),
+            self.model.display().to_string(),
+            // Loopback only; see `resolve`.
+            "--host".into(),
+            self.host.clone(),
+            "--port".into(),
+            self.port.to_string(),
+            "--ctx-size".into(),
+            self.context.to_string(),
+            // One slot. The KV cache holds one conversation's prefix, and with
+            // several slots consecutive requests can land in different ones
+            // and miss the cache they were built to hit.
+            "--parallel".into(),
+            "1".into(),
+            // The model's own chat template, which `omnia-model` applies
+            // through /apply-template.
+            "--jinja".into(),
+            // No browser chat on a port meant for this machine's programs.
+            "--no-webui".into(),
+            // /slots shows the last prompt in each slot. Every local user can
+            // reach the port, and a prompt holds someone's command and its
+            // error output.
+            "--no-slots".into(),
+            // What /props and the logs call the model: the role, not a file.
+            "--alias".into(),
+            self.tier.to_string(),
+        ];
+        if self.threads > 0 {
+            argv.push("--threads".into());
+            argv.push(self.threads.to_string());
+        }
+        argv
+    }
+
+    /// The command line as one line a person can read.
+    pub fn command_line(&self) -> String {
+        self.argv()
+            .iter()
+            .map(|word| {
+                if word.is_empty() || word.contains(char::is_whitespace) {
+                    format!("'{word}'")
+                } else {
+                    word.clone()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    if host == "localhost" || host == "::1" || host == "[::1]" {
+        return true;
+    }
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(address) => address.is_loopback(),
+        Err(_) => false,
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+/// MemTotal, in bytes.
+pub fn total_memory() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    parse_memtotal(&meminfo)
+}
+
+fn parse_memtotal(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kib * 1024)
+}
+
+/// Gigabytes for models, megabytes for anything smaller, one decimal.
+pub fn human_size(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1e6)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnia_core::config::Config;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir =
+                std::env::temp_dir().join(format!("omnia-modeld-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("models")).unwrap();
+            Scratch(dir)
+        }
+
+        fn server(&self) -> PathBuf {
+            let path = self.0.join("llama-server");
+            std::fs::write(&path, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        }
+
+        fn machine(&self, memory: u64) -> Machine {
+            Machine {
+                models_dir: self.0.join("models"),
+                memory: Some(memory),
+            }
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn settings(server: &Path) -> Settings {
+        let mut settings = Config::load(false).unwrap().settings;
+        settings.modeld.server = server.display().to_string();
+        settings
+    }
+
+    const PLENTY: u64 = 64 << 30;
+
+    #[test]
+    fn a_fresh_machine_has_nothing_fetched_and_says_how_to_fix_it() {
+        let scratch = Scratch::new("fresh");
+        let settings = settings(&scratch.server());
+        let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+        assert!(matches!(
+            refusal,
+            Refusal::NotFetched {
+                tier: Tier::Orchestrator,
+                ..
+            }
+        ));
+        assert!(
+            refusal.to_string().contains("sudo omnia-modeld fetch"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn a_fetched_pin_is_served_on_loopback_with_one_slot() {
+        let scratch = Scratch::new("fetched");
+        let settings = settings(&scratch.server());
+        let pin = omnia_model::pinned(Tier::Orchestrator).unwrap();
+        std::fs::write(scratch.0.join("models").join(pin.file), b"gguf").unwrap();
+
+        let plan = resolve(&settings, &scratch.machine(PLENTY)).unwrap();
+        assert_eq!(plan.pinned, Some(pin));
+        let argv = plan.argv();
+        let after = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(after("--host"), "127.0.0.1");
+        assert_eq!(after("--port"), "9111");
+        assert_eq!(after("--parallel"), "1");
+        assert_eq!(after("--alias"), "orchestrator");
+        assert!(argv.contains(&"--no-slots".to_string()));
+        assert!(argv.contains(&"--no-webui".to_string()));
+        assert!(
+            !argv.contains(&"--threads".to_string()),
+            "0 leaves it to llama.cpp"
+        );
+    }
+
+    #[test]
+    fn a_host_anyone_could_reach_is_refused() {
+        let scratch = Scratch::new("host");
+        for host in ["0.0.0.0", "192.168.1.10", "example.com", "::"] {
+            let mut settings = settings(&scratch.server());
+            settings.model.host = host.into();
+            let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+            assert!(
+                refusal.to_string().contains("loopback"),
+                "{host}: {refusal}"
+            );
+        }
+        for host in ["127.0.0.1", "127.0.0.2", "::1", "localhost"] {
+            assert!(is_loopback(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn too_little_memory_is_refused_with_the_numbers() {
+        let scratch = Scratch::new("memory");
+        let mut settings = settings(&scratch.server());
+        let model = scratch.0.join("tiny.gguf");
+        std::fs::write(&model, vec![0u8; 4096]).unwrap();
+        settings.modeld.model_file = model.display().to_string();
+        settings.modeld.memory_headroom_mb = 1024;
+
+        let refusal = resolve(&settings, &scratch.machine(512 << 20)).unwrap_err();
+        assert!(refusal.to_string().contains("memory"), "{refusal}");
+        assert!(resolve(&settings, &scratch.machine(2 << 30)).is_ok());
+    }
+
+    #[test]
+    fn a_named_file_is_served_unpinned() {
+        let scratch = Scratch::new("named");
+        let mut settings = settings(&scratch.server());
+        let model = scratch.0.join("stories.gguf");
+        std::fs::write(&model, b"gguf").unwrap();
+        settings.modeld.model_file = model.display().to_string();
+        settings.modeld.threads = 2;
+
+        let plan = resolve(&settings, &scratch.machine(PLENTY)).unwrap();
+        assert_eq!(plan.pinned, None);
+        assert_eq!(plan.model, model);
+        assert!(plan.command_line().contains("--threads 2"));
+    }
+
+    #[test]
+    fn missing_server_and_unservable_tiers_are_configuration_errors() {
+        let scratch = Scratch::new("config");
+        let settings_without = settings(&scratch.0.join("nope"));
+        let refusal = resolve(&settings_without, &scratch.machine(PLENTY)).unwrap_err();
+        assert!(refusal.to_string().contains("omnia-llama"), "{refusal}");
+
+        for tier in ["cloud", "micro"] {
+            let mut settings = settings(&scratch.server());
+            settings.model.tier = tier.into();
+            let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+            assert!(matches!(refusal, Refusal::Misconfigured(_)), "{tier}");
+        }
+    }
+
+    #[test]
+    fn sizes_read_in_the_unit_that_fits() {
+        assert_eq!(human_size(3_349_516_256), "3.3 GB");
+        assert_eq!(human_size(1_185_376), "1.2 MB");
+    }
+
+    #[test]
+    fn memtotal_is_read_in_bytes() {
+        let meminfo = "MemTotal:        8041228 kB\nMemFree:  100 kB\n";
+        assert_eq!(parse_memtotal(meminfo), Some(8_041_228 * 1024));
+        assert_eq!(parse_memtotal("nothing"), None);
+    }
+}

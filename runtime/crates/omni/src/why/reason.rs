@@ -78,7 +78,8 @@ pub fn local(
     let client = ModelClient::from_config(model);
     if !client.reachable() {
         misses.notes.push(format!(
-            "the local model server is not running (expected at {}:{})",
+            "the local model server is not running at {}:{}. Fetch a model and start it \
+             with: sudo omnia-modeld fetch",
             model.host, model.port
         ));
         return None;
@@ -94,8 +95,11 @@ pub fn local(
             match parse(&completion.text) {
                 Some(answer) => Some((answer, Reasoner::Local(name))),
                 None => {
+                    omnia_core::debug!("why", "unreadable answer: {:?}", completion.text);
                     misses.notes.push(
-                        "the local model answered, but not in a shape that could be read".into(),
+                        "the local model answered, but not in a shape that could be read \
+                         (omni -v why shows what it said)"
+                            .into(),
                     );
                     None
                 }

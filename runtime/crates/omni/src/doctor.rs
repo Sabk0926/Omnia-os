@@ -112,7 +112,7 @@ fn model(context: &Context, report: &mut Report) {
     let reachable = client.reachable();
 
     let status = if !reachable {
-        "not answering — omni ask --planner=model will fail".to_string()
+        "not answering. Fetch a model and start the server: sudo omnia-modeld fetch".to_string()
     } else {
         match client.loaded_model() {
             Ok(Some(name)) => format!("answering, {name} loaded"),

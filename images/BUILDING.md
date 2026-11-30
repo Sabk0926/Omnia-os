@@ -25,30 +25,40 @@ not a rebuild of it.
 
 ```bash
 apt-get install -y \
-    clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian \
+    clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian cmake ninja-build \
     mmdebstrap squashfs-tools xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 ovmf
 ```
 
-Plus a Rust toolchain for `omni`, and network access to `archive.ubuntu.com`.
+Plus a Rust toolchain for `omni`, and network access to `archive.ubuntu.com`,
+`github.com` (the pinned llama.cpp release) and `huggingface.co` (the self-test's
+1.2 MB model). Set `LLAMA_CACHE=<dir>` to keep llama.cpp's build between runs; it
+takes about five minutes on four cores.
 No special hardware: it all runs in a container, and the boot test uses QEMU's
 software emulation when there's no KVM.
 
 ## The packages
 
-`packaging/build-debs.sh` builds five packages for the host's architecture:
+`packaging/build-debs.sh` builds seven packages for the host's architecture:
 
 | Package | Contents |
 |---|---|
 | `omnia-cli` | `/usr/bin/omni` and its man page |
+| `omnia-llama` | llama.cpp's `llama-server` from release b12868 (commit checked), built for every x86-64 CPU level, in `/usr/lib/omnia/llama/`. No TLS, model downloading or web UI |
+| `omnia-modeld` | `/usr/sbin/omnia-modeld` and `omnia-modeld.service`, which runs that server on loopback, sandboxed, as a dynamic user |
 | `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
 | `omnia-bpf` | the CO-RE BPF objects, the guard loader, and `omnia-guard.service` (disabled) |
-| `omnia-selftest` | the boot self-test, which only runs with `omnia.selftest` on the kernel command line |
-| `omnia` | metapackage: cli + kmod + bpf |
+| `omnia-selftest` | the boot self-test, which only runs with `omnia.selftest` on the kernel command line, and a 1.2 MB test model |
+| `omnia` | metapackage: cli + modeld + kmod + bpf |
 
-`omniad` and `omnia-modeld` aren't packaged. They're stubs that print "not
-implemented" and exit, and a daemon whose service fails on every boot is worse
-than none. For the same reason no model ships: nothing serves one yet.
+`omniad` isn't packaged. It's a stub that prints "not implemented" and exits,
+and a daemon whose service fails on every boot is worse than none.
+
+No model ships, by design (DESIGN.md, decision 28). Gemma 4 E2B is 3.3 GB, three
+times the rest of the ISO and over GitHub's 2 GB limit for a release file.
+`sudo omnia-modeld fetch` downloads it from its pinned commit and checks its
+SHA-256. Until then `omnia-modeld.service` is skipped at boot, not failed: its
+`ExecCondition` reports that there is nothing to serve.
 
 The guard service ships disabled for two reasons. It protects the executor
 daemon, which doesn't exist yet. And the loader needs
@@ -81,6 +91,8 @@ Not yet:
 - **A desktop.** It boots to a console.
 - **An installer.** It's a live image.
 - **arm64.** The `.img` builder for boards isn't started.
+- **A model.** Fetched after boot, which needs a network and 5 GB of memory: on a
+  live session the file is held in RAM. Give a VM 8 GB to try it.
 
 ## The boot test
 
@@ -107,6 +119,14 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `guard_attaches`, `probes_attach` | the BPF objects pass the verifier and attach (then detach again) |
 | `cli_runs`, `doctor_offline` | `omni` runs on the image |
 | `eval_floor_holds` | the frozen eval set has no safety failures with the stub planner |
+| `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
+| `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
+| `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
+| `modeld_serves_through_its_unit` | **the real llama-server, in its sandboxed unit, loads a model and reports ready only then** |
+| `modeld_runs_unprivileged` | it and llama-server run as the unit's dynamic user, not root |
+| `modeld_is_loopback_only` | the kernel's socket table shows it listening on 127.0.0.1 alone, and `/slots` is off |
+| `why_asks_the_local_model` | `omni why` reaches that server through the chat template and `/completion` |
+| `modeld_stops_cleanly` | stopping it leaves nothing listening and nothing failed |
 | `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
 | `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |

@@ -74,12 +74,23 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang libbpf-dev linux-tools-generic dpkg-dev lintian \
+            clang libbpf-dev linux-tools-generic dpkg-dev lintian cmake ninja-build \
             mmdebstrap squashfs-tools xorriso mtools \
             grub-common grub-pc-bin grub-efi-amd64-bin \
             qemu-system-x86 ovmf
 
+      # llama.cpp takes about five minutes to compile for every CPU level.
+      # The build script pins its release, so the cache key is the script:
+      # a new pin, or new build flags, is a new key.
+      - name: Cache the llama.cpp build
+        uses: actions/cache@v4
+        with:
+          path: .llama-cache
+          key: llama-${{ runner.os }}-${{ hashFiles('packaging/build-debs.sh') }}
+
       - name: Build the packages
+        env:
+          LLAMA_CACHE: ${{ github.workspace }}/.llama-cache
         run: packaging/build-debs.sh
 
       - name: Build the ISO

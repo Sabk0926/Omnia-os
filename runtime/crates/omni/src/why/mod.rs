@@ -87,9 +87,12 @@ enum Source {
 
 pub fn run(why: &Why, json: bool) -> Result<i32> {
     let config = Config::load(true)?;
+    // `why` runs before the context, which is where logging is otherwise set
+    // up; without this, `omni -v why` would show nothing more.
+    omnia_core::log::init(&config.settings.general.log_level);
     let explain = &config.settings.explain;
 
-    let Some(mut failure) = find_failure(why)? else {
+    let Some(mut failure) = find_failure(why, json)? else {
         return Ok(1);
     };
     if failure.status == Some(0) {
@@ -184,9 +187,9 @@ fn from_conclusion(conclusion: &Conclusion) -> Answer {
 
 // --- finding the failure ---------------------------------------------------
 
-fn find_failure(why: &Why) -> Result<Option<Failure>> {
+fn find_failure(why: &Why, json: bool) -> Result<Option<Failure>> {
     if !why.run.is_empty() {
-        return Ok(Some(run_and_capture(&why.run)?));
+        return Ok(Some(run_and_capture(&why.run, json)?));
     }
     if piped_into_us() {
         if let Some(output) = read_piped()? {
@@ -223,7 +226,9 @@ fn find_failure(why: &Why) -> Result<Option<Failure>> {
 }
 
 /// Run the command once, passing its output through and keeping its stderr.
-fn run_and_capture(argv: &[String]) -> Result<Failure> {
+/// With `json`, the command's own stdout goes to stderr, so that stdout holds
+/// nothing but the answer for whatever is parsing it.
+fn run_and_capture(argv: &[String], json: bool) -> Result<Failure> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     let command = argv
         .iter()
@@ -232,11 +237,17 @@ fn run_and_capture(argv: &[String]) -> Result<Failure> {
         .join(" ");
     let started = now();
 
-    let mut child = match Command::new(&argv[0])
-        .args(&argv[1..])
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    let mut command_to_run = Command::new(&argv[0]);
+    command_to_run.args(&argv[1..]).stderr(Stdio::piped());
+    if json {
+        use std::os::fd::AsFd as _;
+        let stderr = std::io::stderr()
+            .as_fd()
+            .try_clone_to_owned()
+            .map_err(|e| Error::io("duplicating stderr", e))?;
+        command_to_run.stdout(Stdio::from(stderr));
+    }
+    let mut child = match command_to_run.spawn() {
         Ok(child) => child,
         // The shell's own codes for these, so the rules read them the same.
         Err(e) => {

@@ -7,10 +7,12 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod catalog;
 pub mod client;
 pub mod prompt;
 pub mod tier;
 
+pub use catalog::{pinned, PinnedModel, CATALOG};
 pub use client::{CacheStats, Completion, ModelClient, ModelError};
 pub use prompt::Prompt;
 pub use tier::Tier;

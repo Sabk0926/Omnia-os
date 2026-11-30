@@ -16,3 +16,4 @@
 # Image builds
 /build/
 /work/
+/.llama-cache/

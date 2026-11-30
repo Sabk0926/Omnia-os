@@ -240,6 +240,16 @@ Elsewhere, source it from
 or
 .IR ~/.zshrc .
 .TP
+.I /var/lib/omnia/models/
+Models fetched by
+.BR "omnia-modeld fetch" ,
+which
+.B omnia-modeld.service
+serves on loopback for
+.B ask
+and
+.BR why .
+.TP
 .I ~/.config/omnia/anthropic\-key
 The Claude API key for
 .BR why ,
@@ -277,5 +287,6 @@ why \-\- make
 make 2>&1 | omni why
 .EE
 .SH SEE ALSO
+.BR omnia-modeld (8),
 .BR dpkg (1),
 .BR systemd.exec (5)
