@@ -49,6 +49,29 @@ request_timeout_seconds = 300
 cache_static_prefix = true
 max_tokens = 2048
 temperature = 0.2
+# Let a model that can think before it answers do so. Better answers, much
+# slower: Gemma 4 E2B thought for 770 tokens before explaining a one-line C
+# error, 46 s on a 4-core x86 machine against a few seconds without. Off
+# until the hardware is fast enough that waiting is worth it.
+thinking = false
+
+[modeld]
+# omnia-modeld runs llama.cpp's server with the model for [model] tier, on
+# [model] host and port. That host must be loopback: the server has no
+# authentication, and the model is for this machine.
+server = "/usr/lib/omnia/llama/llama-server"
+# Empty: serve the pinned file for the tier, fetched and verified by
+# `sudo omnia-modeld fetch`. A path here is served as it is, unverified.
+model_file = ""
+# Context window in tokens. Requests are a few thousand tokens of system state
+# and a short answer, and every token of window costs memory.
+context = 8192
+# CPU threads for generation. 0 lets llama.cpp choose, which is one per
+# physical core.
+threads = 0
+# Refuse to start when memory is smaller than the model file plus this much,
+# so a machine that is too small says so instead of swapping itself to a halt.
+memory_headroom_mb = 1024
 
 [forge]
 # A capability is never installed until its generated test passes.
@@ -98,12 +121,23 @@ pub struct ModelConfig {
     pub cache_static_prefix: bool,
     pub max_tokens: u32,
     pub temperature: f32,
+    pub thinking: bool,
 }
 
 impl ModelConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
     }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModeldConfig {
+    pub server: String,
+    pub model_file: String,
+    pub context: u32,
+    pub threads: u32,
+    pub memory_headroom_mb: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -142,6 +176,7 @@ pub struct PolicyConfig {
 pub struct Settings {
     pub general: General,
     pub model: ModelConfig,
+    pub modeld: ModeldConfig,
     pub forge: ForgeConfig,
     pub sandbox: SandboxConfig,
     pub explain: ExplainConfig,

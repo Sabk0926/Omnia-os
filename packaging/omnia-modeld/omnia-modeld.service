@@ -1,0 +1,58 @@
+# The shared model server: llama.cpp's llama-server, run by omnia-modeld with
+# the model pinned for this machine's tier, on loopback only.
+#
+# Enabled from install, and skipped rather than failed until a model has been
+# fetched: the ExecCondition is `omnia-modeld check`, which exits 1 when there
+# is nothing to serve yet and 255 when the configuration is wrong. So a fresh
+# machine boots clean, and a broken one shows up in `systemctl --failed`.
+[Unit]
+Description=Omnia model server (llama.cpp)
+Documentation=man:omnia-modeld(8)
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecCondition=/usr/sbin/omnia-modeld check --quiet
+ExecStart=/usr/sbin/omnia-modeld serve
+Restart=on-failure
+RestartSec=5
+# 78 is a configuration error, which trying again does not fix.
+RestartPreventExitStatus=78
+# READY is sent once the model is in memory. From an SD card that is a while.
+TimeoutStartSec=10min
+TimeoutStopSec=30s
+
+# The model is for this machine. --host keeps the server on loopback, and the
+# kernel enforces the same thing here, so a configuration that got past the
+# check still could not reach the network.
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# It reads a model file and writes nothing.
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

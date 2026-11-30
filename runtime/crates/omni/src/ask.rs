@@ -169,9 +169,9 @@ pub fn planner_for(choice: PlannerChoice, context: &Context) -> Result<Box<dyn P
             if !client.reachable() {
                 return Err(Error::BackendUnavailable {
                     message: format!(
-                        "nothing is answering at {}. Start omnia-modeld, or use \
-                         --planner=stub, which needs no model but only understands \
-                         backup requests.",
+                        "nothing is answering at {}. Fetch a model and start the \
+                         server with `sudo omnia-modeld fetch`, or use --planner=stub, \
+                         which needs no model but only understands backup requests.",
                         settings.base_url()
                     ),
                 });

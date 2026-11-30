@@ -18,8 +18,19 @@ all: vmlinux.h $(OBJS)
 # Generated from the BUILD host's kernel BTF. The resulting objects are still
 # portable: CO-RE relocations are resolved against the RUNNING kernel's BTF at
 # load time, not against this file.
+#
+# Wrapped in a pragma that silences one warning for this file alone. Kernel
+# 7.0's BTF dumps bare forward declarations inside struct bodies
+# (`struct aes_enckey;`), which clang reports as declaring nothing, and -Werror
+# made that fatal: CI's runner moved to 7.0 and every BPF build broke. Our own
+# code keeps every warning. One line per step, so a failed dump still stops
+# the build instead of hiding behind the last echo.
 vmlinux.h:
-	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > $@
+	echo '#pragma clang diagnostic push' > $@.tmp
+	echo '#pragma clang diagnostic ignored "-Wmissing-declarations"' >> $@.tmp
+	$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c >> $@.tmp
+	echo '#pragma clang diagnostic pop' >> $@.tmp
+	mv $@.tmp $@
 
 # Compile, then link through bpftool, which finalises the object the way libbpf
 # expects. The link writes to a separate file: `gen object $@ $@` opens its
@@ -41,6 +52,6 @@ verify: $(OBJS)
 	done
 
 clean:
-	rm -f $(OBJS) vmlinux.h
+	rm -f $(OBJS) vmlinux.h vmlinux.h.tmp
 
 .PHONY: all verify clean

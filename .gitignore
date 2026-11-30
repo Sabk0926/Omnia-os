@@ -11,8 +11,10 @@
 *.order
 .tmp_versions/
 /kernel/bpf/vmlinux.h
+/kernel/bpf/vmlinux.h.tmp
 /kernel/bpf/*.bpf.o
 
 # Image builds
 /build/
 /work/
+/.llama-cache/

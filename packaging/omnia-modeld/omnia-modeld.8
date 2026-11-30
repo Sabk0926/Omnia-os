@@ -1,0 +1,124 @@
+.TH OMNIA-MODELD 8 "2026" "omnia 0.1.0" "Omnia OS"
+.SH NAME
+omnia-modeld \- the shared model server
+.SH SYNOPSIS
+.B omnia-modeld
+.RB [ serve ]
+.br
+.B omnia-modeld fetch
+.RI [ tier ]
+.br
+.B omnia-modeld check
+.RB [ \-\-quiet ]
+.SH DESCRIPTION
+.B omnia-modeld
+runs one language model for every program on the machine:
+.B omni ask
+plans with it,
+.B omni why
+explains failures with it, and
+.B omni doctor
+checks it. The server is llama.cpp's
+.BR llama-server ,
+from the omnia-llama package. Before starting it,
+.B omnia-modeld
+decides which file to serve, checks the file against its pinned SHA-256,
+refuses any address other than loopback, and refuses a model larger than the
+machine's memory allows. It tells systemd the service is ready only once the
+model has loaded.
+.PP
+No model ships with Omnia. The model for each tier is pinned to one file at
+one commit of its Hugging Face repository, and downloaded when someone asks
+for it with
+.BR "omnia-modeld fetch" .
+.SH COMMANDS
+.TP
+.BR serve " (the default)"
+Run the server until stopped. This is what
+.B omnia-modeld.service
+runs.
+.TP
+.BR fetch " [\fItier\fR]"
+Download the pinned model for
+.I tier
+(by default the one in
+.BR "[model] tier" ),
+resuming an interrupted download, and check its size and SHA-256. A file
+that does not match is deleted. On success the service is restarted to serve
+it. Writes to
+.IR /var/lib/omnia/models ,
+so it needs root.
+.TP
+.BR check " [\fB\-\-quiet\fR]"
+Say what
+.B serve
+would run, or why it would not, and change nothing. The unit uses it as its
+.BR ExecCondition .
+.SH TIERS
+.TP
+.B orchestrator
+Gemma 4 E2B, quantization-aware q4_0, 3.3 GB. The default, and the floor: what
+Omnia depends on must work with it.
+.TP
+.B desktop
+Gemma 4 E4B, quantization-aware q4_0, 5.2 GB.
+.PP
+Both are Apache-2.0 and need no account or token to download.
+.SH CONFIGURATION
+In
+.I /etc/omnia/config.toml
+or a drop-in under
+.IR /etc/omnia/config.d/ .
+.TP
+.BR "[model] tier" ", " host ", " port
+Which tier to serve, and where. The host must be loopback.
+.TP
+.B [modeld] model_file
+Serve this file instead of the pinned one. It is not checked against any pin.
+.TP
+.BR "[modeld] context" ", " threads
+The context window in tokens, and CPU threads (0 lets llama.cpp choose).
+.TP
+.B [modeld] memory_headroom_mb
+Memory left for everything else. The server refuses to start when the model
+and this together are more than the machine has.
+.SH EXIT STATUS
+For
+.BR check ,
+following systemd's rules for an
+.BR ExecCondition :
+.TP
+.B 0
+Ready to serve.
+.TP
+.B 1
+Nothing to serve yet: the model has not been fetched. The unit is skipped,
+not failed.
+.TP
+.B 255
+The configuration is wrong. The unit fails.
+.PP
+.B serve
+exits 78 on a configuration error, which the unit does not restart on.
+.SH FILES
+.TP
+.I /var/lib/omnia/models/
+Fetched models, and a
+.I .verified
+stamp beside each recording what was checked.
+.TP
+.I /usr/lib/omnia/llama/llama-server
+The server, built from a pinned llama.cpp release.
+.SH SECURITY
+The server has no authentication, so it listens on loopback only, and the
+unit's
+.B IPAddressDeny=any
+enforces that in the kernel too. Any local user can use the model. The
+.B /slots
+endpoint, which would show the last prompt, is turned off, because a prompt
+from
+.B omni why
+holds someone's command and its error output.
+.SH SEE ALSO
+.BR omni (1),
+.BR systemd.exec (5)

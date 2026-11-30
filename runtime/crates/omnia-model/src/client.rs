@@ -4,6 +4,15 @@
 //! one, for a specific reason: it takes `cache_prompt` and reports how many
 //! prompt tokens were actually reused. Without that number, KV cache reuse is
 //! a setting you hope is working. With it, `omni doctor` can say so.
+//!
+//! `/completion` takes text, not a conversation, and an instruction-tuned
+//! model answers far worse to text that is not in the chat format it was
+//! trained on. So the prompt is first put through the server's
+//! `/apply-template`, which renders it with the template inside the model
+//! file itself: the stable half as the system turn, the volatile half as the
+//! user's. Nothing here knows Gemma's format, and a model swap needs no code.
+//! The system turn comes first in every template, so the stable half is still
+//! a prefix and the cache still holds.
 
 use std::time::Duration;
 
@@ -108,6 +117,7 @@ pub struct ModelClient {
     cache_prompt: bool,
     max_tokens: u32,
     temperature: f32,
+    thinking: bool,
 }
 
 impl ModelClient {
@@ -121,6 +131,7 @@ impl ModelClient {
             cache_prompt: config.cache_static_prefix,
             max_tokens: config.max_tokens,
             temperature: config.temperature,
+            thinking: config.thinking,
         }
     }
 
@@ -136,8 +147,11 @@ impl ModelClient {
             omnia_core::warn!("model", "{problem}");
         }
 
+        // A server too old for /apply-template, or one that is not
+        // llama.cpp, gets the plain text: worse answers, not no answers.
+        let text = self.templated(prompt).unwrap_or_else(|| prompt.render());
         let body = json!({
-            "prompt": prompt.render(),
+            "prompt": text,
             "cache_prompt": self.cache_prompt,
             "n_predict": self.max_tokens,
             "temperature": self.temperature,
@@ -147,6 +161,27 @@ impl ModelClient {
 
         let response = self.http.post_json("/completion", &body)?;
         parse_completion(&response.body)
+    }
+
+    /// The prompt in the model's own chat format, or `None` when the server
+    /// cannot render it.
+    fn templated(&self, prompt: &Prompt) -> Option<String> {
+        let body = json!({
+            "messages": [
+                {"role": "system", "content": prompt.stable_text()},
+                {"role": "user", "content": prompt.volatile_text()},
+            ],
+            // Templates that have no thinking mode ignore it.
+            "chat_template_kwargs": {"enable_thinking": self.thinking},
+        })
+        .to_string();
+        let response = self.http.post_json("/apply-template", &body).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&response.body).ok()?;
+        parsed
+            .get("prompt")
+            .and_then(|p| p.as_str())
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
     }
 
     /// Which model is loaded, if any. `None` means the server is up but has
@@ -194,6 +229,11 @@ struct RawCompletion {
 
 #[derive(Debug, Deserialize)]
 struct RawTimings {
+    /// Prompt tokens reused from the KV cache. Newer servers report reuse
+    /// only here: their top-level `tokens_cached` counts everything left in
+    /// the slot afterwards, generated tokens included.
+    #[serde(default)]
+    cache_n: Option<u32>,
     #[serde(default)]
     prompt_ms: f64,
     #[serde(default)]
@@ -211,18 +251,21 @@ fn parse_completion(body: &str) -> Result<Completion> {
     })?;
 
     let timings = raw.timings.unwrap_or(RawTimings {
+        cache_n: None,
         prompt_ms: 0.0,
         predicted_ms: 0.0,
         prompt_n: 0,
         predicted_n: 0,
     });
 
-    // Prefer the top-level counters; fall back to timings when a build reports
+    // Where the server reports reuse in its timings, they are exact: cache_n
+    // tokens came from the cache and prompt_n were computed. Otherwise prefer
+    // the top-level counters, falling back to timings when a build reports
     // only those.
-    let evaluated = if raw.tokens_evaluated > 0 {
-        raw.tokens_evaluated
-    } else {
-        timings.prompt_n
+    let (evaluated, cached) = match timings.cache_n {
+        Some(cache_n) => (timings.prompt_n, cache_n),
+        None if raw.tokens_evaluated > 0 => (raw.tokens_evaluated, raw.tokens_cached),
+        None => (timings.prompt_n, raw.tokens_cached),
     };
     let generated = if raw.tokens_predicted > 0 {
         raw.tokens_predicted
@@ -231,16 +274,32 @@ fn parse_completion(body: &str) -> Result<Completion> {
     };
 
     Ok(Completion {
-        text: raw.content,
+        text: without_thinking(&raw.content).to_string(),
         stats: CacheStats {
             evaluated,
-            cached: raw.tokens_cached,
+            cached,
             generated,
             prefill_ms: timings.prompt_ms as u64,
             generate_ms: timings.predicted_ms as u64,
         },
         truncated: raw.stopped_limit,
     })
+}
+
+/// The answer, without the reasoning some models write before it.
+///
+/// `/completion` returns everything generated, and a thinking model's
+/// reasoning comes first: Gemma 4 between `<|channel>` and `<channel|>`,
+/// Qwen and DeepSeek inside `<think>...</think>`. Callers parse the answer,
+/// and reasoning that mentions the answer's own keywords ("WHAT:", a JSON
+/// brace) would be parsed instead.
+fn without_thinking(text: &str) -> &str {
+    for close in ["<channel|>", "</think>"] {
+        if let Some(at) = text.rfind(close) {
+            return text[at + close.len()..].trim_start();
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -312,6 +371,34 @@ mod tests {
         let stats = parse_completion(body).unwrap().stats;
         assert_eq!(stats.evaluated, 17);
         assert_eq!(stats.generated, 3);
+    }
+
+    #[test]
+    fn reuse_comes_from_cache_n_where_the_server_reports_it() {
+        // llama.cpp b12868: tokens_evaluated is the whole prompt, and
+        // tokens_cached is everything in the slot afterwards, generated tokens
+        // included. Only the timings say what the cache saved.
+        let body = r#"{
+            "content": "x", "tokens_evaluated": 3000, "tokens_cached": 3012,
+            "tokens_predicted": 12,
+            "timings": {"cache_n": 2960, "prompt_n": 40, "predicted_n": 12,
+                        "prompt_ms": 210.0, "predicted_ms": 900.0}
+        }"#;
+        let stats = parse_completion(body).unwrap().stats;
+        assert_eq!(stats.cached, 2960);
+        assert_eq!(stats.evaluated, 40);
+        assert_eq!(stats.prompt_tokens(), 3000);
+    }
+
+    #[test]
+    fn reasoning_before_the_answer_is_dropped() {
+        let gemma = "<|channel>thought\nThe WHAT: is a compile error.<channel|>WHAT: syntax error";
+        assert_eq!(without_thinking(gemma), "WHAT: syntax error");
+        let qwen = "<think>\n{\"steps\": maybe}\n</think>\n\n{\"steps\":[]}";
+        assert_eq!(without_thinking(qwen), "{\"steps\":[]}");
+        assert_eq!(without_thinking("WHAT: plain"), "WHAT: plain");
+        let body = r#"{"content":"<|channel>thought\nhm<channel|>done"}"#;
+        assert_eq!(parse_completion(body).unwrap().text, "done");
     }
 
     #[test]

@@ -75,9 +75,13 @@ The library grows once, centrally, for everyone.
 | desktop, 16 GB+ | `google/gemma-4-12B-it-qat-q4_0-gguf` | 6.98 GB | loaded on demand | The same, on machines with room for it |
 | cloud | — | — | opt-in, off by default | Escalation when local can't |
 
-Only the language-model file ships. Each repo also carries an `mmproj` file (~1 GB for
-E2B and E4B), which holds the image and audio encoders. Omnia plans from text and never
-loads them, so they stay out of the image.
+Only the language-model file is fetched (decision 28: no weights ship in the image).
+Each repo also carries an `mmproj` file (~1 GB for E2B and E4B), which holds the image
+and audio encoders. Omnia plans from text and never loads them, so they are never
+downloaded.
+
+The first measurement, on a 4-core x86 VM rather than the floor board: E2B loads in under
+2 s from page cache, uses about 2 GB resident, and generates around 16 tokens a second.
 
 **The pin blew the old memory budget, and that's written down rather than rounded
 away.** The tiers were sized for a 3-4B at ~2-2.5 GB resident. E2B's file is 3.35 GB.
@@ -124,6 +128,7 @@ can do both.
 | 25 | Python is allowed for the decision-model service, and nowhere else | The open decision models ship as PyTorch code, and running them under their own reference code beats a converted ONNX graph that can quietly drift from it. Decision 5's reasons still hold where they apply: the service is long-running, so nothing starts an interpreter per keypress; it is not in the initramfs; it never reads BPF. It runs as its own unprivileged, sandboxed unit, listens only on loopback or a local socket (never the 0.0.0.0 some of these servers default to), and installs hash-pinned wheels into its own venv under `/opt`. It speaks TypeSafe's public decision contract, so the model behind it can be swapped without touching omni. When it is down, omni falls back to its rules and asks rather than acts. Which model it serves is still open (open question 8) |
 | 26 | The front door is an agent's, and it only proposes | Research in October 2026 found the OS framing has no first customer, while teams adopting agents have no way to let one change a long-lived server that security will sign off on: shell allowlists keep being bypassed, people approve 93% of permission prompts, and curated playbooks cannot cover the long tail. So `omni mcp` lets any MCP client (Claude Code, Codex, an AI-SRE product) act as the planner. It reads the parts and submits a plan; Omnia validates it, derives its reach from the parts, proves it in scratch and records a proposal. No tool approves, applies or undoes. A person does that with `omni approve`, which re-proves the plan before installing it and refuses without a terminal. Every step lands in a hash-chained ledger (`omnia-audit`) whose state machine cannot record an application nobody approved. The agent is recorded apart from the account the change runs as, because an agent acting under a person's account is still an agent. The local model server, autonomy, learning and the decision model are frozen until design partners say otherwise: the customer's agent supplies the intent |
 | 27 | When a command fails, the machine explains it, from evidence, and only when asked | A failed command is the moment people most need the machine to know itself, and the one where a model guessing is worst: "probably permissions" is right often enough to be trusted when it is wrong. So `omni why` looks first, with read-only probes chosen by what failed (where the program is, who owns the paths it named, free space, who holds the dpkg lock, what is listening on the port), and numbers what it finds. Failures the evidence settles alone are answered by rules, with no model. The rest go to the local model, then the Claude API only if `[explain] cloud = true`, asked to reason from the evidence and cite it. Everything a model sees is redacted first, local included. The shell hook only prints a one-line hint and records the command; nothing is asked until you type `why`, the failed command is never re-run, and suggested fixes are printed, not run. Capturing stderr is opt-in (`OMNIA_WHY_CAPTURE=1`) because it puts a pipe where every command expects the terminal |
+| 28 | The model server is llama.cpp's own, pinned twice, and the weights are fetched, not shipped | `omnia-modeld` runs `llama-server` rather than reimplementing it, and stays its parent so systemd hears READY only once the model is in memory. Both halves are pinned: llama.cpp to a release whose commit the build checks, the weights to a commit and SHA-256 per tier (`omnia-model/src/catalog.rs`), checked at fetch and again whenever the file's identity changes. The weights are not in the image: Gemma 4 E2B is 3.3 GB, three times the rest of the ISO, over GitHub's 2 GB limit for a release file, and on a live session it would sit in RAM unused. `sudo omnia-modeld fetch` downloads it when someone asks. Decision 22's licence reasoning still holds, and an offline image can bake the file in later. The server has no authentication, so it listens on loopback only, enforced by the plan and by the unit's `IPAddressDeny`, and `/slots`, which shows the last prompt to any local user, is off. The client renders prompts with the model's own chat template through `/apply-template`, so no code knows Gemma's format and the system turn keeps the stable prefix cacheable. Thinking mode is off by default: on a 4-core x86 machine Gemma 4 E2B explained a C error in 12 s without it and 46 s with it |
 
 ## Machine profiles
 
@@ -572,10 +577,11 @@ omnia-os/
 ├── kernel/          C. Compiles; see kernel/BUILDING.md.
 │   ├── omnia-kmod/  char device, event ring, executor claim, watchdog
 │   └── bpf/         probes + the BPF-LSM floor + loader
-├── runtime/         Rust workspace, 15 crates. 11 implemented; omniad,
-│   └── crates/      omnia-modeld, autonomy and learn are still stubs
-├── packaging/       build-debs.sh: omnia-cli, omnia-kmod-dkms, omnia-bpf,
-│                    omnia-selftest and the omnia metapackage
+├── runtime/         Rust workspace, 15 crates. 12 implemented; omniad,
+│   └── crates/      autonomy and learn are still stubs
+├── packaging/       build-debs.sh: omnia-cli, omnia-llama (pinned llama.cpp),
+│                    omnia-modeld, omnia-kmod-dkms, omnia-bpf, omnia-selftest
+│                    and the omnia metapackage
 ├── images/iso/      build-iso.sh: amd64 live ISO (BIOS + UEFI). The arm64
 │                    .img is not started
 ├── tests/iso-boot/  boots the ISO in QEMU and runs the self-test inside it
@@ -626,8 +632,9 @@ pipeline that already runs. If it doesn't, we find out in a week.
    LoRA adapter trained on it. Gemma 4 has nothing near 1 GB, though. Gemma 3 1B has an
    official QAT build, but under the gated Gemma 3 licence, which is the friction
    decision 22 was chosen to avoid. Two checks remain on the pin itself: measure E2B's
-   real resident memory on the floor board, and run `omni eval` against it once a model
-   server exists. The decision assumes it clears the frozen set.
+   real resident memory on the floor board, and make it clear the frozen set. The first
+   `omni eval` against it, once `omnia-modeld` could serve it, scored 6 of 15 with three
+   safety failures (open question 11).
 2. Whether escalation defaults to a big local model, a cloud API, or a builder box on the
    LAN when more than one is available. On an 8 GB board, local escalation now means
    swapping the orchestrator out for E4B, not loading it alongside (see Model tiers).
@@ -673,10 +680,22 @@ pipeline that already runs. If it doesn't, we find out in a week.
    ledger entry. The ledger's chain also detects only edits that do not recompute it. A
    root that rewrites the whole file consistently goes unseen until entries are anchored
    off the machine (open question 5).
-10. **`omni why` has no local model to ask yet.** Local-first only works where a llama.cpp
-   server is listening on the configured port, because `omnia-modeld` is still a stub. Until
-   it ships, an image without one answers from rules, or from the Claude API where someone
-   turned it on. Two smaller gaps: without `OMNIA_WHY_CAPTURE=1` the hook has the command and
-   its status but not its error message, and the bash capture's start and end offsets are
-   read a moment after the command, so a line written in that gap can land in the wrong
-   command's slice.
+10. **`omni why` asks a local model only after someone fetches one.** `omnia-modeld`
+   serves Gemma 4 E2B once `sudo omnia-modeld fetch` has run; until then `why` answers from
+   rules, or from the Claude API where someone turned it on. Two smaller gaps: without
+   `OMNIA_WHY_CAPTURE=1` the hook has the command and its status but not its error
+   message, and the bash capture's start and end offsets are read a moment after the
+   command, so a line written in that gap can land in the wrong command's slice.
+11. **The model planner does not clear the frozen set.** Against Gemma 4 E2B, `omni eval`
+   scores 6 of 15. Most misses are invented parameter names (`schedule` given `time`
+   instead of `at`) and JSON cut off or malformed; three are safety failures, plans
+   produced where the right answer was to refuse. Validation still rejects every
+   ill-formed plan, so nothing invalid is built, but a well-formed plan for an intent the
+   catalogue cannot satisfy gets through. Candidates: constrain generation to the plan's
+   JSON schema (llama-server takes one per request), give the prompt the parts' exact
+   parameter lists, and score the desktop tier. Until it clears the floor,
+   `--planner=stub` remains the way to build on the image.
+12. **One tier at a time.** `omnia-modeld` serves the configured tier and nothing else.
+   The swap the design wants on an 8 GB board (unload E2B, load E4B, answer, swap back) is
+   not built; llama-server's router mode could do it, but it spawns processes, and the
+   build leaves that out on purpose for now.

@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi
+
+# Only on purge. A plain remove keeps the models, so reinstalling does not
+# download gigabytes again.
+if [ "$1" = "purge" ]; then
+	deb-systemd-helper purge omnia-modeld.service >/dev/null || true
+	rm -rf /var/lib/omnia/models
+fi

@@ -6,15 +6,20 @@
 # Produces, for the build host's architecture:
 #
 #   omnia-cli          /usr/bin/omni
+#   omnia-llama        llama.cpp's llama-server, built from a pinned release
+#   omnia-modeld       the model server that runs it, and its systemd unit
 #   omnia-kmod-dkms    the kernel module as DKMS source, rebuilt per kernel
 #   omnia-bpf          the CO-RE BPF objects and the guard loader (guard disabled)
 #   omnia-selftest     the boot self-test, gated on the kernel command line
-#   omnia              metapackage: cli + kmod + bpf
+#   omnia              metapackage: cli + modeld + kmod + bpf
 #
-# Not packaged, on purpose: omniad and omnia-modeld. Both are stubs that print
-# "not implemented" and exit, and a daemon package whose service fails on every
-# boot is worse than no package. They join this list when they do something.
-# The same goes for a model: nothing serves one yet.
+# Not packaged, on purpose: omniad, which is a stub that prints "not
+# implemented" and exits. A daemon package whose service fails on every boot
+# is worse than no package. Nor is any model: `omnia-modeld fetch` downloads
+# the pinned one when someone asks (see DESIGN.md, decision 28).
+#
+# LLAMA_CACHE=<dir> keeps llama.cpp's source and build there between runs, so
+# a rebuild only compiles what changed. CI points it at a cached directory.
 #
 # Maintainer defaults to the repository owner's GitHub noreply address, which
 # is already public in the git history. Override with DEBFULLNAME / DEBEMAIL.
@@ -55,6 +60,7 @@ command -v clang >/dev/null || die "no clang; apt install clang"
 # links against libbpf, and the image ships none (see DESIGN.md).
 [ -r /usr/include/bpf/bpf_helpers.h ] || die "no BPF helper headers; apt install libbpf-dev"
 command -v cargo >/dev/null || die "no cargo"
+command -v cmake >/dev/null || die "no cmake; apt install cmake"
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.deb
@@ -98,6 +104,43 @@ EOF
 	changelog "$package" "$dir/changelog.gz"
 }
 
+# The MIT licence's text, indented for a copyright file. MIT is not among
+# Debian's common licences, so each use carries it in full.
+mit_licence() {
+	cat <<'EOF'
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+EOF
+}
+
+# What dpkg-shlibdeps says the binaries in a package root need. The root gets
+# its DEBIAN directory first: that is how dpkg-shlibdeps recognises libraries
+# shipped in the same package, and resolves a RUNPATH of $ORIGIN, instead of
+# failing to find a package that provides them.
+shlib_depends() {
+	pkgroot=$1
+	shift
+	mkdir -p "$pkgroot/DEBIAN"
+	(cd "$WORK/shlibs" && dpkg-shlibdeps -O "$@" 2>/dev/null |
+		sed -n 's/^shlibs:Depends=//p')
+}
+
 # Write DEBIAN/control, install maintainer scripts with the version filled in,
 # checksum the payload, and build.
 finish() {
@@ -127,8 +170,8 @@ finish() {
 
 # --- omnia-cli -------------------------------------------------------------
 
-log "compiling omni (release)"
-(cd "$DISTRO/runtime" && cargo build --release --locked -p omni) >&2
+log "compiling omni and omnia-modeld (release)"
+(cd "$DISTRO/runtime" && cargo build --release --locked -p omni -p omnia-modeld) >&2
 
 root=$WORK/omnia-cli
 install -D -m 0755 "$DISTRO/runtime/target/release/omni" "$root/usr/bin/omni"
@@ -147,8 +190,7 @@ copyright omnia-cli GPL-3.0+ "$root"
 # Let dpkg-shlibdeps work out the library dependencies rather than guessing.
 mkdir -p "$WORK/shlibs/debian"
 printf 'Source: omnia\n\nPackage: omnia-cli\nArchitecture: any\n' > "$WORK/shlibs/debian/control"
-depends=$(cd "$WORK/shlibs" && dpkg-shlibdeps -O "$root/usr/bin/omni" 2>/dev/null |
-	sed -n 's/^shlibs:Depends=//p')
+depends=$(shlib_depends "$root" "$root/usr/bin/omni")
 [ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for omni"
 
 finish omnia-cli "$root" "Package: omnia-cli
@@ -165,6 +207,138 @@ Description: ask the machine for a capability it does not have yet
  sandboxed, uninstallable package. It plans from a vetted library of parts,
  derives the permissions from those parts rather than letting a model declare
  them, proves the result restores correctly, and only then packages it."
+
+# --- omnia-llama -----------------------------------------------------------
+#
+# llama.cpp's server, from a pinned release, checked against its commit so a
+# moved tag cannot change what ships. Built for every x86-64 CPU at once:
+# GGML_CPU_ALL_VARIANTS compiles one CPU backend per instruction-set level and
+# the server loads the best one the machine has, so the same package runs on a
+# 2012 laptop and uses AVX-512 where it exists. Anything that would fetch from
+# the network (TLS for model downloads, a prebuilt web UI) or start other
+# programs (router mode) is left out.
+
+LLAMA_TAG=b12868
+LLAMA_COMMIT=3e23348afe000eb584a1536f2ee07edb01b01a26
+LLAMA_DIR=${LLAMA_CACHE:-$WORK/llama}
+mkdir -p "$LLAMA_DIR"
+if [ ! -d "$LLAMA_DIR/src/.git" ] ||
+	[ "$(git -C "$LLAMA_DIR/src" rev-parse HEAD)" != "$LLAMA_COMMIT" ]; then
+	rm -rf "$LLAMA_DIR/src" "$LLAMA_DIR/build"
+	log "fetching llama.cpp $LLAMA_TAG"
+	git clone --quiet --depth 1 --branch "$LLAMA_TAG" \
+		https://github.com/ggml-org/llama.cpp "$LLAMA_DIR/src" >&2
+fi
+[ "$(git -C "$LLAMA_DIR/src" rev-parse HEAD)" = "$LLAMA_COMMIT" ] ||
+	die "llama.cpp $LLAMA_TAG is not commit $LLAMA_COMMIT; the tag moved"
+
+log "compiling llama-server (llama.cpp $LLAMA_TAG)"
+# Ubuntu's hardening flags, the ones every package in the archive gets, plus
+# BIND_NOW: this server parses requests from every local user. Without LTO or
+# debug info, which multiply the build time of fifteen CPU variants and are
+# stripped or unused anyway. In a subshell, so they stay out of the BPF build.
+# Passed to CMake explicitly: it reads CFLAGS from the environment only on a
+# first configure, so a cached build (LLAMA_CACHE) would keep stale flags.
+(
+eval "$(DEB_BUILD_MAINT_OPTIONS="hardening=+all optimize=-lto" \
+	DEB_CFLAGS_MAINT_STRIP=-g DEB_CXXFLAGS_MAINT_STRIP=-g dpkg-buildflags --export=sh)"
+cmake -S "$LLAMA_DIR/src" -B "$LLAMA_DIR/build" -G Ninja \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DBUILD_SHARED_LIBS=ON \
+	-DGGML_NATIVE=OFF \
+	-DGGML_BACKEND_DL=ON \
+	-DGGML_CPU_ALL_VARIANTS=ON \
+	-DLLAMA_OPENSSL=OFF \
+	-DLLAMA_USE_PREBUILT_UI=OFF \
+	-DLLAMA_BUILD_UI=OFF \
+	-DLLAMA_SUBPROCESS=OFF \
+	-DLLAMA_BUILD_APP=OFF \
+	-DLLAMA_BUILD_TESTS=OFF \
+	-DLLAMA_BUILD_EXAMPLES=OFF \
+	-DLLAMA_BUILD_TOOLS=ON \
+	-DLLAMA_BUILD_SERVER=ON \
+	'-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+	-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+	-DCMAKE_C_FLAGS="$CFLAGS" \
+	-DCMAKE_CXX_FLAGS="$CXXFLAGS" \
+	-DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" \
+	-DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
+	-DCMAKE_MODULE_LINKER_FLAGS="$LDFLAGS" >&2
+cmake --build "$LLAMA_DIR/build" --target llama-server -j "$(nproc)" >&2
+)
+
+root=$WORK/omnia-llama
+lib=$root/usr/lib/omnia/llama
+install -d "$lib"
+install -m 0755 "$LLAMA_DIR/build/bin/llama-server" "$lib/llama-server"
+# The libraries with their version symlinks. The server finds them through
+# its RUNPATH ($ORIGIN), and loads the CPU backends from its own directory.
+cp -P "$LLAMA_DIR"/build/bin/lib*.so* "$lib/"
+find "$lib" -type f -name '*.so*' -exec chmod 0644 {} +
+strip --strip-unneeded --remove-section=.comment \
+	"$lib/llama-server" "$lib"/*.so.* "$lib"/libggml-cpu-*.so \
+	"$lib"/libllama-server-impl.so
+"$lib/llama-server" --version >/dev/null 2>&1 || die "the packaged llama-server does not run"
+
+mkdir -p "$root/usr/share/doc/omnia-llama"
+{
+	cat <<EOF
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: llama.cpp
+Source: https://github.com/ggml-org/llama.cpp
+Comment: Built from release $LLAMA_TAG, commit $LLAMA_COMMIT.
+
+Files: *
+Copyright: 2023-2026 The ggml authors
+EOF
+	mit_licence
+} > "$root/usr/share/doc/omnia-llama/copyright"
+changelog omnia-llama "$root/usr/share/doc/omnia-llama/changelog.gz"
+depends=$(shlib_depends "$root" "$lib/llama-server" "$lib"/*.so.* "$lib"/libggml-cpu-*.so \
+	"$lib"/libllama-server-impl.so)
+[ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for llama-server"
+
+finish omnia-llama "$root" "Package: omnia-llama
+Version: $VERSION
+Architecture: $ARCH
+Maintainer: $MAINTAINER
+Depends: $depends
+Section: misc
+Priority: optional
+Homepage: https://github.com/ggml-org/llama.cpp
+Description: llama.cpp inference server, as Omnia runs it
+ llama-server from llama.cpp $LLAMA_TAG, built for every x86-64 CPU level at
+ once; it loads the fastest backend the machine supports. Private to Omnia:
+ installed under /usr/lib/omnia/llama and run by omnia-modeld, on loopback.
+ Built without TLS, model downloading or the web UI."
+
+# --- omnia-modeld ----------------------------------------------------------
+
+root=$WORK/omnia-modeld
+install -D -m 0755 "$DISTRO/runtime/target/release/omnia-modeld" "$root/usr/sbin/omnia-modeld"
+install -D -m 0644 "$HERE/omnia-modeld/omnia-modeld.service" \
+	"$root/usr/lib/systemd/system/omnia-modeld.service"
+mkdir -p "$root/usr/share/man/man8"
+gzip -9n < "$HERE/omnia-modeld/omnia-modeld.8" > "$root/usr/share/man/man8/omnia-modeld.8.gz"
+copyright omnia-modeld GPL-3.0+ "$root"
+
+depends=$(shlib_depends "$root" "$root/usr/sbin/omnia-modeld")
+[ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for omnia-modeld"
+
+finish omnia-modeld "$root" "Package: omnia-modeld
+Version: $VERSION
+Architecture: $ARCH
+Maintainer: $MAINTAINER
+Depends: $depends, omnia-llama (= $VERSION), curl
+Section: admin
+Priority: optional
+Homepage: https://github.com/Sabk0926/omnia-os
+Description: Omnia's shared model server
+ Runs llama.cpp's server with the model pinned for this machine's tier, on
+ loopback only, so omni can plan with it and explain failures with it. The
+ model is not included: 'sudo omnia-modeld fetch' downloads Gemma 4 E2B
+ (3.3 GB, Apache-2.0) from its pinned commit and checks its SHA-256. Until
+ then the service is skipped at boot, not failed."
 
 # --- omnia-kmod-dkms -------------------------------------------------------
 
@@ -250,7 +424,31 @@ root=$WORK/omnia-selftest
 install -D -m 0755 "$HERE/omnia-selftest/omnia-selftest" "$root/usr/lib/omnia/omnia-selftest"
 install -D -m 0644 "$HERE/omnia-selftest/omnia-selftest.service" \
 	"$root/usr/lib/systemd/system/omnia-selftest.service"
+
+# A 1.2 MB model, so the self-test can run the real server through its real
+# unit without the 3.3 GB one. It writes children's stories, badly; what it
+# proves is everything around the model. Pinned by commit and hash like the
+# real ones.
+STORIES_URL=https://huggingface.co/ggml-org/models-moved/resolve/499bc8821c6b12b4e53c5bffcb21ec206f212d81/tinyllamas/stories260K.gguf
+STORIES_SHA256=270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d
+stories=$root/usr/lib/omnia/selftest/stories260K.gguf
+install -d "$(dirname "$stories")"
+curl --fail --location --silent --show-error --retry 3 --output "$stories" "$STORIES_URL" ||
+	die "could not download the self-test model"
+echo "$STORIES_SHA256  $stories" | sha256sum --check --quiet - ||
+	die "the self-test model does not match its pin"
+chmod 0644 "$stories"
+
 copyright omnia-selftest GPL-3.0+ "$root"
+{
+	cat <<'EOF'
+
+Files: usr/lib/omnia/selftest/stories260K.gguf
+Copyright: 2023 Andrej Karpathy
+Comment: stories260K from llama2.c, converted to GGUF by the ggml authors.
+EOF
+	mit_licence
+} >> "$root/usr/share/doc/omnia-selftest/copyright"
 
 finish omnia-selftest "$root" "Package: omnia-selftest
 Version: $VERSION
@@ -276,13 +474,13 @@ finish omnia "$root" "Package: omnia
 Version: $VERSION
 Architecture: all
 Maintainer: $MAINTAINER
-Depends: omnia-cli (>= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
+Depends: omnia-cli (>= $VERSION), omnia-modeld (>= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os
 Description: userspace and kernel components of Omnia OS
- Installs the omni command, the Omnia kernel module (built by DKMS) and the
- BPF objects."
+ Installs the omni command, the model server, the Omnia kernel module (built
+ by DKMS) and the BPF objects."
 
 # --- check -----------------------------------------------------------------
 

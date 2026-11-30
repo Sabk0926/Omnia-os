@@ -96,6 +96,18 @@
 /runtime/crates/omni/src/why/reason.rs           @Sabk0926
 
 # ---------------------------------------------------------------------------
+# Which weights run, and how far the server running them can reach.
+# ---------------------------------------------------------------------------
+#
+# A model is code that runs on every request. The catalog pins each tier to one
+# file at one commit by its SHA-256; a changed pin is a changed model, and it
+# should arrive with an `omni eval` run against it. The unit is the server's
+# sandbox: loopback only, no privileges, read-only. Loosening either one passes
+# every test written for the feature it was loosened for.
+/runtime/crates/omnia-model/src/catalog.rs       @Sabk0926
+/packaging/omnia-modeld/omnia-modeld.service     @Sabk0926
+
+# ---------------------------------------------------------------------------
 # The gate that configuration cannot open.
 # ---------------------------------------------------------------------------
 #

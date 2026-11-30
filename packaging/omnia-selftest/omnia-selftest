@@ -123,6 +123,104 @@ why_hook_records_a_failure() {
 	echo "bash.bashrc loads the hook, and why explained what it recorded"
 }
 
+# --- the model server ------------------------------------------------------
+#
+# No model ships, so a fresh image must skip the server, not fail it. Then
+# the real llama-server runs through its real unit -- the sandbox, the
+# readiness handshake, the loopback-only network -- on a 1.2 MB model this
+# package carries instead of the 3.3 GB one.
+
+MODEL_DROPIN=/etc/omnia/config.d/90-selftest-model.toml
+
+modeld_skipped_without_a_model() {
+	rc=0
+	omnia-modeld check >/dev/null 2>&1 || rc=$?
+	[ "$rc" -eq 1 ] || { echo "check exited $rc, expected 1 (nothing fetched)"; omnia-modeld check; return 1; }
+	if systemctl is-failed --quiet omnia-modeld.service; then
+		systemctl status --no-pager omnia-modeld.service
+		return 1
+	fi
+	if systemctl is-active --quiet omnia-modeld.service; then
+		echo "it is running with nothing to serve"
+		return 1
+	fi
+	echo "nothing fetched: the unit was skipped at boot, not failed"
+}
+
+prepare_model() {
+	mkdir -p /etc/omnia/config.d
+	cat > "$MODEL_DROPIN" <<'EOF'
+[modeld]
+model_file = "/usr/lib/omnia/selftest/stories260K.gguf"
+context = 1024
+memory_headroom_mb = 256
+EOF
+}
+
+# Type=notify: start returns only after READY, which omnia-modeld sends once
+# llama-server's /health says the model is loaded.
+modeld_serves_through_its_unit() {
+	systemctl start omnia-modeld.service ||
+		{ journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
+	curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' ||
+		{ journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
+	systemctl show -p StatusText --value omnia-modeld.service
+}
+
+# Read from /proc: the image is minbase, which has no ps.
+uid_of() { awk '/^Uid:/ {print $2}' "/proc/$1/status"; }
+
+modeld_runs_unprivileged() {
+	pid=$(systemctl show -p MainPID --value omnia-modeld.service)
+	child=$(cat /proc/"$pid"/task/*/children 2>/dev/null | tr ' ' '\n' | grep . | head -1)
+	[ -n "$child" ] || { echo "omnia-modeld ($pid) has no llama-server child"; return 1; }
+	daemon_uid=$(uid_of "$pid")
+	server_uid=$(uid_of "$child")
+	[ -n "$daemon_uid" ] && [ "$daemon_uid" != 0 ] && [ "$server_uid" = "$daemon_uid" ] ||
+		{ echo "omnia-modeld runs as uid '$daemon_uid', llama-server as '$server_uid'"; return 1; }
+	echo "both run as uid $daemon_uid, a dynamic user with no privileges"
+}
+
+# 9111 is 0x2397 in the kernel's socket tables. Every listener on it must be
+# 127.0.0.1, and /slots, which would show the last prompt, must be off.
+modeld_is_loopback_only() {
+	tables=$(ls /proc/net/tcp /proc/net/tcp6 2>/dev/null)
+	# shellcheck disable=SC2086 # one or two paths, neither with spaces
+	listeners=$(awk '$4 == "0A" && $2 ~ /:2397$/ {print $2}' $tables)
+	[ -n "$listeners" ] || { echo "nothing is listening on 9111"; return 1; }
+	if printf '%s\n' "$listeners" | grep -qv '^0100007F:2397$'; then
+		echo "listening beyond loopback: $listeners"
+		return 1
+	fi
+	code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9111/slots)
+	[ "$code" = 501 ] || { echo "/slots answered $code"; return 1; }
+	echo "127.0.0.1:9111 only; /slots off"
+}
+
+# The tiny model writes children's stories, not explanations, so its answer
+# does not parse. Getting one at all is the point: omni reached llama-server
+# through the chat template and /completion, by way of the unit.
+why_asks_the_local_model() {
+	out=$(omni why --model --json -- omnia-selftest-no-such-command </dev/null 2>/dev/null)
+	printf '%s\n' "$out" | grep -q 'the local model answered\|"kind":"local"' ||
+		{ printf '%s\n' "$out"; return 1; }
+	echo "omni why asked the local model through omnia-modeld"
+}
+
+modeld_stops_cleanly() {
+	systemctl stop omnia-modeld.service
+	rm -f "$MODEL_DROPIN"
+	if systemctl is-failed --quiet omnia-modeld.service; then
+		journalctl -u omnia-modeld.service --no-pager -n 20
+		return 1
+	fi
+	if curl -s http://127.0.0.1:9111/health >/dev/null; then
+		echo "still answering after stop"
+		return 1
+	fi
+	echo "stopped, and not failed"
+}
+
 # --- slice 1's acceptance test, on real systemd ----------------------------
 
 prepare_source() {
@@ -417,6 +515,13 @@ check doctor_offline doctor_offline
 check eval_floor_holds eval_floor_holds
 check why_explains_without_a_model why_explains_without_a_model
 check why_hook_records_a_failure why_hook_records_a_failure
+check modeld_skipped_without_a_model modeld_skipped_without_a_model
+prepare_model
+check modeld_serves_through_its_unit modeld_serves_through_its_unit
+check modeld_runs_unprivileged modeld_runs_unprivileged
+check modeld_is_loopback_only modeld_is_loopback_only
+check why_asks_the_local_model why_asks_the_local_model
+check modeld_stops_cleanly modeld_stops_cleanly
 
 prepare_source
 check builds_and_installs builds_and_installs
