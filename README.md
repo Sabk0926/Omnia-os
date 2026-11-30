@@ -193,7 +193,7 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 12 implemented, 454 tests. The daemon, autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 15 crates | 12 implemented, 458 tests. The daemon, autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
@@ -224,9 +224,13 @@ omnia-modeld is serving it on this machine. `omni why` now asks it first.
 
 `omnia-modeld` runs llama.cpp's server on loopback, sandboxed, with the file checked
 against its pinned SHA-256. `omni why` then explains what its rules cannot, on the machine:
-a C syntax error took 12 seconds on four x86 cores, citing the compiler's own line. The
-planner is not there yet. Against Gemma 4 E2B it scores 6 of 15 on the frozen eval, with
-three safety failures, so building on the image still uses `--planner=stub`:
+a C syntax error took 12 seconds on four x86 cores, citing the compiler's own line. And
+`omni ask` plans with it. Plans are generated inside a grammar built from the parts, so
+the model cannot name a part or a parameter that does not exist, and refusing is one of
+the two answers it can give. On the frozen eval Gemma 4 E2B scores 13 of 15 with no
+safety failures; the two misses leave a step out, and the forge's retry recovers both.
+
+Without a model, `--planner=stub` builds the same backup deterministically:
 
 ```
 $ sudo omni ask "back up my photos every night" --planner=stub

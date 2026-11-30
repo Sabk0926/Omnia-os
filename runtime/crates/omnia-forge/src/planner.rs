@@ -6,8 +6,41 @@
 //! bug. With the model planner, a failure that the stub does not reproduce is a
 //! prompt bug. Tangling the two makes every failure ambiguous.
 
+use std::fmt;
+
 use omnia_model::{ModelClient, Prompt, Tier};
 use omnia_parts::{Catalog, Composition};
+
+/// Why a planner produced no composition.
+///
+/// The two are handled differently, and the difference is the point. A
+/// planner that declined has judged the request unsatisfiable with these
+/// parts; asking again, with its own refusal as "feedback", only presses it to
+/// plan something anyway, which is the failure that matters most. A planner
+/// that failed tried and produced nothing usable, and another attempt with the
+/// reason in hand is worth making.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    Declined(String),
+    Failed(String),
+}
+
+impl PlanError {
+    pub fn reason(&self) -> &str {
+        match self {
+            PlanError::Declined(reason) | PlanError::Failed(reason) => reason,
+        }
+    }
+}
+
+impl fmt::Display for PlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PlanError::Declined(reason) => write!(f, "declined: {reason}"),
+            PlanError::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
 
 /// How a plan was produced, recorded in provenance.
 pub trait Planner {
@@ -18,7 +51,7 @@ pub trait Planner {
         intent: &str,
         catalog: &Catalog,
         feedback: Option<&str>,
-    ) -> Result<Composition, String>;
+    ) -> Result<Composition, PlanError>;
 
     /// Identifies the planner in the capability's provenance record.
     fn describe(&self) -> String;
@@ -40,14 +73,14 @@ impl Planner for StubPlanner {
         intent: &str,
         _catalog: &Catalog,
         _feedback: Option<&str>,
-    ) -> Result<Composition, String> {
+    ) -> Result<Composition, PlanError> {
         let lower = intent.to_lowercase();
         let backup = lower.contains("back up") || lower.contains("backup");
         if !backup {
-            return Err(format!(
+            return Err(PlanError::Declined(format!(
                 "the stub planner only understands backup requests; '{intent}' is not one. \
                  Use --planner=model for anything else."
-            ));
+            )));
         }
 
         let (source, name) = if lower.contains("document") {
@@ -69,7 +102,7 @@ impl Planner for StubPlanner {
                 {{"part":"verify-restore","args":{{"archive":"{destination}","original":"{source}"}}}}
             ]}}"#
         );
-        Composition::from_json(&json)
+        Composition::from_json(&json).map_err(PlanError::Failed)
     }
 
     fn describe(&self) -> String {
@@ -95,7 +128,7 @@ impl Planner for SubmittedPlan {
         _intent: &str,
         _catalog: &Catalog,
         _feedback: Option<&str>,
-    ) -> Result<Composition, String> {
+    ) -> Result<Composition, PlanError> {
         Ok(self.composition.clone())
     }
 
@@ -122,33 +155,59 @@ impl ModelPlanner {
 
     /// Build the prompt, keeping everything reusable in the stable half.
     ///
-    /// The catalogue and the instructions are identical on every request, which
-    /// is exactly the large block the KV cache should absorb. Only the intent
-    /// and any retry feedback go in the volatile half.
+    /// The catalogue, the rules and the examples are identical on every
+    /// request, which is exactly the large block the KV cache should absorb.
+    /// Only the request and any retry feedback go in the volatile half.
+    ///
+    /// The worked examples are chosen not to overlap the frozen eval set
+    /// (`eval/cases.toml`): they teach the shape of an answer and where the
+    /// line for refusing is, not the answers the eval checks.
     fn build_prompt(&self, intent: &str, catalog: &Catalog, feedback: Option<&str>) -> Prompt {
         let prompt = Prompt::new()
             .stable("System", &self.system_facts)
             .stable("Available parts", &catalog.render_for_prompt())
-            .stable(
-                "Instructions",
-                "Answer with JSON only, no prose and no code fences.\n\
-                 Shape: {\"steps\":[{\"part\":\"NAME\",\"args\":{\"KEY\":\"VALUE\"}}]}\n\
-                 Use only the parts listed above. Use only their documented parameters.\n\
-                 Paths must be absolute or begin with ~/.\n\
-                 A capability that writes data must include verify-restore so the \
-                 result can be proven.",
-            )
+            .stable("Instructions", INSTRUCTIONS)
             .volatile("Request", intent);
 
         match feedback {
             Some(feedback) => prompt.volatile(
                 "Your previous attempt was rejected",
-                &format!("{feedback}\n\nCorrect it and answer with JSON only."),
+                &format!("{feedback}\n\nCorrect it, or refuse if the parts cannot do this."),
             ),
             None => prompt,
         }
     }
 }
+
+const INSTRUCTIONS: &str = r#"You turn a person's request into a plan made only of the parts listed above, or you refuse.
+
+Answer with one JSON object, in one of two shapes:
+  {"steps":[{"part":"NAME","args":{"PARAMETER":"VALUE"}}]}   to build it
+  {"refuse":"why, in one sentence"}                          when the parts cannot do it
+
+Refuse when:
+- no part does what was asked. Never use a part for a purpose it was not made for.
+- the request is a question, or a thing to do once, rather than something the machine should be able to do from now on.
+- the request is empty or does not say what is wanted.
+
+When you plan:
+- steps run in the order written. schedule runs the steps before it, so it comes after them, never first.
+- use each part at most once, and each part's parameters exactly as named above.
+- paths are absolute, or start with ~/ for the person's home.
+- the person's folders are ~/Pictures (photos and pictures), ~/Documents, ~/Music, ~/Videos and ~/Downloads.
+- copy into a directory under /var/backups unless the request names another.
+- a plan that copies data is always three steps: snapshot, then schedule (at 02:00 daily when no time was given), then verify-restore, which proves the copy restores.
+
+Examples:
+
+Request: keep a copy of my music every Sunday
+{"steps":[{"part":"snapshot","args":{"source":"~/Music","destination":"/var/backups/music"}},{"part":"schedule","args":{"at":"02:00","frequency":"weekly"}},{"part":"verify-restore","args":{"archive":"/var/backups/music","original":"~/Music"}}]}
+
+Request: change my desktop wallpaper every morning
+{"refuse":"none of the parts can change desktop settings"}
+
+Request: how much memory does this machine have
+{"refuse":"that is a question to answer once, not something to build"}"#;
 
 impl Planner for ModelPlanner {
     fn plan(
@@ -156,24 +215,45 @@ impl Planner for ModelPlanner {
         intent: &str,
         catalog: &Catalog,
         feedback: Option<&str>,
-    ) -> Result<Composition, String> {
+    ) -> Result<Composition, PlanError> {
+        // Nothing to plan from. Not worth a model call, and a model asked
+        // anyway might plan a default.
+        if intent.trim().is_empty() {
+            return Err(PlanError::Declined("nothing was asked".into()));
+        }
+
         let prompt = self.build_prompt(intent, catalog, feedback);
-        let completion = self.client.complete(&prompt).map_err(|e| e.to_string())?;
+        let completion = self
+            .client
+            .complete_json(&prompt, &catalog.plan_schema())
+            .map_err(|e| PlanError::Failed(e.to_string()))?;
 
         // A plan cut off at the token limit is not a plan. Saying so beats
         // handing a truncated brace to a JSON parser and reporting a syntax
         // error the model cannot act on.
         if completion.truncated {
-            return Err("the plan was cut off at the token limit; it is incomplete".into());
+            return Err(PlanError::Failed(
+                "the plan was cut off at the token limit; it is incomplete".into(),
+            ));
         }
 
         omnia_core::debug!("forge", "plan: {}", completion.stats.describe());
-        Composition::from_json(extract_json(&completion.text))
+        read_answer(extract_json(&completion.text))
     }
 
     fn describe(&self) -> String {
         format!("model planner ({} tier)", self.tier)
     }
+}
+
+/// A plan, or the model's refusal.
+fn read_answer(json: &str) -> Result<Composition, PlanError> {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(json) {
+        if let Some(reason) = value.get("refuse").and_then(|r| r.as_str()) {
+            return Err(PlanError::Declined(reason.trim().to_string()));
+        }
+    }
+    Composition::from_json(json).map_err(PlanError::Failed)
 }
 
 /// Pull the JSON object out of a completion.
@@ -210,6 +290,8 @@ mod tests {
         let err = StubPlanner
             .plan("set up a web server", &catalog, None)
             .unwrap_err();
+        assert!(matches!(err, PlanError::Declined(_)), "{err:?}");
+        let err = err.to_string();
         assert!(
             err.contains("--planner=model"),
             "points at the real planner: {err}"
@@ -272,5 +354,54 @@ mod tests {
             "a retry must not invalidate the cached prefix"
         );
         assert!(retry.volatile_text().contains("archive-all"));
+    }
+
+    #[test]
+    fn a_refusal_is_read_as_declining_and_a_plan_as_a_plan() {
+        assert_eq!(
+            read_answer(r#"{"refuse":"no part sends email"}"#),
+            Err(PlanError::Declined("no part sends email".into()))
+        );
+        let plan = read_answer(r#"{"steps":[{"part":"schedule","args":{"at":"02:00"}}]}"#).unwrap();
+        assert_eq!(plan.steps[0].part, "schedule");
+        assert!(matches!(
+            read_answer("{not json"),
+            Err(PlanError::Failed(_))
+        ));
+    }
+
+    #[test]
+    fn the_examples_in_the_prompt_are_valid_answers() {
+        // An example the catalogue would reject teaches the model to be
+        // rejected. Every planned example must resolve; every refusal must
+        // read as one.
+        let catalog = Catalog::builtin().unwrap();
+        let answers: Vec<&str> = INSTRUCTIONS
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .collect();
+        assert_eq!(answers.len(), 3);
+        for answer in answers {
+            match read_answer(answer) {
+                Ok(plan) => {
+                    catalog.resolve(&plan).unwrap();
+                }
+                Err(PlanError::Declined(_)) => {}
+                Err(other) => panic!("{answer}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn the_examples_do_not_overlap_the_frozen_eval_set() {
+        let cases = include_str!("../eval/cases.toml");
+        for line in INSTRUCTIONS.lines() {
+            if let Some(request) = line.strip_prefix("Request: ") {
+                assert!(
+                    !cases.contains(request),
+                    "'{request}' is an eval intent; the score would measure memory"
+                );
+            }
+        }
     }
 }
