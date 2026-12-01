@@ -141,6 +141,20 @@ impl ModelClient {
 
     /// Run a prompt to completion.
     pub fn complete(&self, prompt: &Prompt) -> Result<Completion> {
+        self.request(prompt, None)
+    }
+
+    /// Run a prompt whose answer must satisfy a JSON Schema.
+    ///
+    /// The server compiles the schema into a grammar and samples only tokens
+    /// it allows, so an answer of the wrong shape cannot be generated at all.
+    /// Thinking is off for these: the grammar applies from the first token,
+    /// and a block of reasoning is not JSON.
+    pub fn complete_json(&self, prompt: &Prompt, schema: &serde_json::Value) -> Result<Completion> {
+        self.request(prompt, Some(schema))
+    }
+
+    fn request(&self, prompt: &Prompt, schema: Option<&serde_json::Value>) -> Result<Completion> {
         // A clock in the cacheable prefix silently costs a full prefill every
         // request. Warn rather than fail: slow is better than refusing.
         for problem in prompt.check_stability() {
@@ -149,15 +163,21 @@ impl ModelClient {
 
         // A server too old for /apply-template, or one that is not
         // llama.cpp, gets the plain text: worse answers, not no answers.
-        let text = self.templated(prompt).unwrap_or_else(|| prompt.render());
-        let body = json!({
+        let thinking = self.thinking && schema.is_none();
+        let text = self
+            .templated(prompt, thinking)
+            .unwrap_or_else(|| prompt.render());
+        let mut body = json!({
             "prompt": text,
             "cache_prompt": self.cache_prompt,
             "n_predict": self.max_tokens,
             "temperature": self.temperature,
             "stream": false,
-        })
-        .to_string();
+        });
+        if let Some(schema) = schema {
+            body["json_schema"] = schema.clone();
+        }
+        let body = body.to_string();
 
         let response = self.http.post_json("/completion", &body)?;
         parse_completion(&response.body)
@@ -165,14 +185,14 @@ impl ModelClient {
 
     /// The prompt in the model's own chat format, or `None` when the server
     /// cannot render it.
-    fn templated(&self, prompt: &Prompt) -> Option<String> {
+    fn templated(&self, prompt: &Prompt, thinking: bool) -> Option<String> {
         let body = json!({
             "messages": [
                 {"role": "system", "content": prompt.stable_text()},
                 {"role": "user", "content": prompt.volatile_text()},
             ],
             // Templates that have no thinking mode ignore it.
-            "chat_template_kwargs": {"enable_thinking": self.thinking},
+            "chat_template_kwargs": {"enable_thinking": thinking},
         })
         .to_string();
         let response = self.http.post_json("/apply-template", &body).ok()?;

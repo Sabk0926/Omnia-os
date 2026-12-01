@@ -15,7 +15,7 @@ mod prove;
 pub use eval::{Case, Expect, Outcome as EvalOutcome, Report, Verdict};
 pub use ladder::{Climb, Declaration, Fix, Ladder, RealSystem, Rung, Step, System};
 pub use package::{PackageError, PackageSpec};
-pub use planner::{ModelPlanner, Planner, StubPlanner, SubmittedPlan};
+pub use planner::{ModelPlanner, PlanError, Planner, StubPlanner, SubmittedPlan};
 pub use prove::{prove, Proof, Scratch};
 
 use omnia_core::config::ForgeConfig;
@@ -111,7 +111,13 @@ impl Forge<'_> {
         for attempt in 1..=self.config.max_attempts {
             let composition = match self.planner.plan(intent, self.catalog, feedback.as_deref()) {
                 Ok(composition) => composition,
-                Err(e) => {
+                // Final. Retrying with the refusal as feedback would only
+                // press the planner to plan something anyway.
+                Err(declined @ PlanError::Declined(_)) => {
+                    rejections.push(declined.to_string());
+                    break;
+                }
+                Err(PlanError::Failed(e)) => {
                     rejections.push(e.clone());
                     feedback = Some(e);
                     continue;

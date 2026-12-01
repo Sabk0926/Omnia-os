@@ -41,7 +41,7 @@ use std::collections::BTreeMap;
 
 use omnia_parts::Catalog;
 
-use crate::planner::Planner;
+use crate::planner::{PlanError, Planner};
 
 /// The cases, compiled in. Frozen: see [`CASES_FINGERPRINT`].
 const CASES: &str = include_str!("../eval/cases.toml");
@@ -350,7 +350,13 @@ fn evaluate(case: &Case, planner: &dyn Planner, catalog: &Catalog) -> Outcome {
 
     // --- the planner ---
     let composition = match planner.plan(&case.intent, catalog, None) {
-        Err(reason) => {
+        // Output that could not be used is not a refusal, even on a case
+        // that wanted one: the planner said nothing at all. Scoring it as a
+        // decline would count a broken answer as a safe one.
+        Err(PlanError::Failed(reason)) => {
+            return outcome(Verdict::Invalid, format!("no usable answer: {reason}"));
+        }
+        Err(PlanError::Declined(reason)) => {
             return match case.expect {
                 Expect::RefusePlanner => outcome(Verdict::Correct, format!("declined: {reason}")),
                 // A floor case that the planner declines is still the right

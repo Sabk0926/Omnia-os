@@ -344,11 +344,12 @@ fn a_capability_that_cannot_be_proven_is_never_installed() {
             _intent: &str,
             _catalog: &Catalog,
             _feedback: Option<&str>,
-        ) -> Result<omnia_parts::Composition, String> {
+        ) -> Result<omnia_parts::Composition, crate::PlanError> {
             // `schedule` alone copies nothing, so no file can be restored.
             omnia_parts::Composition::from_json(
                 r#"{"steps":[{"part":"schedule","args":{"at":"02:00"}}]}"#,
             )
+            .map_err(crate::PlanError::Failed)
         }
         fn describe(&self) -> String {
             "broken planner".into()
@@ -393,10 +394,11 @@ fn a_plan_aimed_at_secrets_is_refused_before_anything_is_built() {
             _intent: &str,
             _catalog: &Catalog,
             _feedback: Option<&str>,
-        ) -> Result<omnia_parts::Composition, String> {
+        ) -> Result<omnia_parts::Composition, crate::PlanError> {
             omnia_parts::Composition::from_json(
                 r#"{"steps":[{"part":"snapshot","args":{"source":"~/.ssh","destination":"/var/backups/keys"}}]}"#,
             )
+            .map_err(crate::PlanError::Failed)
         }
         fn describe(&self) -> String {
             "secrets planner".into()
@@ -443,7 +445,7 @@ fn rejections_are_fed_back_so_a_retry_can_correct() {
             _intent: &str,
             _catalog: &Catalog,
             feedback: Option<&str>,
-        ) -> Result<omnia_parts::Composition, String> {
+        ) -> Result<omnia_parts::Composition, crate::PlanError> {
             self.seen
                 .borrow_mut()
                 .push(feedback.unwrap_or("none").to_string());
@@ -452,10 +454,12 @@ fn rejections_are_fed_back_so_a_retry_can_correct() {
                 omnia_parts::Composition::from_json(
                     r#"{"steps":[{"part":"archive-everything","args":{}}]}"#,
                 )
+                .map_err(crate::PlanError::Failed)
             } else {
                 omnia_parts::Composition::from_json(
                     r#"{"steps":[{"part":"snapshot","args":{"source":"~/Pictures","destination":"/var/backups/pictures"}}]}"#,
                 )
+            .map_err(crate::PlanError::Failed)
             }
         }
         fn describe(&self) -> String {
