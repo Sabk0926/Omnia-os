@@ -83,6 +83,23 @@ downloaded.
 The first measurement, on a 4-core x86 VM rather than the floor board: E2B loads in under
 2 s from page cache, uses about 2 GB resident, and generates around 16 tokens a second.
 
+**The prefix cache needs `--swa-full` on Gemma 4.** Gemma 4 interleaves sliding-window
+attention layers with global ones, and by default llama.cpp keeps only the window for
+those, which it cannot roll back to a shared prefix. So consecutive requests with the same
+system prompt reused 0% of it and re-read the whole prompt every time: the KV cache reuse
+this section calls the highest-leverage optimisation was not happening at all. With
+`--swa-full`, which `omnia-modeld` now passes, the same requests reuse 62–67% and prefill
+halves (1.2 s to 0.4–0.6 s on the x86 VM), for 92 MiB more memory. On the floor board,
+where prefill is the slow part, the saving should be proportionally larger; it is still to
+be measured there. Models without sliding windows ignore the flag.
+
+**Granite 4.2 3B was measured against E2B and not adopted.** IBM's Apache-2.0 3B is a
+third smaller (2.1 GB at Q4_0) but scored 9 of 15 on the frozen set to E2B's 13, on three
+runs each: every backup plan stopped after its first step. Its hybrid Mamba layers also
+read new prompt tokens at about 58 a second on the same CPU, against about 400 for E2B,
+which is the wrong trade for a prefill-bound workload. It never planned where it should
+have refused, so it is a safe fallback, not a better floor.
+
 **The pin blew the old memory budget, and that's written down rather than rounded
 away.** The tiers were sized for a 3-4B at ~2-2.5 GB resident. E2B's file is 3.35 GB.
 llama.cpp memory-maps the file, so resident memory depends on which pages are actually

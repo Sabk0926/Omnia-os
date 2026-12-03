@@ -188,6 +188,15 @@ impl Plan {
             // and miss the cache they were built to hit.
             "--parallel".into(),
             "1".into(),
+            // Keep the whole sliding-window cache. Gemma 4 interleaves
+            // sliding-window layers with global ones, and by default llama.cpp
+            // keeps only the window for those, which it cannot roll back to a
+            // shared prefix: every request then re-reads the whole prompt.
+            // Measured on Gemma 4 E2B, 4 x86 cores, consecutive `omni why`
+            // requests: 0% of the prompt reused without this, 62-66% with it,
+            // prefill 1.2 s down to 0.55 s, for 92 MiB more memory. Models
+            // without sliding windows ignore it.
+            "--swa-full".into(),
             // The model's own chat template, which `omnia-model` applies
             // through /apply-template.
             "--jinja".into(),
@@ -341,6 +350,10 @@ mod tests {
         assert_eq!(after("--alias"), "orchestrator");
         assert!(argv.contains(&"--no-slots".to_string()));
         assert!(argv.contains(&"--no-webui".to_string()));
+        assert!(
+            argv.contains(&"--swa-full".to_string()),
+            "without it Gemma 4 reuses none of a shared prefix"
+        );
         assert!(
             !argv.contains(&"--threads".to_string()),
             "0 leaves it to llama.cpp"
