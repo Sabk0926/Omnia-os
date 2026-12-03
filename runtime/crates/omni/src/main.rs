@@ -23,6 +23,7 @@
 
 mod args;
 mod ask;
+mod bench;
 mod changes;
 mod context;
 mod devices;
@@ -101,7 +102,10 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Parts => list::parts(&context, json),
         Command::Devices => devices::survey(&context, json),
         Command::Fix { ref name, dry_run } => devices::fix(name, &context, json, dry_run),
-        Command::Doctor { offline } => doctor::run(&context, offline, json),
+        Command::Doctor {
+            benchmark: true, ..
+        } => bench::run(&context, json),
+        Command::Doctor { offline, .. } => doctor::run(&context, offline, json),
         Command::Eval { planner } => eval::run(planner, &context, json),
         Command::Ask(ref ask) => ask::run(ask, &mut context, json),
         Command::Mcp => mcp::run(context),

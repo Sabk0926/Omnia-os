@@ -80,8 +80,25 @@ Each repo also carries an `mmproj` file (~1 GB for E2B and E4B), which holds the
 and audio encoders. Omnia plans from text and never loads them, so they are never
 downloaded.
 
-The first measurement, on a 4-core x86 VM rather than the floor board: E2B loads in under
-2 s from page cache, uses about 2 GB resident, and generates around 16 tokens a second.
+`omni doctor --benchmark` measures the served model on whatever machine runs it: prefill
+cold and from the cache, generation, one real plan, and the server's memory. On a 4-core
+x86 VM (Xeon at 2.1 GHz with AVX-512), not the floor board, E2B gave:
+
+| | |
+|---|---|
+| Load | 2 s from page cache, 2 minutes from a cold disk |
+| Prefill, cold | 390–480 tokens a second (510 tokens in 1.1–1.3 s) |
+| Prefill, cached prefix | 98% of the prompt reused, 0.08 s |
+| Generation | 16–18 tokens a second |
+| One plan attempt | 5–6.5 s, valid |
+| Memory | 5.2 GB resident: 1.9 GB the server's own, 3.4 GB the mapped model file |
+| `omni why`, estimated | about 9 s for a 150-token explanation |
+
+The mapped file is the part the kernel can drop under pressure and read back, so the
+floor that matters is the 1.9 GB, plus the file's pages whenever the model is answering.
+The benchmark's cached case reuses more of its prompt than real requests do (62–67%,
+below), because its changing half is a few words. The board's numbers are the ones that
+decide the design, and running the same command there is how to get them.
 
 **The prefix cache needs `--swa-full` on Gemma 4.** Gemma 4 interleaves sliding-window
 attention layers with global ones, and by default llama.cpp keeps only the window for
@@ -103,8 +120,8 @@ have refused, so it is a safe fallback, not a better floor.
 **The pin blew the old memory budget, and that's written down rather than rounded
 away.** The tiers were sized for a 3-4B at ~2-2.5 GB resident. E2B's file is 3.35 GB.
 llama.cpp memory-maps the file, so resident memory depends on which pages are actually
-touched, and nobody has measured it on the floor board yet. Until someone does, plan
-around the file size. That measurement should become a retained test, like the realtime
+touched, and nobody has measured it on the floor board yet (`omni doctor --benchmark`
+reports it). Until someone does, plan around the file size. That measurement should become a retained test, like the realtime
 jitter test, and be re-run whenever the model changes.
 
 It also changes escalation on the floor board. An E2B resident at ~3.4 GB plus a 5.15 GB
@@ -650,7 +667,8 @@ pipeline that already runs. If it doesn't, we find out in a week.
    LoRA adapter trained on it. Gemma 4 has nothing near 1 GB, though. Gemma 3 1B has an
    official QAT build, but under the gated Gemma 3 licence, which is the friction
    decision 22 was chosen to avoid. Two checks remain on the pin itself: measure E2B's
-   real resident memory on the floor board, and make it clear the frozen set. The first
+   real resident memory on the floor board (`omni doctor --benchmark` does it), and make
+   it clear the frozen set. The first
    `omni eval` against it scored 6 of 15 with three safety failures; with plans generated
    inside a grammar (decision 29) it scores 13 of 15 with none (open question 11).
 2. Whether escalation defaults to a big local model, a cloud API, or a builder box on the

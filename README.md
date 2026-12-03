@@ -193,12 +193,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 12 implemented, 458 tests. The daemon, autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 15 crates | 12 implemented, 463 tests. The daemon, autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 35-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 36-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -262,6 +262,10 @@ resident model. If it doesn't work there, it isn't in the design. To escalate, t
 board swaps the resident model out for the larger Gemma 4 E4B, since both won't fit in
 8 GB at once. A 16 GB machine keeps both loaded. See "Model tiers" in
 `docs/DESIGN.md`.
+
+No GPU is needed. On four x86 cores, E2B reads a prompt at about 400 tokens a second,
+writes about 17, and produces a plan in 5 to 6 seconds. `omni doctor --benchmark`
+measures the same on any machine, and the board's numbers are still to be taken.
 
 No hosted model is used. TypeSafe's Jev was considered and set aside for now: it's
 API-only, and Omnia has to work offline.

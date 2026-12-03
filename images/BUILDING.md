@@ -126,9 +126,8 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `modeld_runs_unprivileged` | it and llama-server run as the unit's dynamic user, not root |
 | `modeld_is_loopback_only` | the kernel's socket table shows it listening on 127.0.0.1 alone, and `/slots` is off |
 | `why_asks_the_local_model` | `omni why` reaches that server through the chat template and `/completion` |
+| `benchmark_runs` | `omni doctor --benchmark` completes every measurement through the unit, including a grammar-constrained plan, and can see the server's memory |
 | `modeld_stops_cleanly` | stopping it leaves nothing listening and nothing failed |
-| `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
-| `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |
 | `reach_is_exact` | its unit names only the source (read-only) and the destination (read-write) |
 | `timer_enabled` | the nightly timer is enabled and running |
