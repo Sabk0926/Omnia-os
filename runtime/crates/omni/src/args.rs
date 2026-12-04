@@ -39,6 +39,8 @@ pub enum Command {
     },
     Doctor {
         offline: bool,
+        /// Measure the local model's speed on this machine instead.
+        benchmark: bool,
     },
     /// Run the frozen capability set against a planner and score it.
     Eval {
@@ -139,6 +141,7 @@ where
     let mut json = false;
     let mut verbose = false;
     let mut offline = false;
+    let mut benchmark = false;
     let mut dry_run = false;
     let mut no_model = false;
     let mut force_model = false;
@@ -160,6 +163,7 @@ where
             "-h" | "--help" => return Ok(invocation(Command::Help, json, verbose)),
             "-V" | "--version" => return Ok(invocation(Command::Version, json, verbose)),
             "--offline" => offline = true,
+            "--benchmark" => benchmark = true,
             "--dry-run" => dry_run = true,
             "--no-model" => no_model = true,
             "--model" => force_model = true,
@@ -190,6 +194,15 @@ where
         why.force_model = force_model;
     } else if no_model || force_model {
         return Err("--model and --no-model only apply to omni why".into());
+    }
+    if benchmark {
+        match &mut command {
+            Command::Doctor { offline: true, .. } => {
+                return Err("--benchmark measures the model, so it cannot be --offline".into())
+            }
+            Command::Doctor { benchmark: b, .. } => *b = true,
+            _ => return Err("--benchmark only applies to omni doctor".into()),
+        }
     }
     Ok(invocation(command, json, verbose))
 }
@@ -255,7 +268,10 @@ fn command_from(
             }),
             None => Err("fix which device? omni devices lists them".into()),
         },
-        "doctor" => Ok(Command::Doctor { offline }),
+        "doctor" => Ok(Command::Doctor {
+            offline,
+            benchmark: false,
+        }),
         "eval" => Ok(Command::Eval { planner }),
         "mcp" => Ok(Command::Mcp),
         "changes" => Ok(Command::Changes {
@@ -344,6 +360,7 @@ USAGE
   omni devices                  what hardware is here, and what drives it
   omni fix <name>               work down the driver ladder for one device
   omni doctor                   re-run every test this machine relies on
+  omni doctor --benchmark       how fast the local model is on this machine
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
 
@@ -370,6 +387,7 @@ OPTIONS
   --install              install the built package even if that needs root
   --no-install           build the package but leave it uninstalled
   --offline              doctor only: skip anything that touches the model
+  --benchmark            doctor only: measure the model instead of testing
   --dry-run              fix only: say what would be tried, change nothing
   --no-model             why only: evidence and rules, ask no model
   --model                why only: ask a model even when a rule settles it
@@ -527,8 +545,26 @@ mod tests {
     fn doctor_takes_offline() {
         assert_eq!(
             parse_args(&["doctor", "--offline"]).unwrap().command,
-            Command::Doctor { offline: true }
+            Command::Doctor {
+                offline: true,
+                benchmark: false
+            }
         );
+    }
+
+    #[test]
+    fn benchmark_is_a_doctor_mode_that_needs_the_model() {
+        assert_eq!(
+            parse_args(&["doctor", "--benchmark"]).unwrap().command,
+            Command::Doctor {
+                offline: false,
+                benchmark: true
+            }
+        );
+        let err = parse_args(&["doctor", "--benchmark", "--offline"]).unwrap_err();
+        assert!(err.contains("offline"), "{err}");
+        let err = parse_args(&["ask", "back up photos", "--benchmark"]).unwrap_err();
+        assert!(err.contains("doctor"), "{err}");
     }
 
     #[test]

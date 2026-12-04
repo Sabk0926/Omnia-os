@@ -141,7 +141,7 @@ impl ModelClient {
 
     /// Run a prompt to completion.
     pub fn complete(&self, prompt: &Prompt) -> Result<Completion> {
-        self.request(prompt, None)
+        self.request(prompt, None, None)
     }
 
     /// Run a prompt whose answer must satisfy a JSON Schema.
@@ -151,10 +151,23 @@ impl ModelClient {
     /// Thinking is off for these: the grammar applies from the first token,
     /// and a block of reasoning is not JSON.
     pub fn complete_json(&self, prompt: &Prompt, schema: &serde_json::Value) -> Result<Completion> {
-        self.request(prompt, Some(schema))
+        self.request(prompt, Some(schema), None)
     }
 
-    fn request(&self, prompt: &Prompt, schema: Option<&serde_json::Value>) -> Result<Completion> {
+    /// Generate exactly `tokens` tokens, ignoring the end of the answer.
+    ///
+    /// For measuring: a model that may stop when it likes produces a
+    /// generation speed that depends on what it chose to say.
+    pub fn complete_exactly(&self, prompt: &Prompt, tokens: u32) -> Result<Completion> {
+        self.request(prompt, None, Some(tokens))
+    }
+
+    fn request(
+        &self,
+        prompt: &Prompt,
+        schema: Option<&serde_json::Value>,
+        exactly: Option<u32>,
+    ) -> Result<Completion> {
         // A clock in the cacheable prefix silently costs a full prefill every
         // request. Warn rather than fail: slow is better than refusing.
         for problem in prompt.check_stability() {
@@ -176,6 +189,10 @@ impl ModelClient {
         });
         if let Some(schema) = schema {
             body["json_schema"] = schema.clone();
+        }
+        if let Some(tokens) = exactly {
+            body["n_predict"] = json!(tokens);
+            body["ignore_eos"] = json!(true);
         }
         let body = body.to_string();
 

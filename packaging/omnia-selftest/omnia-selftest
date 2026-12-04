@@ -152,7 +152,7 @@ prepare_model() {
 	cat > "$MODEL_DROPIN" <<'EOF'
 [modeld]
 model_file = "/usr/lib/omnia/selftest/stories260K.gguf"
-context = 1024
+context = 2048
 memory_headroom_mb = 256
 EOF
 }
@@ -205,6 +205,19 @@ why_asks_the_local_model() {
 	printf '%s\n' "$out" | grep -q 'the local model answered\|"kind":"local"' ||
 		{ printf '%s\n' "$out"; return 1; }
 	echo "omni why asked the local model through omnia-modeld"
+}
+
+# The numbers are meaningless for a 260K-parameter model; what this proves is
+# that every measurement completes through the unit, including the grammar
+# planner, and that the server's memory is visible to root. Its plan will not
+# be valid, and the benchmark must not fail because of that.
+benchmark_runs() {
+	out=$(omni doctor --benchmark --json 2>&1) || { printf '%s\n' "$out"; return 1; }
+	printf '%s\n' "$out" | grep -q '"generation_tokens_per_second":[0-9.]*[1-9]' ||
+		{ printf '%s\n' "$out"; return 1; }
+	printf '%s\n' "$out" | grep -q '"resident":[1-9]' ||
+		{ echo "the server's memory was not visible: $out"; return 1; }
+	printf '%s\n' "$out" | grep -o '"generation_tokens_per_second":[0-9.]*'
 }
 
 modeld_stops_cleanly() {
@@ -521,6 +534,7 @@ check modeld_serves_through_its_unit modeld_serves_through_its_unit
 check modeld_runs_unprivileged modeld_runs_unprivileged
 check modeld_is_loopback_only modeld_is_loopback_only
 check why_asks_the_local_model why_asks_the_local_model
+check benchmark_runs benchmark_runs
 check modeld_stops_cleanly modeld_stops_cleanly
 
 prepare_source
