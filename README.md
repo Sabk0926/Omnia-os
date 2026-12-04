@@ -15,6 +15,10 @@ a sandboxed userspace driver, keeping it only if the device returns sane data.
 
 This isn't Ubuntu with a chatbot in the dock.
 
+**Try it:** [docs/INSTALL.md](docs/INSTALL.md) covers running the live ISO in a VM or
+from USB, and installing the packages on an Ubuntu 24.04 you already have.
+[images/BUILDING.md](images/BUILDING.md) covers building the ISO.
+
 ## For AI agents: they propose, a person decides
 
 Omnia is also the way to let an AI agent change a Linux server without giving it a shell.
@@ -187,7 +191,8 @@ autonomously unless the guard reports active.
 
 ## Status
 
-Alpha. See [docs/DESIGN.md](docs/DESIGN.md).
+Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
+[docs/INSTALL.md](docs/INSTALL.md) to try it.
 
 | Part | State |
 |---|---|
@@ -261,7 +266,7 @@ The floor is an 8 GB ARM64 board running Gemma 4 E2B at int4 (a 3.35 GB file) as
 resident model. If it doesn't work there, it isn't in the design. To escalate, the floor
 board swaps the resident model out for the larger Gemma 4 E4B, since both won't fit in
 8 GB at once. A 16 GB machine keeps both loaded. See "Model tiers" in
-`docs/DESIGN.md`.
+[docs/DESIGN.md](docs/DESIGN.md).
 
 No GPU is needed. On four x86 cores, E2B reads a prompt at about 400 tokens a second,
 writes about 17, and produces a plan in 5 to 6 seconds. `omni doctor --benchmark`
