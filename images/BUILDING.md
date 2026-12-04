@@ -1,5 +1,8 @@
 # Building the ISO
 
+To run an ISO you already have, or install Omnia on Ubuntu, see
+[docs/INSTALL.md](../docs/INSTALL.md).
+
 Three commands, run from the repository root, on Ubuntu 24.04 as root:
 
 ```bash
@@ -139,6 +142,14 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `user_builds_and_installs` | `sudo omni ask`, typed by an ordinary user in their own login shell, builds a capability for *them* |
 | `user_unit_runs_as_the_user` | its unit has `User=` that user and reads their home, even though sudo gave omni root's `$HOME` |
 | `user_unit_really_backs_up` | a 0600 file in their 0750 home is copied as them into a 0700 directory they own |
+| `agent_proposes` | an account whose only sudo rule is `omni mcp` proposes a change over MCP; asking for a part that doesn't exist is turned away |
+| `nothing_changes_before_approval` | the proposal is recorded, and nothing is installed or created |
+| `agent_cannot_do_anything_else` | that account's `omni approve`, `omni ask` and `omni undo` are all refused by sudo |
+| `approval_needs_a_terminal` | `omni approve` with no terminal is refused, even for root |
+| `person_approves` | a person approves it at a terminal, and it is installed |
+| `agent_change_really_runs` | systemd runs the approved change, and it copies the agent account's files byte for byte |
+| `undo_takes_it_back` | `omni undo` uninstalls it and leaves no unit behind |
+| `ledger_tells_the_story` | `omni changes` shows the whole history, and its hash chain is intact |
 
 ### What it found
 

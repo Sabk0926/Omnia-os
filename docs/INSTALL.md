@@ -1,0 +1,190 @@
+# Installing and trying Omnia
+
+Omnia is alpha. Today there are two ways to run it:
+
+| | What you get | Keeps anything across a reboot? |
+|---|---|---|
+| **The live ISO** (amd64) | Ubuntu 24.04 with Omnia, booted from the image, at a text console | No. It's a live image with no installer yet |
+| **The packages on Ubuntu 24.04** you already have | `omni`, `why`, the model server, the kernel module and BPF objects, on your own machine | Yes |
+
+What neither has yet: a desktop, an installer, Secure Boot, Wi-Fi, and an arm64 image for
+boards. See [Status](../README.md#status).
+
+## 1. Get the ISO
+
+No release has been published yet, so there's no download link. There are two ways to
+get an image:
+
+- **Build it yourself** on Ubuntu 24.04, as root. It takes three commands; see
+  [images/BUILDING.md](../images/BUILDING.md). It produces
+  `images/iso/out/omnia-0.1.0-amd64.iso`, about 1.1 GB.
+- **Have GitHub build it.** In the repository, open Actions → Omnia ISO → Run workflow.
+  That needs write access to the repository. When the run finishes, download the
+  `omnia-iso` artifact from the run's page. You have to be signed in to GitHub to
+  download it, it comes as a zip with the ISO inside, and GitHub deletes it after 3
+  days. The image you download is the same one that booted and passed the self-test in
+  that run.
+
+Once a tag like `omnia-v0.1.0` is pushed, the ISO is attached to a GitHub release, and
+that will be the download link.
+
+## 2. Run it in a virtual machine
+
+This is the easiest way to try it. Any x86-64 hypervisor works.
+
+| Setting | Value |
+|---|---|
+| Guest type | Ubuntu 64-bit, or Linux 64-bit |
+| CPUs | 2 or more. The model runs on the CPU, and more cores make it faster |
+| Memory | 4 GB, or **8 GB to try the local model**. On a live system the 3.3 GB model file is held in RAM |
+| Disk | none needed |
+| Firmware | BIOS or UEFI, both work. **Turn Secure Boot off** |
+| Network | the default NAT. The image configures any wired interface by DHCP |
+
+**QEMU** on Linux, with KVM:
+
+```bash
+qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G \
+    -cdrom omnia-0.1.0-amd64.iso -boot d \
+    -nic user,model=virtio-net-pci
+```
+
+For UEFI, add the firmware from the `ovmf` package:
+
+```bash
+cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G -machine q35 \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+    -drive if=pflash,format=raw,file=vars.fd \
+    -cdrom omnia-0.1.0-amd64.iso \
+    -nic user,model=virtio-net-pci
+```
+
+**Other hypervisors:**
+
+- **virt-manager or GNOME Boxes:** create a VM from the ISO and choose "Ubuntu 24.04"
+  as the OS.
+- **VirtualBox:** create a VM of type Linux / Ubuntu (64-bit), with no disk, and attach
+  the ISO as the optical drive.
+- **VMware:** the same as VirtualBox.
+- **Hyper-V:** a Generation 2 VM needs Secure Boot turned off in its settings. A
+  Generation 1 VM boots through BIOS and doesn't need that.
+
+**Apple Silicon Macs** can only emulate x86-64, for example in UTM. Omnia boots there,
+but slowly, and the model is too slow to be useful. An arm64 image isn't built yet.
+
+## 3. Or boot a PC from USB
+
+1. Write the ISO to a USB stick of at least 2 GB. This erases the stick.
+   - **Linux:** `sudo dd if=omnia-0.1.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
+     Check `/dev/sdX` with `lsblk` first: `dd` overwrites whatever device you name.
+   - **Windows:** use Rufus and choose DD image mode when it asks.
+   - **macOS, Windows or Linux:** balenaEtcher also works.
+2. In the PC's firmware settings, **turn off Secure Boot**. The image's GRUB isn't signed
+   yet.
+3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc.
+4. **Plug in an Ethernet cable.** The image has no Wi-Fi support yet.
+
+Nothing is written to the PC's disks. Remove the stick and reboot, and the machine is
+exactly as it was.
+
+## 4. First steps
+
+The boot menu has two entries: **Omnia OS (live)** and **run the self-test**. Choose
+the first.
+
+The machine boots to a text login. Log in as **`omnia`**, which has no password. That
+user can use `sudo`.
+
+```bash
+omni                                  # the inbox: what happened, what needs you
+omni doctor --offline                 # check the machine without the model
+
+cat /etc/hostnmae                     # fails...
+why                                   # ...and why explains it, with no model
+
+mkdir -p ~/Pictures && echo hello > ~/Pictures/first.txt
+sudo omni ask "back up my photos every night" --planner=stub
+                                      # builds, tests and installs a real capability
+omni capabilities                     # what the machine has taught itself
+```
+
+To get the local model, the machine needs network access to `huggingface.co` and 8 GB
+of memory:
+
+```bash
+sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
+omni doctor --benchmark               # how fast the model is on this machine
+why --model -- systemctl start nosuch # ask the model even where a rule would answer
+```
+
+`omni ask` now plans with the model instead of the stub. Ask for the backup again and it
+says the machine already has one, rather than building a second.
+
+The second boot entry runs the same 36-check self-test that CI runs, and prints
+`OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
+Omnia works on a particular PC.
+
+**Remember that it's live.** Everything you do, including the downloaded model, is gone
+after a reboot.
+
+## 5. Install the packages on an existing Ubuntu 24.04
+
+Omnia's parts are ordinary `.deb` packages. Install them on an Ubuntu 24.04 machine to
+keep them, and keep the model, across reboots. This is for amd64: arm64 hasn't been
+tried. The ISO build installs these same packages into a fresh Ubuntu 24.04 the same way,
+which is the evidence that this works; a long-lived desktop install hasn't been tested
+beyond that.
+
+**Build them.** You need the build tools listed under "What you need" in
+[images/BUILDING.md](../images/BUILDING.md); the ISO tools aren't required. Then:
+
+```bash
+git clone https://github.com/Sabk0926/Omnia-os.git && cd Omnia-os
+sudo packaging/build-debs.sh          # writes packaging/out/*.deb
+```
+
+**Install them:**
+
+```bash
+cd packaging/out
+sudo apt install ./omnia_*.deb ./omnia-cli_*.deb ./omnia-llama_*.deb \
+    ./omnia-modeld_*.deb ./omnia-kmod-dkms_*.deb ./omnia-bpf_*.deb
+```
+
+`omnia-kmod-dkms` builds the kernel module for your running kernel, so that kernel's
+headers must be installed. `linux-headers-generic` covers Ubuntu's stock kernel. Leave out
+`omnia-selftest`: it only does anything when booted with `omnia.selftest`.
+
+**Turn on the `why` hook.** Login shells get it automatically from `/etc/profile.d`.
+Terminal windows start non-login shells, so add the matching line to your shell's
+startup file:
+
+```bash
+echo '. /usr/share/omnia/shell/omnia.bash' >> ~/.bashrc   # bash
+echo '. /usr/share/omnia/shell/omnia.zsh'  >> ~/.zshrc    # zsh
+```
+
+Then continue with [First steps](#4-first-steps). On an installed system, the model and
+everything `omni ask` builds stay where they are after a reboot.
+
+**Remove it:**
+
+```bash
+sudo apt remove omnia omnia-cli omnia-llama omnia-modeld omnia-kmod-dkms omnia-bpf
+```
+
+`remove` keeps the downloaded model in `/var/lib/omnia/models`, so reinstalling doesn't
+download it again. `apt purge omnia-modeld` deletes it. Capabilities that `omni ask`
+installed are separate packages, named `omnia-cap-*`. They stay installed until you
+remove them.
+
+## When something goes wrong
+
+| Symptom | Cause |
+|---|---|
+| The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
+| No network | Only wired Ethernet is set up. `ip addr` shows the interfaces |
+| `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |
+| `omni ask` or `why` says omnia-modeld is not answering | No model has been fetched yet. Run `sudo omnia-modeld fetch`, or use `--planner=stub` and `why --no-model` |
+| `omni doctor --benchmark` says the context is too small | Raise `context` under `[modeld]` in `/etc/omnia/config.toml` to 2048 or more, then `sudo systemctl restart omnia-modeld` |
