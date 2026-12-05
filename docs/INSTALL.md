@@ -12,21 +12,34 @@ boards. See [Status](../README.md#status).
 
 ## 1. Get the ISO
 
-No release has been published yet, so there's no download link. There are two ways to
-get an image:
+**Download it** from the release:
+[Omnia OS 0.1.0](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.1.0), a
+pre-release. Download both files: the ISO (about 1.1 GB) and its `.sha256` checksum.
+
+```bash
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.1.0/omnia-0.1.0-amd64.iso
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.1.0/omnia-0.1.0-amd64.iso.sha256
+sha256sum -c omnia-0.1.0-amd64.iso.sha256    # prints "omnia-0.1.0-amd64.iso: OK"
+```
+
+On Windows, `certutil -hashfile omnia-0.1.0-amd64.iso SHA256` prints the hash to
+compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
+`sha256sum -c`.
+
+The released ISO is the image that booted in CI and passed all 36 self-test checks, not a
+rebuild of it. Newer releases are listed on the
+[releases page](https://github.com/Sabk0926/Omnia-os/releases).
+
+To run something newer than the latest release, get an image another way:
 
 - **Build it yourself** on Ubuntu 24.04, as root. It takes three commands; see
   [images/BUILDING.md](../images/BUILDING.md). It produces
-  `images/iso/out/omnia-0.1.0-amd64.iso`, about 1.1 GB.
+  `images/iso/out/omnia-0.1.0-amd64.iso`.
 - **Have GitHub build it.** In the repository, open Actions → Omnia ISO → Run workflow.
   That needs write access to the repository. When the run finishes, download the
   `omnia-iso` artifact from the run's page. You have to be signed in to GitHub to
   download it, it comes as a zip with the ISO inside, and GitHub deletes it after 3
-  days. The image you download is the same one that booted and passed the self-test in
-  that run.
-
-Once a tag like `omnia-v0.1.0` is pushed, the ISO is attached to a GitHub release, and
-that will be the download link.
+  days.
 
 ## 2. Run it in a virtual machine
 
