@@ -92,6 +92,56 @@ is answering, 2 if its context is too small to run the benchmark.
 .B eval
 Score this machine's planner against the frozen capability set. Run it after
 changing the model or the prompt.
+.SH ASKING THE MACHINE
+.TP
+.B chat
+A conversation about this machine, at the terminal, until
+.B exit
+or Ctrl\-D. Each question first has the machine examined with read\-only probes
+chosen by its words:
+.B df
+for disks,
+.I /proc
+for memory and processes, the kernel's socket table for ports,
+.B systemctl
+for services, and so on. The findings are numbered, and the local model answers
+from them and cites them. It suggests commands and never runs them. Secrets are
+removed from everything the model sees, and nothing leaves the machine. Typed
+into omni rather than the shell, so apostrophes and question marks need no
+quoting.
+.TP
+.BI "chat " question
+One answer. With
+.BR \-\-json ,
+the evidence and the answer as JSON. With no model running, it prints what it
+looked at and exits 5.
+.TP
+.I sentence
+Typed at an interactive bash or zsh prompt, a line that is not a command and
+reads like a sentence (two or more words, starting with a word such as
+.IR is ,
+.IR what ,
+.IR how ,
+.IR show ,
+.IR back ,
+.IR set
+or
+.IR please ,
+or ending in
+.BR ? )
+is passed by the shell hook to
+.BR "omni intent" .
+A question is answered as by
+.BR chat .
+A request is shown with the
+.B ask
+command that would build it, and built only on a yes typed at the terminal; one
+the parts cannot build is answered as a question. Anything else fails with
+"command not found" as before. Real commands never reach the hook.
+.TP
+.BI "intent \-\- " words
+What the shell hook runs. Exits 127, having printed nothing, when the words are
+not a sentence.
 .SH WHEN SOMETHING FAILS
 .TP
 .B why
@@ -239,7 +289,12 @@ the permissions its parts declared.
 .TP
 .I /usr/share/omnia/shell/omnia.bash\fR, \fP/usr/share/omnia/shell/omnia.zsh
 The shell hook behind
-.BR why .
+.B why
+and sentences typed at the prompt.
+.B OMNIA_INTENT=0
+turns off the second,
+.B OMNIA_WHY=0
+the first.
 Login shells load the bash one from
 .IR /etc/profile.d/omnia.sh ;
 Omnia images also load it from
@@ -275,7 +330,11 @@ rather than the terminal, and programs that check for a terminal behave as if
 piped.
 .TP
 .B OMNIA_WHY=0
-Do not load the shell hook.
+Do not show the hint after a failed command.
+.TP
+.B OMNIA_INTENT=0
+Do not answer sentences typed at the prompt: a line that is not a command fails
+with "command not found", as it would without Omnia.
 .TP
 .B ANTHROPIC_API_KEY
 The Claude API key, for

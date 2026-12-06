@@ -85,22 +85,52 @@ Step 4 is what makes "the OS built itself a backup" reassuring rather than alarm
 
 ## How you use it
 
-Type what you want, wherever you already are. Real commands are untouched — intent only
-fires when the input isn't a command:
+Type what you want at the shell prompt, in bash or zsh, locally or over SSH. Real commands
+are untouched: only a line that is not a command, and reads like a sentence, gets an
+answer.
 
 ```
-$ ls -al                            # real command, runs, nothing added
-$ git push                          # real command, runs
-$ back up my photos every night     # not a command → intent
-$ sl                                # typo → "did you mean ls?"
+$ is my disk full
+Looked at [E1] overview (/proc) · [E2] free space per filesystem (df -h) · [E3] disks and partitions (lsblk)
+
+No, your main filesystem is not full. The root filesystem is 24% full [E1]. However, the
+filesystem mounted at /opt/claude-code is 94% full [E2].
+
+$ what is listening on port 9111
+Looked at [E1] overview (/proc) · [E2] listening ports (/proc/net/tcp)
+
+llama-server is listening on port 9111 on 127.0.0.1 [E2].
+
+$ back up my photos every night
+That is a request rather than a question. Omnia can try to build it:
+
+    sudo omni ask 'back up my photos every night'
+
+Build it? [y/N]
+
+$ ls -al                            # a real command: runs, nothing added
+$ sl                                # a typo: "command not found", as always
 ```
 
-Also Super+Space on a desktop, right-click in the file manager, and the same behaviour over
-SSH. Scripts are never affected: the handler arms only in interactive shells, so a typo in
-a build script still fails the way it should.
+Questions are answered by the local model, but only after the machine has been looked at:
+`df` for a question about disks, the kernel's socket table for one about ports,
+`systemctl` for a service it names. The answer cites what was read, so you can check it.
+It suggests commands and never runs them. A request changes the machine, so it is built
+only when you say yes. Those answers came from Gemma 4 E2B on four x86 cores, in two to
+five seconds each.
 
-Going the other way, `omni` with no arguments is the inbox — what it did, what it built,
-what needs a decision:
+`omni chat` opens a conversation instead, for follow-up questions and for sentences the
+shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`
+as a pattern. Scripts are never affected: the handler is only there in an interactive
+shell at a terminal, so a typo in a build script still fails the way it should.
+`OMNIA_INTENT=0` turns it off.
+
+A desktop shortcut (Super+Space) and a file-manager menu are designed but not built: there
+is no desktop yet.
+
+Going the other way, `omni` with no arguments is the inbox. Today it lists what the
+machine has built. Once the daemon that acts on its own exists, it will also show what it
+did and what needs a decision, like this:
 
 ```
 $ omni
@@ -200,12 +230,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 12 implemented, 463 tests. The daemon, autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 15 crates | 12 implemented, 487 tests. The daemon, autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 36-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 39-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -214,7 +244,8 @@ byte for byte and private, both for root and for an ordinary user going through 
 terminal; systemd runs it, `omni undo` takes it back, and the ledger tells that story. And
 it checks that a terminal's shell picks up the `why` hook and explains a failure with no
 model, and runs the real model server through its sandboxed unit: ready only once the
-model has loaded, unprivileged, on loopback alone. See
+model has loaded, unprivileged, on loopback alone. A question typed into a terminal's shell
+is answered through that server, while a typo and a real command are left alone. See
 [images/BUILDING.md](images/BUILDING.md).
 
 **The local model is one command away.** No weights ship in the image (3.3 GB would

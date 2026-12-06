@@ -220,6 +220,49 @@ benchmark_runs() {
 	printf '%s\n' "$out" | grep -o '"generation_tokens_per_second":[0-9.]*'
 }
 
+# With no model, a question still gets what the machine shows.
+chat_without_a_model_shows_evidence() {
+	out=$(omni chat --json what time is it 2>/dev/null)
+	status=$?
+	[ "$status" = 5 ] || { echo "exit $status, expected 5"; printf '%s\n' "$out"; return 1; }
+	printf '%s\n' "$out" | grep -q '"label":"the time here (date)"' &&
+		printf '%s\n' "$out" | grep -q '"answer":null' ||
+		{ printf '%s\n' "$out"; return 1; }
+	echo "no model: exit 5, with the date it read"
+}
+
+# The toy model's answer is nonsense; that it streamed one at all, through
+# the chat template and the unit, is the point.
+chat_streams_from_the_local_model() {
+	out=$(omni chat --json what time is it 2>/dev/null) || { printf '%s\n' "$out"; return 1; }
+	printf '%s\n' "$out" | grep -q '"answer":"' &&
+		printf '%s\n' "$out" | grep -q '"generated_tokens":[1-9]' ||
+		{ printf '%s\n' "$out"; return 1; }
+	printf '%s\n' "$out" | grep -o '"generated_tokens":[0-9]*'
+}
+
+# A terminal's shell, typed at through a pty: a question is answered, a typo
+# still fails, and a real command runs untouched. A script never gets any of
+# this. Terminal control sequences (bash's bracketed paste) are taken out
+# before the output is read.
+shell_answers_a_question() {
+	out=$(printf 'what time is it\nsl\necho omnia-selftest-real-command\nexit\n' |
+		timeout 180 script -qc 'env -u XDG_RUNTIME_DIR bash -i' /dev/null 2>&1 |
+		tr -d '\r' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g')
+	printf '%s\n' "$out" | grep -q 'Looked at \[E1\] overview' ||
+		{ printf '%s\n' "$out" | tail -20; echo "the question was not answered"; return 1; }
+	printf '%s\n' "$out" | grep -q 'sl: command not found' ||
+		{ printf '%s\n' "$out" | tail -20; echo "the typo was not left alone"; return 1; }
+	printf '%s\n' "$out" | grep -q '^omnia-selftest-real-command' ||
+		{ printf '%s\n' "$out" | tail -20; echo "the real command did not run"; return 1; }
+	if out=$(bash -c 'what time is it' 2>&1); then
+		echo "a script's unknown command succeeded: $out"
+		return 1
+	fi
+	printf '%s\n' "$out" | grep -q 'Looked at' && { echo "a script was answered: $out"; return 1; }
+	echo "answered at a terminal; typo, real command and script untouched"
+}
+
 modeld_stops_cleanly() {
 	systemctl stop omnia-modeld.service
 	rm -f "$MODEL_DROPIN"
@@ -529,12 +572,15 @@ check eval_floor_holds eval_floor_holds
 check why_explains_without_a_model why_explains_without_a_model
 check why_hook_records_a_failure why_hook_records_a_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
+check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence
 prepare_model
 check modeld_serves_through_its_unit modeld_serves_through_its_unit
 check modeld_runs_unprivileged modeld_runs_unprivileged
 check modeld_is_loopback_only modeld_is_loopback_only
 check why_asks_the_local_model why_asks_the_local_model
 check benchmark_runs benchmark_runs
+check chat_streams_from_the_local_model chat_streams_from_the_local_model
+check shell_answers_a_question shell_answers_a_question
 check modeld_stops_cleanly modeld_stops_cleanly
 
 prepare_source

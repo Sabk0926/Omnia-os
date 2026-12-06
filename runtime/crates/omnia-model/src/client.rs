@@ -111,6 +111,45 @@ pub struct Completion {
     pub truncated: bool,
 }
 
+/// Who said a turn of a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Assistant => "assistant",
+        }
+    }
+}
+
+/// One turn of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    pub content: String,
+}
+
+impl Turn {
+    pub fn user(content: impl Into<String>) -> Turn {
+        Turn {
+            role: Role::User,
+            content: content.into(),
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Turn {
+        Turn {
+            role: Role::Assistant,
+            content: content.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ModelClient {
     http: Http,
@@ -200,14 +239,90 @@ impl ModelClient {
         parse_completion(&response.body)
     }
 
+    /// The next turn of a conversation, streamed: `on_text` gets each piece
+    /// as the model writes it, and the whole reply comes back at the end.
+    ///
+    /// `system` is the cacheable prefix, and must be byte-identical from one
+    /// turn to the next for the cache to hold; everything that changes goes
+    /// in the turns. Thinking is always off here: a person is watching the
+    /// answer arrive, and reasoning streamed at them first is noise.
+    pub fn chat_stream(
+        &self,
+        system: &str,
+        turns: &[Turn],
+        max_tokens: u32,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<Completion> {
+        let stable = Prompt::new().stable("System", system);
+        for problem in stable.check_stability() {
+            omnia_core::warn!("model", "{problem}");
+        }
+
+        let mut messages = vec![json!({"role": "system", "content": system})];
+        messages.extend(
+            turns
+                .iter()
+                .map(|turn| json!({"role": turn.role.as_str(), "content": turn.content})),
+        );
+        let text = self
+            .template(messages, false)
+            .unwrap_or_else(|| plain_conversation(system, turns));
+        let body = json!({
+            "prompt": text,
+            "cache_prompt": self.cache_prompt,
+            "n_predict": max_tokens,
+            "temperature": self.temperature,
+            "stream": true,
+        })
+        .to_string();
+
+        let mut reply = String::new();
+        for event in self.http.post_sse("/completion", &body)? {
+            let event = event.map_err(|e| ModelError::Http(HttpError::Io(e)))?;
+            let chunk: serde_json::Value = serde_json::from_str(&event.data).map_err(|e| {
+                let preview: String = event.data.chars().take(200).collect();
+                ModelError::Protocol(format!("{e} (event began: {preview:?})"))
+            })?;
+            if let Some(error) = chunk.get("error") {
+                return Err(ModelError::Protocol(error.to_string()));
+            }
+            if let Some(piece) = chunk.get("content").and_then(|c| c.as_str()) {
+                if !piece.is_empty() {
+                    on_text(piece);
+                    reply.push_str(piece);
+                }
+            }
+            if chunk.get("stop").and_then(|s| s.as_bool()) == Some(true) {
+                // The last event carries the statistics, as a whole response
+                // would; its own content was already passed on above.
+                let mut last = parse_completion(&event.data)?;
+                last.text = reply;
+                return Ok(last);
+            }
+        }
+        // The stream ended without saying it was done: keep what arrived.
+        Ok(Completion {
+            text: reply,
+            stats: CacheStats::default(),
+            truncated: true,
+        })
+    }
+
     /// The prompt in the model's own chat format, or `None` when the server
     /// cannot render it.
     fn templated(&self, prompt: &Prompt, thinking: bool) -> Option<String> {
-        let body = json!({
-            "messages": [
-                {"role": "system", "content": prompt.stable_text()},
-                {"role": "user", "content": prompt.volatile_text()},
+        self.template(
+            vec![
+                json!({"role": "system", "content": prompt.stable_text()}),
+                json!({"role": "user", "content": prompt.volatile_text()}),
             ],
+            thinking,
+        )
+    }
+
+    fn template(&self, messages: Vec<serde_json::Value>, thinking: bool) -> Option<String> {
+        let body = json!({
+            "messages": messages,
             // Templates that have no thinking mode ignore it.
             "chat_template_kwargs": {"enable_thinking": thinking},
         })
@@ -241,6 +356,21 @@ impl ModelClient {
                 s.rsplit('/').next().unwrap_or(s).to_string()
             }))
     }
+}
+
+/// A conversation as plain text, for a server that cannot apply the model's
+/// template. Worse answers, not no answers.
+fn plain_conversation(system: &str, turns: &[Turn]) -> String {
+    let mut text = format!("{}\n\n", system.trim_end());
+    for turn in turns {
+        let who = match turn.role {
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+        };
+        text.push_str(&format!("{who}: {}\n\n", turn.content.trim_end()));
+    }
+    text.push_str("Assistant:");
+    text
 }
 
 /// llama.cpp's shape, parsed defensively.
@@ -444,6 +574,146 @@ mod tests {
         // structured output must be able to tell.
         let body = r#"{"content":"{\"parts\":[","stopped_limit":true}"#;
         assert!(parse_completion(body).unwrap().truncated);
+    }
+
+    /// A stand-in llama-server: each connection gets the next canned
+    /// response, and the request bodies come back for inspection.
+    fn fake_server(responses: Vec<String>) -> (u16, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (sent, requests) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for response in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 65536];
+                // Headers, then as much body as Content-Length says.
+                loop {
+                    let n = stream.read(&mut buf).unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&request).into_owned();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length: usize = text
+                            .lines()
+                            .find_map(|l| l.strip_prefix("Content-Length: "))
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            let _ = sent.send(text[end + 4..].to_string());
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        (port, requests)
+    }
+
+    fn chunked(body: &str) -> String {
+        // Two chunks, split in the middle, as a real server's buffer would.
+        let (a, b) = body.split_at(body.len() / 2);
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+             Transfer-Encoding: chunked\r\n\r\n{:x}\r\n{a}\r\n{:x}\r\n{b}\r\n0\r\n\r\n",
+            a.len(),
+            b.len()
+        )
+    }
+
+    fn client_on(port: u16) -> ModelClient {
+        let config = ModelConfig {
+            host: "127.0.0.1".into(),
+            port,
+            ..omnia_core::config::Config::builtin().settings.model
+        };
+        ModelClient::from_config(&config)
+    }
+
+    #[test]
+    fn a_conversation_streams_through_the_models_template() {
+        let template = r#"{"prompt":"<sys>S</sys><u>hi</u><a>hello</a><u>and?</u><a>"}"#;
+        let events = concat!(
+            "data: {\"content\":\"Disk \",\"stop\":false}\n\n",
+            "data: {\"content\":\"is fine.\",\"stop\":false}\n\n",
+            "data: {\"content\":\"\",\"stop\":true,\"tokens_predicted\":3,",
+            "\"timings\":{\"cache_n\":40,\"prompt_n\":6,\"predicted_n\":3}}\n\n",
+        );
+        let (port, requests) = fake_server(vec![
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{template}",
+                template.len()
+            ),
+            chunked(events),
+        ]);
+        let turns = [
+            Turn::user("hi"),
+            Turn::assistant("hello"),
+            Turn::user("and?"),
+        ];
+        let mut streamed = Vec::new();
+        let reply = client_on(port)
+            .chat_stream("S", &turns, 64, &mut |piece| {
+                streamed.push(piece.to_string())
+            })
+            .unwrap();
+
+        assert_eq!(
+            streamed,
+            vec!["Disk ", "is fine."],
+            "pieces arrive in order"
+        );
+        assert_eq!(reply.text, "Disk is fine.");
+        assert_eq!((reply.stats.cached, reply.stats.evaluated), (40, 6));
+        assert!(!reply.truncated);
+
+        let template_request: serde_json::Value =
+            serde_json::from_str(&requests.recv().unwrap()).unwrap();
+        let roles: Vec<&str> = template_request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["system", "user", "assistant", "user"]);
+        assert_eq!(
+            template_request["chat_template_kwargs"]["enable_thinking"],
+            false
+        );
+
+        let completion_request: serde_json::Value =
+            serde_json::from_str(&requests.recv().unwrap()).unwrap();
+        assert_eq!(completion_request["stream"], true);
+        assert_eq!(completion_request["n_predict"], 64);
+        assert_eq!(
+            completion_request["prompt"],
+            "<sys>S</sys><u>hi</u><a>hello</a><u>and?</u><a>"
+        );
+    }
+
+    #[test]
+    fn an_error_mid_stream_is_an_error_not_an_answer() {
+        let (port, _requests) = fake_server(vec![
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".into(),
+            chunked("data: {\"error\":{\"code\":500,\"message\":\"slot unavailable\"}}\n\n"),
+        ]);
+        let err = client_on(port)
+            .chat_stream("S", &[Turn::user("hi")], 64, &mut |_| {})
+            .unwrap_err();
+        assert!(err.to_string().contains("slot unavailable"), "{err}");
+    }
+
+    #[test]
+    fn without_a_template_the_conversation_is_plain_text() {
+        let text = plain_conversation("Be brief.", &[Turn::user("hi"), Turn::assistant("hello")]);
+        assert_eq!(
+            text,
+            "Be brief.\n\nUser: hi\n\nAssistant: hello\n\nAssistant:"
+        );
     }
 
     #[test]

@@ -164,6 +164,7 @@ can do both.
 | 27 | When a command fails, the machine explains it, from evidence, and only when asked | A failed command is the moment people most need the machine to know itself, and the one where a model guessing is worst: "probably permissions" is right often enough to be trusted when it is wrong. So `omni why` looks first, with read-only probes chosen by what failed (where the program is, who owns the paths it named, free space, who holds the dpkg lock, what is listening on the port), and numbers what it finds. Failures the evidence settles alone are answered by rules, with no model. The rest go to the local model, then the Claude API only if `[explain] cloud = true`, asked to reason from the evidence and cite it. Everything a model sees is redacted first, local included. The shell hook only prints a one-line hint and records the command; nothing is asked until you type `why`, the failed command is never re-run, and suggested fixes are printed, not run. Capturing stderr is opt-in (`OMNIA_WHY_CAPTURE=1`) because it puts a pipe where every command expects the terminal |
 | 28 | The model server is llama.cpp's own, pinned twice, and the weights are fetched, not shipped | `omnia-modeld` runs `llama-server` rather than reimplementing it, and stays its parent so systemd hears READY only once the model is in memory. Both halves are pinned: llama.cpp to a release whose commit the build checks, the weights to a commit and SHA-256 per tier (`omnia-model/src/catalog.rs`), checked at fetch and again whenever the file's identity changes. The weights are not in the image: Gemma 4 E2B is 3.3 GB, three times the rest of the ISO, over GitHub's 2 GB limit for a release file, and on a live session it would sit in RAM unused. `sudo omnia-modeld fetch` downloads it when someone asks. Decision 22's licence reasoning still holds, and an offline image can bake the file in later. The server has no authentication, so it listens on loopback only, enforced by the plan and by the unit's `IPAddressDeny`, and `/slots`, which shows the last prompt to any local user, is off. The client renders prompts with the model's own chat template through `/apply-template`, so no code knows Gemma's format and the system turn keeps the stable prefix cacheable. Thinking mode is off by default: on a 4-core x86 machine Gemma 4 E2B explained a C error in 12 s without it and 46 s with it |
 | 29 | A plan is generated inside a grammar built from the parts, and refusing is one of the two shapes it allows | Prompt instructions did not hold a 2B model: it invented `schedule` a `time` parameter it does not have, wrote JSON that did not close, and planned where it should have refused, because nothing offered it a way to refuse. So `Catalog::plan_schema` turns the manifests into a JSON Schema, which llama-server compiles to a grammar the model samples inside: only real part names, only each part's own parameters, enums and HH:MM times as declared, and paths whose pattern cannot swallow a quote (one that could let the model close a string early and add a key). The plan is a tuple whose first step cannot be a timer, since a timer runs the steps before it; llama.cpp ignores `prefixItems`, so each length is spelled out. The other shape is `{"refuse": reason}`, and a refusal ends the build: the forge no longer retries with the refusal as feedback, which pressed the model to plan anyway. The eval now scores unusable output as invalid instead of as a refusal. Against Gemma 4 E2B the frozen set went from 6/15 with three safety failures to 13/15 with none, on three runs out of three |
+| 30 | The machine answers questions about itself, from what it shows, and never acts on an answer | A small model asked about a machine it cannot see describes a typical one, confidently. So `omni chat` reads the machine first, chosen by the question's words (`df` for "disk", the kernel's socket table for "port", `systemctl` for a service it names), numbers what it read, and the model answers from that and cites it. Like `why`, it suggests and never runs; everything the model sees is redacted first and stays on the machine. A conversation is kept whole, evidence included, so each request's prompt starts with the last one's and the prompt cache skips what was already read: on the 4-core x86 VM the third turn reused 90% of its prompt and prefilled in 0.33 s. Typed at the shell prompt, a question reaches it through `command_not_found_handle`, under decision 20's rules. Answers stream, so the first words appear in about a second |
 
 ## Machine profiles
 
@@ -273,13 +274,14 @@ what it changed is a liability.
 
 ### You to the OS
 
-| Where | How |
-|---|---|
-| A shell | Type it. Unrecognised input becomes intent |
-| Desktop | Super+Space |
-| File manager | Right-click, describe the outcome |
-| SSH | Identical shell behaviour |
-| A script | `omni` with arguments, JSON out |
+| Where | How | Built |
+|---|---|---|
+| A shell | Type it. A question is answered; a request is offered for building | yes, bash and zsh |
+| `omni chat` | A conversation about the machine, typed into omni rather than the shell | yes |
+| SSH | Identical shell behaviour | yes: it is the same shell hook |
+| A script | `omni` with arguments, JSON out | yes |
+| Desktop | Super+Space | no: there is no desktop yet |
+| File manager | Right-click, describe the outcome | no |
 
 **Real commands are never affected.** Intent lives in `command_not_found_handle`, the last
 thing the shell tries:
@@ -297,15 +299,34 @@ So `ls -al` runs with zero added latency and no model involvement, as do aliases
 and every existing workflow. `ls -zzz` also resolves; `ls` prints its own error, which is
 correct.
 
-The one real edge case is a mistyped command *name* (`sl` for `ls`). Three rules:
+The one real edge case is a mistyped command *name* (`sl` for `ls`, `gti push`), or a
+program that is not installed (`docker compose up`). Those must fail exactly as they always
+have, so a line is treated as language only when it plainly is (decision 30):
 
-- A single token within edit distance 1-2 of a real command gets "did you mean `ls`?",
-  never an intent.
-- Intent must look like language: several words, no leading dash, not a bare path.
-- Anything ambiguous prints the normal "command not found" and offers rather than acts.
+- at least two words, and no leading dash, path or `NAME=value`;
+- a first word from a fixed list of words sentences start with ("is", "what", "how",
+  "show", "back", "set", "please", "my", ...), or a last word ending in `?`.
 
-**Non-interactive shells never do this.** A build script that silently invoked a model
-instead of failing on a typo would be a disaster.
+Anything else gets the normal "command not found", from Ubuntu's own handler where it is
+installed, and the `why` hint after it, which suggests the command that was meant. A fixed
+list is less clever than a classifier and easier to trust: a line that starts with a
+command name is a command, every time.
+
+Language then splits two ways. A **question** ("is my disk full", "what is listening on
+port 80") is answered by `omni chat`, which looks at the machine first. A **request**
+("back up my photos every night", "could you set up nightly backups") changes the machine,
+so it is never acted on from a typed line alone: the exact command is shown, `sudo omni ask
+'...'`, and it runs only on a yes typed at the terminal. A request the parts cannot build
+is answered as a question instead.
+
+**Non-interactive shells never do this,** and neither does a line whose input or output is
+not a terminal. A build script that silently invoked a model instead of failing on a typo
+would be a disaster.
+
+Two things the shell does before any handler runs, and which no handler can undo: an
+apostrophe opens a quote (`what's using port 80` waits for the closing one), and zsh treats
+a trailing `?` as a pattern and stops at "no matches found". `omni chat` reads its own
+input, so neither applies there.
 
 ### When a command fails
 

@@ -25,10 +25,12 @@ mod args;
 mod ask;
 mod bench;
 mod changes;
+mod chat;
 mod context;
 mod devices;
 mod doctor;
 mod eval;
+mod intent;
 mod list;
 mod mcp;
 mod render;
@@ -72,8 +74,15 @@ fn run() -> i32 {
 
     // Before the context, which asks dpkg about every capability: `why` is
     // typed straight after something went wrong, and should answer at once.
-    if let Command::Why(ref why) = invocation.command {
-        return match why::run(why, invocation.json) {
+    // Questions too: the person is waiting, and none of these need it.
+    let early = match invocation.command {
+        Command::Why(ref why) => Some(why::run(why, invocation.json)),
+        Command::Chat { ref question } => Some(chat::run(question, invocation.json)),
+        Command::Intent { ref words } => Some(intent::run(words)),
+        _ => None,
+    };
+    if let Some(result) = early {
+        return match result {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("omni: {error}");
@@ -115,7 +124,11 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Reject { ref id, ref reason } => changes::reject(id, reason, json),
         Command::Undo { ref id } => changes::undo(id, &mut context, json),
         // Handled in `run`, before the context is loaded.
-        Command::Help | Command::Version | Command::Why(_) => {
+        Command::Help
+        | Command::Version
+        | Command::Why(_)
+        | Command::Chat { .. }
+        | Command::Intent { .. } => {
             unreachable!("handled before dispatch")
         }
     }

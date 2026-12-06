@@ -33,9 +33,9 @@
 //! The failed command is never re-run behind the person's back. It may have
 //! been `rm`, or a deploy.
 
-mod evidence;
+pub(crate) mod evidence;
 mod reason;
-mod redact;
+pub(crate) mod redact;
 
 use std::fmt::Write as _;
 use std::io::{IsTerminal as _, Read as _, Write as _};

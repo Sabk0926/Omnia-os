@@ -1,11 +1,22 @@
 # Omnia shell integration for bash.
 #
+# Two things, both only in an interactive shell:
+#
+# A sentence typed at the prompt is answered. A line that is not a command
+# reaches bash's command_not_found_handle, the last thing it tries, so real
+# commands never get here and run exactly as before. There `omni intent`
+# looks at the line. A question ("is my disk full") is answered from what the
+# machine shows; a request ("back up my photos every night") is offered for
+# building, with the command it would run, and built only on a yes. Anything
+# else -- a typo, a program that is not installed -- fails as it always has.
+# OMNIA_INTENT=0 turns this off.
+#
 # When a command fails, print one dim line under it:
 #
 #     exit 1 · type 'why' to see what happened
 #
-# and remember what failed, so that `why` can explain it. Nothing else changes:
-# no model is asked unless you type `why`, and nothing is ever re-run.
+# and remember what failed, so that `why` can explain it. No model is asked
+# unless you type `why`, and nothing is ever re-run.
 #
 # Loaded by /etc/profile.d/omnia.sh for login shells and from /etc/bash.bashrc
 # on Omnia images. Anywhere else, add to ~/.bashrc:
@@ -16,16 +27,46 @@
 # print on stderr, so `why` can read the error message itself. It is off by
 # default because it puts a pipe where the terminal was on every command's
 # stderr: programs that check for a terminal there (for colour, progress bars
-# or a password prompt) behave as if piped. OMNIA_WHY=0 turns all of this off.
+# or a password prompt) behave as if piped. OMNIA_WHY=0 turns the hint off.
 
 # Interactive bash only, and once per shell. A script must fail exactly as it
 # always has.
 case $- in *i*) ;; *) return 0 ;; esac
 [ -n "${BASH_VERSION-}" ] || return 0
 [ -z "${__omnia_why_loaded-}" ] || return 0
-[ "${OMNIA_WHY-1}" != 0 ] || return 0
 command -v omni >/dev/null 2>&1 || return 0
 __omnia_why_loaded=1
+
+# --- sentences typed at the prompt -------------------------------------------
+
+if [ "${OMNIA_INTENT-1}" != 0 ]; then
+	# Whatever handler was here before (Ubuntu's suggests a package to
+	# install) keeps everything that is not a sentence.
+	if declare -F command_not_found_handle >/dev/null; then
+		__omnia_intent_def=$(declare -f command_not_found_handle)
+		eval "__omnia_intent_previous${__omnia_intent_def#command_not_found_handle}"
+		unset __omnia_intent_def
+	fi
+	# Only at a terminal: a line from a pipe or a file is not someone typing.
+	# Exit 127 from omni means "not a sentence", and the line fails as usual.
+	command_not_found_handle() {
+		if [ -t 0 ] && [ -t 1 ]; then
+			command omni intent -- "$@"
+			local status=$?
+			[ "$status" = 127 ] || return "$status"
+		fi
+		if declare -F __omnia_intent_previous >/dev/null; then
+			__omnia_intent_previous "$@"
+			return $?
+		fi
+		printf '%s: command not found\n' "$1" >&2
+		return 127
+	}
+fi
+
+# --- the why hint ------------------------------------------------------------
+
+[ "${OMNIA_WHY-1}" != 0 ] || return 0
 
 # Where the record goes: the same directory `omni why` reads, and refused
 # unless it is ours. The /tmp fallback is shared with every other user, who

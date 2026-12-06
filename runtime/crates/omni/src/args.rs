@@ -66,6 +66,14 @@ pub enum Command {
     },
     /// Explain the command that just failed.
     Why(Why),
+    /// Ask the machine a question. Empty: a conversation at the terminal.
+    Chat {
+        question: Vec<String>,
+    },
+    /// What the shell hook calls with a line that is not a command.
+    Intent {
+        words: Vec<String>,
+    },
     Help,
     Version,
 }
@@ -114,9 +122,11 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 17] = [
+const SUBCOMMANDS: [&str; 19] = [
     "ask",
     "why",
+    "chat",
+    "intent",
     "mcp",
     "changes",
     "approve",
@@ -292,6 +302,12 @@ fn command_from(
             Some(id) => Ok(Command::Undo { id: id.clone() }),
             None => Err("undo which change? omni changes lists them".into()),
         },
+        "chat" => Ok(Command::Chat {
+            question: rest.to_vec(),
+        }),
+        "intent" => Ok(Command::Intent {
+            words: rest.to_vec(),
+        }),
         "why" => Ok(Command::Why(Why {
             run: rest.to_vec(),
             ..Why::default()
@@ -363,6 +379,16 @@ USAGE
   omni doctor --benchmark       how fast the local model is on this machine
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
+
+ASK THE MACHINE
+  omni chat                     a conversation about this machine: disk, memory,
+                                what is running, ports, services, logs. It looks
+                                before it answers, and never runs anything
+  omni chat <question>          one answer
+  <question>                    typed at the prompt, a sentence that is not a
+                                command is answered the same way, and a request
+                                like 'back up my photos every night' is offered
+                                for building. OMNIA_INTENT=0 turns that off
 
 WHEN SOMETHING FAILS
   omni why                      explain the last command that failed in this
@@ -538,6 +564,36 @@ mod tests {
         assert_eq!(
             choice(&["ask", "back up photos", "--no-install"]),
             Install::Never
+        );
+    }
+
+    #[test]
+    fn chat_takes_a_question_or_nothing() {
+        assert_eq!(
+            parse_args(&["chat", "is", "my", "disk", "full"])
+                .unwrap()
+                .command,
+            Command::Chat {
+                question: vec!["is".into(), "my".into(), "disk".into(), "full".into()]
+            }
+        );
+        assert_eq!(
+            parse_args(&["chat"]).unwrap().command,
+            Command::Chat { question: vec![] }
+        );
+    }
+
+    #[test]
+    fn intent_takes_the_line_verbatim_after_the_separator() {
+        // The shell hook passes the words after `--`, so a line with
+        // option-like words in it is never read as omni's own options.
+        assert_eq!(
+            parse_args(&["intent", "--", "what", "does", "--json", "mean"])
+                .unwrap()
+                .command,
+            Command::Intent {
+                words: vec!["what".into(), "does".into(), "--json".into(), "mean".into()]
+            }
         );
     }
 

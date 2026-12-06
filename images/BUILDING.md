@@ -125,10 +125,13 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
 | `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
 | `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
+| `chat_without_a_model_shows_evidence` | with no model, `omni chat` still shows what it read from the machine, and exits 5 |
 | `modeld_serves_through_its_unit` | **the real llama-server, in its sandboxed unit, loads a model and reports ready only then** |
 | `modeld_runs_unprivileged` | it and llama-server run as the unit's dynamic user, not root |
 | `modeld_is_loopback_only` | the kernel's socket table shows it listening on 127.0.0.1 alone, and `/slots` is off |
 | `why_asks_the_local_model` | `omni why` reaches that server through the chat template and `/completion` |
+| `chat_streams_from_the_local_model` | `omni chat` streams an answer from that server, through the chat template |
+| `shell_answers_a_question` | **in a terminal's bash, a question typed at the prompt is answered, while a typo and a real command are left alone, and a script is never answered** |
 | `benchmark_runs` | `omni doctor --benchmark` completes every measurement through the unit, including a grammar-constrained plan, and can see the server's memory |
 | `modeld_stops_cleanly` | stopping it leaves nothing listening and nothing failed |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |

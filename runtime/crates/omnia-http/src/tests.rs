@@ -202,3 +202,36 @@ fn sse_surfaces_an_error_status_instead_of_streaming() {
         other => panic!("expected Status, got {other:?}"),
     }
 }
+
+#[test]
+fn chunked_sse_is_decoded_even_when_a_chunk_splits_a_line() {
+    // What llama-server sends: chunked framing around the events, with chunk
+    // boundaries wherever its buffer happened to end, here mid-JSON.
+    let port = serve(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n\
+         e\r\ndata: {\"a\":\"he\r\n\
+         b\r\nllo\"}\n\ndata\r\n\
+         d\r\n: {\"a\":\"!\"}\n\n\r\n\
+         0\r\n\r\n",
+    );
+    let collected: Vec<String> = client(port)
+        .post_sse("/completion", "{}")
+        .unwrap()
+        .map(|e| e.unwrap().data)
+        .collect();
+    assert_eq!(collected, vec![r#"{"a":"hello"}"#, r#"{"a":"!"}"#]);
+}
+
+#[test]
+fn a_chunked_error_body_is_read_for_the_message() {
+    let port = serve(
+        "HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nbad model\r\n0\r\n\r\n",
+    );
+    match client(port).post_sse("/completion", "{}").unwrap_err() {
+        HttpError::Status { code, body } => {
+            assert_eq!(code, 400);
+            assert_eq!(body, "bad model");
+        }
+        other => panic!("expected Status, got {other:?}"),
+    }
+}

@@ -123,10 +123,10 @@ impl Client {
         } else {
             "application/json"
         };
-        // Connection: close on unary requests means the server signals the end
-        // of the body by closing, so a response with neither Content-Length nor
-        // chunked encoding still terminates.
-        let connection = if stream_sse { "keep-alive" } else { "close" };
+        // Connection: close means the server signals the end of a body with
+        // neither Content-Length nor chunked encoding by closing. A stream
+        // ends the same way, and nothing here reuses a connection.
+        let connection = "close";
         format!(
             "{method} {path} HTTP/1.1\r\n\
              Host: {host}\r\n\
@@ -193,20 +193,27 @@ impl Client {
     ///
     /// Returns as soon as the headers are in, so the caller sees the first
     /// token without waiting for generation to finish.
-    pub fn post_sse(&self, path: &str, body: &str) -> Result<SseReader<BufReader<TcpStream>>> {
+    pub fn post_sse(&self, path: &str, body: &str) -> Result<SseReader<BufReader<Body>>> {
         let mut stream = self.connect()?;
         stream.write_all(&self.request_bytes("POST", path, body, true))?;
         stream.flush()?;
 
         let mut reader = BufReader::new(stream);
-        let (status, _headers) = read_head(&mut reader)?;
+        let (status, headers) = read_head(&mut reader)?;
         if !(200..300).contains(&status) {
             // Error bodies are small; read what is there for the message.
-            let mut body = String::new();
-            let _ = reader.read_to_string(&mut body);
+            let body = read_body(&mut reader, &headers).unwrap_or_default();
             return Err(HttpError::Status { code: status, body });
         }
-        Ok(SseReader::new(reader))
+        // llama.cpp streams with chunked encoding. Its size lines are framing,
+        // not events, and a chunk can end in the middle of an event's line,
+        // so they are taken out before the event reader sees a byte.
+        let body = if is_chunked(&headers) {
+            Body::Chunked(Chunked::new(reader))
+        } else {
+            Body::Plain(reader)
+        };
+        Ok(SseReader::new(BufReader::new(body)))
     }
 
     /// Is anything listening? Used by `omni doctor` and by the shell
@@ -269,12 +276,84 @@ fn read_line<R: Read>(reader: &mut BufReader<R>) -> Result<String> {
     String::from_utf8(line).map_err(|e| HttpError::Malformed(format!("non-UTF-8 header: {e}")))
 }
 
-fn read_body<R: Read>(reader: &mut BufReader<R>, headers: &[(String, String)]) -> Result<String> {
-    let chunked = headers
+fn is_chunked(headers: &[(String, String)]) -> bool {
+    headers
         .iter()
-        .any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.contains("chunked"));
+        .any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.contains("chunked"))
+}
 
-    if chunked {
+/// A streamed response body, with any transfer encoding already removed.
+#[derive(Debug)]
+pub enum Body {
+    Plain(BufReader<TcpStream>),
+    Chunked(Chunked<BufReader<TcpStream>>),
+}
+
+impl Read for Body {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Body::Plain(reader) => reader.read(buf),
+            Body::Chunked(reader) => reader.read(buf),
+        }
+    }
+}
+
+/// Decodes `Transfer-Encoding: chunked` as the bytes arrive, so a stream
+/// can be read before it has ended.
+#[derive(Debug)]
+pub struct Chunked<R> {
+    inner: R,
+    /// Bytes left in the current chunk.
+    remaining: usize,
+    done: bool,
+}
+
+impl<R: Read> Chunked<BufReader<R>> {
+    fn new(inner: BufReader<R>) -> Self {
+        Chunked {
+            inner,
+            remaining: 0,
+            done: false,
+        }
+    }
+}
+
+impl<R: Read> Read for Chunked<BufReader<R>> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let invalid = |what: String| std::io::Error::new(std::io::ErrorKind::InvalidData, what);
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            let size_line = read_line(&mut self.inner).map_err(|e| invalid(e.to_string()))?;
+            let hex = size_line.split(';').next().unwrap_or("").trim();
+            let size = usize::from_str_radix(hex, 16)
+                .map_err(|_| invalid(format!("bad chunk size: {size_line:?}")))?;
+            if size == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+            self.remaining = size;
+        }
+        let wanted = buf.len().min(self.remaining);
+        let read = self.inner.read(&mut buf[..wanted])?;
+        if read == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "connection closed inside a chunk",
+            ));
+        }
+        self.remaining -= read;
+        if self.remaining == 0 {
+            // Each chunk is followed by CRLF.
+            let _ = read_line(&mut self.inner).map_err(|e| invalid(e.to_string()))?;
+        }
+        Ok(read)
+    }
+}
+
+fn read_body<R: Read>(reader: &mut BufReader<R>, headers: &[(String, String)]) -> Result<String> {
+    if is_chunked(headers) {
         return read_chunked(reader);
     }
 
