@@ -128,13 +128,27 @@ of memory:
 ```bash
 sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
 omni doctor --benchmark               # how fast the model is on this machine
-why --model -- systemctl start nosuch # ask the model even where a rule would answer
 ```
+
+Now ask the machine things, straight at the prompt:
+
+```bash
+is my disk full                       # it reads df first, then answers and cites it
+what is listening on port 22
+how much memory is free
+back up my documents every night     # a request: shows the command, builds on a yes
+omni chat                             # a conversation, for follow-up questions
+```
+
+A line only gets an answer when it reads like a sentence and isn't a command, so `ls`
+and typos behave as they always have. Leave out apostrophes at the prompt (`whats`, not
+`what's`): an apostrophe opens a quote in the shell. In `omni chat` you can type anything.
+Without a model, a question still shows what the machine looked at.
 
 `omni ask` now plans with the model instead of the stub. Ask for the backup again and it
 says the machine already has one, rather than building a second.
 
-The second boot entry runs the same 36-check self-test that CI runs, and prints
+The second boot entry runs the same 39-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
@@ -199,5 +213,7 @@ remove them.
 | The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
 | No network | Only wired Ethernet is set up. `ip addr` shows the interfaces |
 | `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |
+| A sentence at the prompt just says "command not found" | It starts with a command's name, or isn't two or more words. Start it with a word like "is", "what", "how" or "show", or use `omni chat` |
+| The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl-C and type it without the apostrophe, or use `omni chat` |
 | `omni ask` or `why` says omnia-modeld is not answering | No model has been fetched yet. Run `sudo omnia-modeld fetch`, or use `--planner=stub` and `why --no-model` |
 | `omni doctor --benchmark` says the context is too small | Raise `context` under `[modeld]` in `/etc/omnia/config.toml` to 2048 or more, then `sudo systemctl restart omnia-modeld` |

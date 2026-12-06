@@ -13,6 +13,6 @@ pub mod prompt;
 pub mod tier;
 
 pub use catalog::{pinned, PinnedModel, CATALOG};
-pub use client::{CacheStats, Completion, ModelClient, ModelError};
+pub use client::{CacheStats, Completion, ModelClient, ModelError, Role, Turn};
 pub use prompt::Prompt;
 pub use tier::Tier;

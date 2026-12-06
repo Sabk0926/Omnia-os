@@ -736,16 +736,16 @@ fn probe_ports(evidence: &mut Evidence, command: &str, output: &str) {
 
 /// One listening TCP socket.
 #[derive(Debug, PartialEq, Eq)]
-struct Listener {
-    address: String,
-    port: u16,
-    uid: u32,
-    inode: u64,
+pub(crate) struct Listener {
+    pub(crate) address: String,
+    pub(crate) port: u16,
+    pub(crate) uid: u32,
+    pub(crate) inode: u64,
 }
 
 /// Listening sockets, read from the kernel rather than from `ss`, which a
 /// minimal image may not have.
-fn listeners() -> Vec<Listener> {
+pub(crate) fn listeners() -> Vec<Listener> {
     ["/proc/net/tcp", "/proc/net/tcp6"]
         .iter()
         .filter_map(|table| std::fs::read_to_string(table).ok())
@@ -922,7 +922,7 @@ fn probe_apparmor(evidence: &mut Evidence, failure: &Failure) {
 
 /// Run a read-only command with a deadline. `None` when it is not installed,
 /// timed out, or printed nothing.
-fn probe(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn probe(program: &str, args: &[&str]) -> Option<String> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -1485,7 +1485,7 @@ fn signal_name(signal: i32) -> &'static str {
     }
 }
 
-fn clip(text: &str, limit: usize) -> String {
+pub(crate) fn clip(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();
     }

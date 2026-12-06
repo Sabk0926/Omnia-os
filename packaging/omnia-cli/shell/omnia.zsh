@@ -1,11 +1,24 @@
 # Omnia shell integration for zsh.
 #
+# Two things, both only in an interactive shell:
+#
+# A sentence typed at the prompt is answered. A line that is not a command
+# reaches zsh's command_not_found_handler, the last thing it tries, so real
+# commands never get here and run exactly as before. There `omni intent`
+# looks at the line. A question ("is my disk full") is answered from what the
+# machine shows; a request ("back up my photos every night") is offered for
+# building, with the command it would run, and built only on a yes. Anything
+# else -- a typo, a program that is not installed -- fails as it always has.
+# zsh treats a trailing ? as a pattern and stops at "no matches found" before
+# any handler runs, so leave the ? off, or use `omni chat`. OMNIA_INTENT=0
+# turns this off.
+#
 # When a command fails, print one dim line under it:
 #
 #     exit 1 · type 'why' to see what happened
 #
-# and remember what failed, so that `why` can explain it. Nothing else changes:
-# no model is asked unless you type `why`, and nothing is ever re-run.
+# and remember what failed, so that `why` can explain it. No model is asked
+# unless you type `why`, and nothing is ever re-run.
 #
 # Add to ~/.zshrc:
 #
@@ -15,14 +28,42 @@
 # print on stderr, so `why` can read the error message itself. It is off by
 # default because it puts a pipe where the terminal was on every command's
 # stderr: programs that check for a terminal there (for colour, progress bars
-# or a password prompt) behave as if piped. OMNIA_WHY=0 turns all of this off.
+# or a password prompt) behave as if piped. OMNIA_WHY=0 turns the hint off.
 
 # Interactive zsh only, and once per shell.
 [[ -o interactive ]] || return 0
 [[ -z ${__omnia_why_loaded-} ]] || return 0
-[[ ${OMNIA_WHY-1} != 0 ]] || return 0
 (( $+commands[omni] )) || return 0
 typeset -g __omnia_why_loaded=1
+
+# --- sentences typed at the prompt -------------------------------------------
+
+if [[ ${OMNIA_INTENT-1} != 0 ]]; then
+	# Whatever handler was here before keeps everything that is not a
+	# sentence.
+	if (( $+functions[command_not_found_handler] )); then
+		functions[__omnia_intent_previous]=$functions[command_not_found_handler]
+	fi
+	# Only at a terminal: a line from a pipe or a file is not someone typing.
+	# Exit 127 from omni means "not a sentence", and the line fails as usual.
+	command_not_found_handler() {
+		if [[ -t 0 && -t 1 ]]; then
+			command omni intent -- "$@"
+			local exit_status=$?
+			(( exit_status == 127 )) || return $exit_status
+		fi
+		if (( $+functions[__omnia_intent_previous] )); then
+			__omnia_intent_previous "$@"
+			return $?
+		fi
+		print -ru2 -- "zsh: command not found: $1"
+		return 127
+	}
+fi
+
+# --- the why hint ------------------------------------------------------------
+
+[[ ${OMNIA_WHY-1} != 0 ]] || return 0
 
 zmodload zsh/datetime 2>/dev/null
 zmodload -F zsh/stat b:zstat 2>/dev/null
