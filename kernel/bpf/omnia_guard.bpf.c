@@ -118,6 +118,18 @@ struct {
 	__type(value, __u64);
 } guard_counters SEC(".maps");
 
+/* The host's mount namespace, by its inode number (/proc/1/ns/mnt). An
+ * unmount in a unit's private namespace changes that unit's view and nothing
+ * else -- systemd does exactly that to hide /sys/fs/bpf from a sandboxed
+ * service -- so only the host's mounts are protected. Zero, before the
+ * populator has run, means every namespace counts as the host's. */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, __u32);
+} host_mnt_ns SEC(".maps");
+
 static __always_inline int task_is_guarded(void)
 {
 	__u64 cgid = bpf_get_current_cgroup_id();
@@ -428,12 +440,27 @@ int BPF_PROG(omnia_bpf_cmd, int cmd, union bpf_attr *attr, unsigned int size)
 
 /* ---- 4: unmounting the root filesystem ---------------------------------- */
 
+static __always_inline int in_host_namespace(struct vfsmount *mnt)
+{
+	__u32 zero = 0;
+	__u32 *host = bpf_map_lookup_elem(&host_mnt_ns, &zero);
+	struct mount *m;
+
+	if (!host || !*host)
+		return 1;
+	/* container_of(mnt, struct mount, mnt), with the offset relocated
+	 * for the running kernel. */
+	m = (struct mount *)((unsigned long)mnt -
+			     bpf_core_field_offset(struct mount, mnt));
+	return BPF_CORE_READ(m, mnt_ns, ns.inum) == *host;
+}
+
 SEC("lsm/sb_umount")
 int BPF_PROG(omnia_sb_umount, struct vfsmount *mnt, int flags)
 {
 	struct dentry *root, *sb_root;
 
-	if (!task_is_guarded())
+	if (!task_is_guarded() || !in_host_namespace(mnt))
 		return 0;
 
 	root = BPF_CORE_READ(mnt, mnt_root);

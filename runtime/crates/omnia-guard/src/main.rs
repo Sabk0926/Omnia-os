@@ -57,6 +57,7 @@ const PROGRAMS: [&str; 16] = [
 const USAGE: &str = "\
 usage: omnia-guard-populate             fill the guard's maps and report it
        omnia-guard-populate --plan      show what would be protected; change nothing
+       omnia-guard-populate --hooks     count the guard's attached hooks
        omnia-guard-populate --report absent|degraded
                                         report a guard that could not be loaded";
 
@@ -69,6 +70,7 @@ fn main() {
     let code = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => populate(),
         ["--plan"] => show_plan(),
+        ["--hooks"] => show_hooks(),
         ["--report", "absent"] => report_only(GuardState::Absent),
         ["--report", "degraded"] => report_only(GuardState::Degraded),
         ["--help"] | ["-h"] => {
@@ -182,6 +184,12 @@ fn show_plan() -> i32 {
             1
         }
     }
+}
+
+fn show_hooks() -> i32 {
+    let hooks = count_hooks(&Path::new(PIN).join("guard"));
+    println!("{hooks} of {} hooks attached", PROGRAMS.len());
+    i32::from(hooks as usize != PROGRAMS.len())
 }
 
 fn rule_name(rule: u32) -> &'static str {
@@ -302,7 +310,7 @@ fn populate() -> i32 {
         Ok(plan) => plan,
         Err(e) => {
             say(&e);
-            report(GuardState::Degraded, count_hooks(&bpftool, &links));
+            report(GuardState::Degraded, count_hooks(&links));
             return 1;
         }
     };
@@ -320,6 +328,17 @@ fn populate() -> i32 {
     let devs = maps.join("protected_devs");
     let inodes = maps.join("protected_inodes");
     let mut batch = String::new();
+    // The host's mount namespace: unmounts elsewhere are a unit's own view.
+    match host_mount_namespace() {
+        Ok(inum) => batch.push_str(&update_line(
+            &maps.join("host_mnt_ns"),
+            &0u32.to_ne_bytes(),
+            &inum.to_ne_bytes(),
+        )),
+        Err(e) => say(&format!(
+            "{e}; unmounts are refused in every namespace, the strict default"
+        )),
+    }
     for (_, dev) in &plan.devices {
         batch.push_str(&update_line(&devs, &dev.to_ne_bytes(), &[1]));
     }
@@ -358,7 +377,7 @@ fn populate() -> i32 {
     });
 
     // 4. Count the hooks, and say.
-    let hooks = count_hooks(&bpftool, &links);
+    let hooks = count_hooks(&links);
     let state = match &switched {
         Ok(()) if hooks as usize == PROGRAMS.len() => GuardState::Active,
         Ok(()) => {
@@ -389,11 +408,25 @@ fn populate() -> i32 {
     }
 }
 
-fn count_hooks(bpftool: &Bpftool, links: &Path) -> u32 {
-    PROGRAMS
-        .iter()
-        .filter(|name| bpftool.is_link(&links.join(name)))
-        .count() as u32
+/// PID 1's mount namespace, by the inode number the kernel gives it.
+fn host_mount_namespace() -> Result<u32, String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = std::fs::metadata("/proc/1/ns/mnt").map_err(|e| format!("/proc/1/ns/mnt: {e}"))?;
+    u32::try_from(meta.ino())
+        .map_err(|_| format!("/proc/1/ns/mnt: inode {} is not 32-bit", meta.ino()))
+}
+
+/// How many of the guard's programs are attached, and why each missing one
+/// is missing.
+fn count_hooks(links: &Path) -> u32 {
+    let mut attached = 0;
+    for name in PROGRAMS {
+        match bpftool::linked_program(&links.join(name)) {
+            Ok(_) => attached += 1,
+            Err(e) => say(&e),
+        }
+    }
+    attached
 }
 
 #[cfg(test)]

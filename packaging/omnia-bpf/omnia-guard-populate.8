@@ -6,6 +6,8 @@ omnia\-guard\-populate \- fill the Omnia guard's maps and report it to the kerne
 .br
 .B /usr/lib/omnia/omnia\-guard\-populate \-\-plan
 .br
+.B /usr/lib/omnia/omnia\-guard\-populate \-\-hooks
+.br
 .B /usr/lib/omnia/omnia\-guard\-populate \-\-report
 .RB { absent | degraded }
 .SH DESCRIPTION
@@ -69,6 +71,12 @@ is not unmounted: removing a link's last pin would detach it.
 .B the root filesystem
 It is not unmounted.
 .PP
+Unmounts are refused in the host's mount namespace only. In a unit's private
+namespace an unmount changes that unit's view and nothing else, and systemd
+relies on it: hiding
+.I /sys/fs/bpf
+from a sandboxed service starts by unmounting it there.
+.PP
 Each directory above a protected path may not be removed or renamed either.
 Then it adds
 .BR omnia.slice 's
@@ -84,6 +92,12 @@ acts on its own only while it says Active.
 .B \-\-plan
 Print, as JSON, what would be protected on this machine, with the inode and
 device numbers the kernel will see. Changes nothing.
+.TP
+.B \-\-hooks
+Count the guard's programs that are attached, asking the kernel about each
+pin under
+.IR /sys/fs/bpf/omnia/guard ,
+and say why any missing one is missing. Exits 0 when all are.
 .TP
 .BR "\-\-report absent" | degraded
 Report a guard that could not be established. The loader does this when the
