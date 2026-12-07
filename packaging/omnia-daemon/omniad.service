@@ -1,0 +1,60 @@
+# The Omnia daemon. It reads the kernel module's event ring, watches for
+# failed units, full disks, memory pressure and heat, and records what it sees
+# for `omni events`. It claims the right to act on its own only while the guard
+# reports that the never-list is enforced; until then it observes, and says why
+# (`omniad status`, `omni doctor`). It acts on nothing yet.
+[Unit]
+Description=Omnia daemon: watches the kernel and the machine
+Documentation=man:omniad(8)
+# The module is loaded by systemd-modules-load, and the guard, when enabled,
+# must be in place before the daemon decides whether it may act.
+After=systemd-modules-load.service omnia-guard.service
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/sbin/omniad
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+# It writes its status and pets the watchdog every five seconds. A daemon
+# that stops doing that is hung, and is restarted.
+WatchdogSec=60
+
+# Root, because the module's emit and claim ioctls need CAP_SYS_ADMIN, and
+# confined to what it does today: read the machine, talk to systemd, write
+# its journal. Acting on the machine will widen this, with its reasons, when
+# there is something to act with.
+CapabilityBoundingSet=CAP_SYS_ADMIN
+AmbientCapabilities=
+NoNewPrivileges=yes
+DevicePolicy=closed
+DeviceAllow=/dev/omnia rw
+ProtectSystem=strict
+ReadWritePaths=/var/lib/omnia
+RuntimeDirectory=omniad
+RuntimeDirectoryMode=0755
+# Read-only rather than hidden: the disk sensor must see /home to report it
+# full.
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

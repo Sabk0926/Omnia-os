@@ -42,20 +42,18 @@ software emulation when there's no KVM.
 
 ## The packages
 
-`packaging/build-debs.sh` builds seven packages for the host's architecture:
+`packaging/build-debs.sh` builds eight packages for the host's architecture:
 
 | Package | Contents |
 |---|---|
 | `omnia-cli` | `/usr/bin/omni` and its man page |
 | `omnia-llama` | llama.cpp's `llama-server` from release b12868 (commit checked), built for every x86-64 CPU level, in `/usr/lib/omnia/llama/`. No TLS, model downloading or web UI |
 | `omnia-modeld` | `/usr/sbin/omnia-modeld` and `omnia-modeld.service`, which runs that server on loopback, sandboxed, as a dynamic user |
+| `omnia-daemon` | `/usr/sbin/omniad` and `omniad.service`, which reads the module's event ring and watches failed units, disk, memory pressure and heat, and observes rather than acts while the guard is off |
 | `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
 | `omnia-bpf` | the CO-RE BPF objects, the guard loader, and `omnia-guard.service` (disabled) |
 | `omnia-selftest` | the boot self-test, which only runs with `omnia.selftest` on the kernel command line, and a 1.2 MB test model |
-| `omnia` | metapackage: cli + modeld + kmod + bpf |
-
-`omniad` isn't packaged. It's a stub that prints "not implemented" and exits,
-and a daemon whose service fails on every boot is worse than none.
+| `omnia` | metapackage: cli + modeld + daemon + kmod + bpf |
 
 No model ships, by design (DESIGN.md, decision 28). Gemma 4 E2B is 3.3 GB, three
 times the rest of the ISO and over GitHub's 2 GB limit for a release file.
@@ -124,6 +122,8 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `eval_floor_holds` | the frozen eval set has no safety failures with the stub planner |
 | `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
 | `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
+| `omniad_observes_without_a_guard` | the daemon runs, opened `/dev/omnia`, and observes rather than acts because the guard is absent; the kernel's own counter confirms nothing holds the executor claim |
+| `omniad_records_a_unit_failure` | **a unit that fails reaches `omni events` through the kernel: the daemon's sensor posts it into the module's ring, and its reader writes it down** |
 | `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
 | `chat_without_a_model_shows_evidence` | with no model, `omni chat` still shows what it read from the machine, and exits 5 |
 | `modeld_serves_through_its_unit` | **the real llama-server, in its sandboxed unit, loads a model and reports ready only then** |

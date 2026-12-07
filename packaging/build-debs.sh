@@ -8,15 +8,14 @@
 #   omnia-cli          /usr/bin/omni
 #   omnia-llama        llama.cpp's llama-server, built from a pinned release
 #   omnia-modeld       the model server that runs it, and its systemd unit
+#   omnia-daemon       omniad, which watches the kernel and the machine
 #   omnia-kmod-dkms    the kernel module as DKMS source, rebuilt per kernel
 #   omnia-bpf          the CO-RE BPF objects and the guard loader (guard disabled)
 #   omnia-selftest     the boot self-test, gated on the kernel command line
-#   omnia              metapackage: cli + modeld + kmod + bpf
+#   omnia              metapackage: cli + modeld + daemon + kmod + bpf
 #
-# Not packaged, on purpose: omniad, which is a stub that prints "not
-# implemented" and exits. A daemon package whose service fails on every boot
-# is worse than no package. Nor is any model: `omnia-modeld fetch` downloads
-# the pinned one when someone asks (see DESIGN.md, decision 28).
+# Not packaged, on purpose: any model. `omnia-modeld fetch` downloads the
+# pinned one when someone asks (see DESIGN.md, decision 28).
 #
 # LLAMA_CACHE=<dir> keeps llama.cpp's source and build there between runs, so
 # a rebuild only compiles what changed. CI points it at a cached directory.
@@ -170,8 +169,8 @@ finish() {
 
 # --- omnia-cli -------------------------------------------------------------
 
-log "compiling omni and omnia-modeld (release)"
-(cd "$DISTRO/runtime" && cargo build --release --locked -p omni -p omnia-modeld) >&2
+log "compiling omni, omnia-modeld and omniad (release)"
+(cd "$DISTRO/runtime" && cargo build --release --locked -p omni -p omnia-modeld -p omniad) >&2
 
 root=$WORK/omnia-cli
 install -D -m 0755 "$DISTRO/runtime/target/release/omni" "$root/usr/bin/omni"
@@ -340,6 +339,35 @@ Description: Omnia's shared model server
  (3.3 GB, Apache-2.0) from its pinned commit and checks its SHA-256. Until
  then the service is skipped at boot, not failed."
 
+# --- omnia-daemon ----------------------------------------------------------
+
+root=$WORK/omnia-daemon
+install -D -m 0755 "$DISTRO/runtime/target/release/omniad" "$root/usr/sbin/omniad"
+install -D -m 0644 "$HERE/omnia-daemon/omniad.service" \
+	"$root/usr/lib/systemd/system/omniad.service"
+mkdir -p "$root/usr/share/man/man8"
+gzip -9n < "$HERE/omnia-daemon/omniad.8" > "$root/usr/share/man/man8/omniad.8.gz"
+copyright omnia-daemon GPL-3.0+ "$root"
+
+depends=$(shlib_depends "$root" "$root/usr/sbin/omniad")
+[ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for omniad"
+
+finish omnia-daemon "$root" "Package: omnia-daemon
+Version: $VERSION
+Architecture: $ARCH
+Maintainer: $MAINTAINER
+Depends: $depends
+Recommends: omnia-kmod-dkms (= $VERSION)
+Section: admin
+Priority: optional
+Homepage: https://github.com/Sabk0926/omnia-os
+Description: Omnia's daemon, which watches the kernel and the machine
+ omniad reads the Omnia kernel module's event ring and watches for failed
+ units, full disks, memory pressure and heat, recording what it sees for
+ 'omni events'. It claims the right to act on its own only while the BPF
+ guard reports that its never-list is enforced, and otherwise observes and
+ says why. This version acts on nothing."
+
 # --- omnia-kmod-dkms -------------------------------------------------------
 
 root=$WORK/omnia-kmod-dkms
@@ -474,13 +502,13 @@ finish omnia "$root" "Package: omnia
 Version: $VERSION
 Architecture: all
 Maintainer: $MAINTAINER
-Depends: omnia-cli (>= $VERSION), omnia-modeld (>= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
+Depends: omnia-cli (>= $VERSION), omnia-modeld (>= $VERSION), omnia-daemon (= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os
 Description: userspace and kernel components of Omnia OS
- Installs the omni command, the model server, the Omnia kernel module (built
- by DKMS) and the BPF objects."
+ Installs the omni command, the model server, the daemon, the Omnia kernel
+ module (built by DKMS) and the BPF objects."
 
 # --- check -----------------------------------------------------------------
 

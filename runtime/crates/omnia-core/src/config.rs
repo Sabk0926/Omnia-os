@@ -100,6 +100,12 @@ cloud = false
 cloud_model = "claude-opus-5-5"
 timeout_seconds = 60
 
+[daemon]
+# omniad takes the executor role, and with it the right to act without asking,
+# only while the guard reports that the never-list is enforced. This setting
+# can only take that away: false keeps it observing whatever the guard says.
+autonomy = true
+
 [router]
 # A sentence typed at the shell prompt is answered, run as a vetted action
 # once you confirm it, or built with `omni ask`. Rules decide the clear cases
@@ -178,6 +184,12 @@ pub struct ExplainConfig {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct DaemonConfig {
+    pub autonomy: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct RouterConfig {
     pub model: bool,
     pub log: bool,
@@ -198,6 +210,7 @@ pub struct Settings {
     pub forge: ForgeConfig,
     pub sandbox: SandboxConfig,
     pub explain: ExplainConfig,
+    pub daemon: DaemonConfig,
     pub router: RouterConfig,
     pub policy: PolicyConfig,
 }
@@ -426,10 +439,11 @@ fn strip_recursive(
 /// the shell hook's own: they live in people's environments, and
 /// `OMNIA_WHY_CAPTURE=1` must not make every `omni` refuse its configuration.
 fn environment_layer() -> toml::map::Map<String, Value> {
-    const RESERVED: [&str; 8] = [
+    const RESERVED: [&str; 9] = [
         "OMNIA_PREFIX",
         "OMNIA_ETC",
         "OMNIA_STATE",
+        "OMNIA_DAEMON_STATUS",
         "OMNIA_CONFIG",
         "OMNIA_LOG",
         "OMNIA_WHY",

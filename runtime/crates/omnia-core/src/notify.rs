@@ -3,6 +3,9 @@
 //! The protocol is one datagram of `KEY=value` lines to the socket named in
 //! `$NOTIFY_SOCKET`. A name starting with `@` is in the abstract namespace.
 //! Outside systemd the variable is unset and this does nothing.
+//!
+//! Shared by both daemons: `omnia-modeld` says READY once the model has
+//! loaded, `omniad` once it has looked at the kernel, and pets the watchdog.
 
 use std::os::unix::net::UnixDatagram;
 
@@ -11,7 +14,7 @@ pub fn send(message: &str) {
         return;
     };
     if let Err(e) = send_to(&target.to_string_lossy(), message) {
-        omnia_core::warn!("modeld", "could not notify systemd: {e}");
+        crate::warn!("notify", "could not notify systemd: {e}");
     }
 }
 

@@ -163,6 +163,14 @@ It is recorded in the change ledger before it runs and again with how it went.
 .B "eval router"
 Score the router on its frozen set of typed lines, with the local model.
 .TP
+.B events
+What
+.BR omniad (8)
+has seen, newest first: units that failed, filesystems that filled, memory
+pressure, heat, and whatever the kernel module reported. Read from
+.IR /var/lib/omnia/events.jsonl ,
+so it works whether or not the daemon is running.
+.TP
 .BI "intent \-\- " words
 What the shell hook runs. Exits 127, having printed nothing, when the words are
 not a sentence.

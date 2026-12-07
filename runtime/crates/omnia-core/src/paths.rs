@@ -72,6 +72,17 @@ pub fn changes_ledger() -> PathBuf {
     state().join("changes.jsonl")
 }
 
+/// What the daemon has seen: kernel events and the ones its own sensors
+/// posted, one JSON line each, newest last.
+pub fn events_journal() -> PathBuf {
+    state().join("events.jsonl")
+}
+
+/// The daemon's own account of itself, rewritten every few seconds.
+pub fn daemon_status() -> PathBuf {
+    env_path("OMNIA_DAEMON_STATUS", "/run/omniad/status.json")
+}
+
 /// Reverse actions, written before anything is applied.
 pub fn undo_dir() -> PathBuf {
     state().join("undo")

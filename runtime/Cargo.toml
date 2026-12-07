@@ -65,3 +65,6 @@ opt-level = 3
 # loop is hot enough that speed beats a few hundred kilobytes.
 [profile.release.package.omniad]
 opt-level = 2
+# A package override does not inherit the profile's strip; without this the
+# packaged binary carries its symbols, which lintian rightly refuses.
+strip = true

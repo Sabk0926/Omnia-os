@@ -27,9 +27,9 @@
 #     a separate job.
 #   * A desktop. It boots to a console. Super+Space and the rest arrive with
 #     the interaction work in slice 4.
-#   * Carrying a model. Nothing serves one yet (omnia-modeld is a stub), so
-#     the ~3.4 GB of Gemma 4 E2B would be dead weight. `omni` works with
-#     --planner=stub.
+#   * Carrying a model. `omnia-modeld fetch` downloads the pinned one after
+#     boot (DESIGN.md, decision 28); 3.3 GB in the image would triple it and
+#     sit in RAM unused on a live session. `omni` works with --planner=stub.
 #   * An installer. It is a live image. Installing to disk is a separate job.
 #
 # Needs root, network access to the Ubuntu archive, and: mmdebstrap,

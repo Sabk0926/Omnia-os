@@ -221,6 +221,13 @@ dependencies = [
 [[package]]
 name = "omniad"
 version = "0.1.0"
+dependencies = [
+ "omnia-abi",
+ "omnia-core",
+ "omnia-kernel",
+ "omnia-registry",
+ "serde_json",
+]
 
 [[package]]
 name = "proc-macro2"

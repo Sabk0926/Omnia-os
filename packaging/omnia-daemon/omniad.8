@@ -1,0 +1,64 @@
+.TH OMNIAD 8 "December 2026" "Omnia OS" "System Administration"
+.SH NAME
+omniad \- the Omnia daemon
+.SH SYNOPSIS
+.B omniad
+.br
+.B omniad status
+.SH DESCRIPTION
+.B omniad
+watches the kernel and the machine, and records what it sees.
+.PP
+It opens
+.IR /dev/omnia ,
+the
+.B omnia_kmod
+module's device, refuses a module built for a different ABI, reads the
+guard's state, and reads the module's event ring. Every five seconds it reads
+the machine itself: units that have failed, filesystems over 90% full, memory
+pressure (PSI) over 20%, and thermal zones within 5\ \(deC of a hot or critical
+trip point. Each is reported once, when it happens, not every five seconds while
+it lasts. Its findings are posted into the module's ring, so the kernel stamps
+them with who sent them and counts them, and read back from it. Without the
+module, they go straight to the journal.
+.PP
+Everything goes to
+.IR /var/lib/omnia/events.jsonl ,
+one JSON line each, moved to
+.I events.jsonl.1
+at 5 MB.
+.B omni events
+lists it.
+.SS Acting on its own
+The module recognises one process, the executor, as entitled to act on the
+machine, and watches it with a heartbeat.
+.B omniad
+claims that role only while the guard reports that its BPF\-LSM programs are
+enforcing the never\-list, so the machine is never autonomous and unguarded at
+once. Otherwise it observes and records why. This version acts on nothing
+either way.
+.B autonomy = false
+under
+.B [daemon]
+in
+.I /etc/omnia/config.toml
+keeps it observing whatever the guard says.
+.SH COMMANDS
+.TP
+.B status
+Print the running daemon's own account of itself: whether it may act and why,
+the guard, the module's counters, and how much it has recorded. Exits 3 when it
+is not running.
+.SH FILES
+.TP
+.I /run/omniad/status.json
+Rewritten every five seconds.
+.B omni doctor
+reports a daemon whose status is older than thirty seconds as stopped.
+.TP
+.I /var/lib/omnia/events.jsonl
+The event journal.
+.SH SEE ALSO
+.BR omni (1),
+.BR omnia\-modeld (8),
+.BR systemd.service (5)

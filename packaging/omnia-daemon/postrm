@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi
+
+# Only on purge: the journal is a record of what the machine went through.
+if [ "$1" = "purge" ]; then
+	deb-systemd-helper purge omniad.service >/dev/null || true
+	rm -f /var/lib/omnia/events.jsonl /var/lib/omnia/events.jsonl.1
+fi
