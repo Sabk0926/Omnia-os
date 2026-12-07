@@ -995,6 +995,141 @@ check agent_change_really_runs agent_change_really_runs
 check undo_takes_it_back undo_takes_it_back
 check ledger_tells_the_story ledger_tells_the_story
 
+# --- a driver for a device nobody drives ------------------------------------
+#
+# QEMU gives this machine a USB smart-card reader (tests/iso-boot/run.sh). No
+# kernel driver drives card readers, so it arrives with none: the daemon
+# notices it, the ladder hands it on, the agent account writes a driver for
+# it through omni mcp, and a person approves it. The driver must then run as
+# nobody, see that one device and nothing else, and pass its test on it.
+
+READER=08e6:4433
+DRIVER_PKG=omnia-driver-usb-08e6-4433
+DRIVER_CHANGE_FILE=/run/omnia-selftest.driver-change
+driver_change() { cat "$DRIVER_CHANGE_FILE" 2>/dev/null; }
+reader_name() {
+	omni devices --json | grep -o "\"id\":\"$READER\",\"name\":\"[^\"]*\"" | head -1 | cut -d'"' -f8
+}
+reader_node() {
+	for dir in /sys/bus/usb/devices/*; do
+		[ "$(cat "$dir/idVendor" 2>/dev/null):$(cat "$dir/idProduct" 2>/dev/null)" = "$READER" ] || continue
+		printf '/dev/bus/usb/%03d/%03d\n' "$(cat "$dir/busnum")" "$(cat "$dir/devnum")"
+		return
+	done
+}
+
+device_without_a_driver_is_noticed() {
+	name=$(reader_name)
+	[ -n "$name" ] || { omni devices; return 1; }
+	omni devices --json | grep -q "\"id\":\"$READER\",\"name\":\"$name\",\"state\":\"unclaimed\"" ||
+		{ omni devices; return 1; }
+	for _ in $(seq 40); do
+		grep -q "no driver for usb $READER" /var/lib/omnia/events.jsonl 2>/dev/null && break
+		sleep 1
+	done
+	grep -q "no driver for usb $READER" /var/lib/omnia/events.jsonl ||
+		{ omni events | tail -5; return 1; }
+	echo "$name ($READER) has no driver, and omniad recorded it"
+}
+
+the_ladder_hands_it_to_an_agent() {
+	name=$(reader_name)
+	rc=0
+	out=$(omni fix "$name" 2>&1) || rc=$?
+	[ "$rc" = 3 ] || { printf '%s\n' "$out"; echo "exit $rc, expected 3 (needs a decision)"; return 1; }
+	printf '%s\n' "$out" | grep -q 'propose_driver' || { printf '%s\n' "$out"; return 1; }
+	echo "rungs 1-4 have nothing; rung 5 hands it to an agent and a person"
+}
+
+# The driver a coding agent would write here, kept small: it reads the
+# reader's device descriptor through usbfs and keeps it. Its test passes only
+# if the node it was given answers with this reader's own IDs.
+driver_session() {
+	name=$1
+	su - "$AGENT" -c "sudo -n /usr/bin/omni mcp" <<-EOF
+		{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"omnia-selftest-driver-writer","version":"1"}}}
+		{"jsonrpc":"2.0","method":"notifications/initialized"}
+		{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_devices","arguments":{}}}
+		{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect_device","arguments":{"device":"$name"}}}
+		{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"propose_driver","arguments":{"device":"$name","summary":"Keeps the reader's device descriptor, read through usbfs","files":{"reader.sh":"#!/bin/sh\nwhile :; do\n\tod -An -tx1 -N18 \"\$OMNIA_DEVICE\" > \"\$STATE_DIRECTORY/descriptor.tmp\" && mv \"\$STATE_DIRECTORY/descriptor.tmp\" \"\$STATE_DIRECTORY/descriptor\"\n\tsleep 30\ndone\n","test.sh":"#!/bin/sh\nids=\$(od -An -tx1 -N12 \"\$OMNIA_DEVICE\" | tr -d ' \\\\n')\ncase \"\$ids\" in *e6083344) exit 0 ;; esac\necho \"unexpected descriptor: \$ids\" >&2\nexit 1\n"},"exec":["./reader.sh"],"test":["./test.sh"]}}}
+	EOF
+}
+
+agent_writes_a_driver() {
+	name=$(reader_name)
+	out=$(driver_session "$name") || { printf '%s\n' "$out" | tail -4; return 1; }
+	printf '%s' "$out" | grep -q '"vendor":"08e6"' || { echo "inspect_device did not show the reader"; printf '%s\n' "$out" | tail -4; return 1; }
+	id=$(printf '%s' "$out" | grep -o '"change_id":"ch-[0-9a-f]*"' | head -1 | cut -d'"' -f4)
+	[ -n "$id" ] || { printf '%s\n' "$out" | tail -3; return 1; }
+	echo "$id" > "$DRIVER_CHANGE_FILE"
+	if dpkg -s "$DRIVER_PKG" >/dev/null 2>&1; then
+		echo "installed before anyone approved it"
+		return 1
+	fi
+	echo "$id proposed for $name; nothing installed"
+}
+
+person_approves_the_driver() {
+	id=$(driver_change)
+	[ -n "$id" ] || { echo "no driver was proposed"; return 1; }
+	out=$(printf '%s\n' "$id" | script -qec "omni approve $id" /dev/null 2>&1) ||
+		{ printf '%s\n' "$out" | tail -8; return 1; }
+	printf '%s' "$out" | grep -q 'its test passed on /dev/bus/usb/' || { printf '%s\n' "$out" | tail -8; return 1; }
+	dpkg -s "$DRIVER_PKG" | grep -q '^Status: install ok installed' || return 1
+	echo "approved; $DRIVER_PKG installed and its test passed on the reader"
+}
+
+driver_has_its_device_and_nothing_else() {
+	node=$(reader_node)
+	instance=$(printf '%s' "$node" | sed 's|^/||; s|/|-|g')
+	unit="omnia-driver-usb-08e6-4433@$instance.service"
+	systemctl is-active --quiet "$unit" || { journalctl -u "$unit" --no-pager -n 10; return 1; }
+	pid=$(systemctl show -p MainPID --value "$unit")
+	uid=$(uid_of "$pid")
+	cgroup=$(systemctl show -p ControlGroup --value "$unit")
+	[ "${uid:-0}" -ge 61184 ] && [ "$uid" -le 65519 ] &&
+		[ "$cgroup" = "/omnia.slice/omnia-drivers.slice/$unit" ] ||
+		{ echo "uid '$uid', cgroup '$cgroup'"; return 1; }
+	# Not -type c: the node is mounted over a placeholder file, and find reads
+	# the placeholder's type from the directory. stat follows the mount.
+	seen=$(nsenter -t "$pid" -m -- find /dev/bus/usb -mindepth 1 ! -type d 2>&1)
+	[ "$seen" = "$node" ] || { echo "it sees: $seen"; return 1; }
+	inside=$(nsenter -t "$pid" -m -- stat -c '%F %t:%T' "$node" 2>&1)
+	[ "$inside" = "$(stat -c '%F %t:%T' "$node")" ] ||
+		{ echo "inside it is: $inside"; return 1; }
+	[ "$(stat -c %G:%a "$node")" = "omnia-drv-usb-08e6-4433:660" ] || { ls -l "$node"; return 1; }
+	for _ in $(seq 10); do
+		grep -q 'e6 08 33 44' /var/lib/omnia-driver/usb-08e6-4433/descriptor 2>/dev/null && break
+		sleep 1
+	done
+	grep -q 'e6 08 33 44' /var/lib/omnia-driver/usb-08e6-4433/descriptor ||
+		{ ls -la /var/lib/omnia-driver/ 2>&1; journalctl -u "$unit" --no-pager -n 10; return 1; }
+	echo "uid $uid in $cgroup; its /dev holds $node alone; it read the reader's descriptor"
+}
+
+undo_removes_the_driver() {
+	id=$(driver_change)
+	node=$(reader_node)
+	omni undo "$id" >/dev/null || return 1
+	if dpkg -s "$DRIVER_PKG" 2>/dev/null | grep -q '^Status: install ok installed'; then
+		echo "still installed"
+		return 1
+	fi
+	if systemctl list-units --no-legend 'omnia-driver-usb-08e6-4433@*' | grep -q .; then
+		systemctl list-units --no-legend 'omnia-driver-usb-08e6-4433@*'
+		return 1
+	fi
+	[ "$(stat -c %G "$node")" != "omnia-drv-usb-08e6-4433" ] || { ls -l "$node"; return 1; }
+	echo "removed; the driver is stopped and $node is no longer its group's"
+}
+
+check device_without_a_driver_is_noticed device_without_a_driver_is_noticed
+check the_ladder_hands_it_to_an_agent the_ladder_hands_it_to_an_agent
+check agent_writes_a_driver agent_writes_a_driver
+check person_approves_the_driver person_approves_the_driver
+check driver_has_its_device_and_nothing_else driver_has_its_device_and_nothing_else
+check undo_removes_the_driver undo_removes_the_driver
+
 if [ "$FAILED" -eq 0 ]; then
 	say "RESULT PASS passed=$PASSED failed=0"
 else

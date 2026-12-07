@@ -1,0 +1,10 @@
+# Where userspace drivers run: below omnia.slice, so the guard's never-list
+# binds every driver as it binds omniad and the agents. Each driver's own
+# limits are in its unit.
+[Unit]
+Description=Omnia userspace drivers, under the guard
+Documentation=man:omni(1)
+Before=slices.target
+
+[Slice]
+MemoryMax=25%

@@ -412,9 +412,40 @@ fn rung_two_reports_a_reprobe_that_does_not_help() {
 }
 
 #[test]
-fn the_ceiling_stops_the_climb_and_says_so() {
-    // A server defaults to a lower ceiling than a workstation. Reaching it is
-    // a decision for a human, not a dead end.
+fn past_what_it_may_do_alone_a_usb_device_is_handed_to_an_agent_and_a_person() {
+    // Nothing in this kernel wants the device, so rungs 1 to 3 have nothing to
+    // offer. Rung 4 is not built. Rung 5 is a hand-off: an agent writes the
+    // driver, a person approves it. Whatever the ceiling, nothing runs.
+    let system = FakeSystem::default();
+    let index = index_with(&[]);
+    for ceiling in [Rung::Firmware, Rung::Config, Rung::KernelModule] {
+        let ladder = Ladder {
+            index: &index,
+            system: &system,
+            ceiling,
+        };
+        let climb = ladder.climb(&usb_adapter());
+        assert!(!climb.succeeded());
+        assert!(climb.needs_a_decision());
+        let last = climb.attempts.last().unwrap();
+        assert_eq!(last.rung, Rung::Userspace);
+        match &last.step {
+            Step::NeedsApproval(what) => {
+                assert!(what.contains("propose_driver"), "{what}");
+                assert!(what.contains("omni approve"), "{what}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(climb
+            .attempts
+            .iter()
+            .any(|a| a.rung == Rung::Source && matches!(a.step, Step::NotImplemented(_))));
+    }
+    assert!(system.calls().is_empty(), "the hand-off ran something");
+}
+
+#[test]
+fn a_device_off_usb_is_not_offered_a_userspace_driver_yet() {
     let system = FakeSystem::default();
     let index = index_with(&[]);
     let ladder = Ladder {
@@ -422,21 +453,16 @@ fn the_ceiling_stops_the_climb_and_says_so() {
         system: &system,
         ceiling: Rung::Config,
     };
-
-    let climb = ladder.climb(&usb_adapter());
-
-    assert!(!climb.succeeded());
-    assert!(climb.needs_a_decision());
-    let last = climb.attempts.last().unwrap();
-    assert_eq!(last.rung, Rung::Source, "stopped at the first rung above");
-    match &last.step {
-        Step::NeedsApproval(what) => assert!(what.contains("ceiling"), "{what}"),
-        other => panic!("{other:?}"),
-    }
-    assert!(
-        !climb.attempts.iter().any(|a| a.rung == Rung::Userspace),
-        "nothing above the ceiling was even considered"
-    );
+    let device = Device {
+        subsystem: Some("i2c".into()),
+        ..usb_adapter()
+    };
+    let climb = ladder.climb(&device);
+    assert!(!climb.needs_a_decision());
+    assert!(climb
+        .attempts
+        .iter()
+        .any(|a| a.rung == Rung::Userspace && matches!(a.step, Step::NotImplemented(_))));
 }
 
 #[test]

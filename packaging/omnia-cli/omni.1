@@ -87,7 +87,11 @@ capability can touch.
 What hardware is present, and whether the kernel drives it.
 .TP
 .BI "fix " name
-Work down the driver ladder for one device.
+Work down the driver ladder for one device. A USB device that nothing in the
+kernel can drive is offered to a coding agent: it can write a userspace driver
+through
+.BR "omni mcp" ,
+which a person approves. Exits 3 when that needs approval.
 .TP
 .B doctor
 Re-run every test this machine relies on.
@@ -215,6 +219,13 @@ the commands below. Every step is recorded in the change ledger.
 .B mcp
 Serve an agent over the Model Context Protocol on standard input and output.
 The agent can list the parts, propose a change, and follow changes up. It
+can also list the USB devices no driver claims, read one's descriptors, and
+propose a userspace driver for it: its files, the program to run with the
+device's node in
+.BR OMNIA_DEVICE ,
+and a test. Approved, the driver runs as its own dynamic user with that one
+device, no network and none of anyone's files, and is kept only if its test
+passes on the device. It
 cannot approve, apply or undo anything. A proposal is validated, its reach
 derived from its parts, and its test run in scratch, but nothing on the
 machine changes. Run it as root, normally through a sudoers rule that allows

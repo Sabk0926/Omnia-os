@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+omnia-agent.workspace = true
 omnia-core.workspace = true
 omnia-kernel.workspace = true
 omnia-parts.workspace = true

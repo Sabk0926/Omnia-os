@@ -169,6 +169,12 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `agent_change_really_runs` | systemd runs the approved change, and it copies the agent account's files byte for byte |
 | `undo_takes_it_back` | `omni undo` uninstalls it and leaves no unit behind |
 | `ledger_tells_the_story` | `omni changes` shows the whole history, and its hash chain is intact |
+| `device_without_a_driver_is_noticed` | QEMU's `usb-ccid` smart-card reader, which no Linux driver claims, is reported by `omniad` as a device with no driver |
+| `the_ladder_hands_it_to_an_agent` | `omni fix` finds nothing in the kernel for it and says a coding agent can write a userspace driver, which a person approves |
+| `agent_writes_a_driver` | over `omni mcp` the agent lists the unclaimed device, reads its descriptors, and proposes a driver; nothing is installed |
+| `person_approves_the_driver` | a person approves it at a terminal; it is packaged, installed, and its own test passes on the device before it is kept |
+| `driver_has_its_device_and_nothing_else` | **the driver runs as a dynamic user in `/omnia.slice/omnia-drivers.slice/`, its `/dev` holds only its device's usbfs node, that node belongs to the driver's group alone, and it read the device's real descriptor** |
+| `undo_removes_the_driver` | `omni undo` purges it: the unit, the udev rule and the group are gone and the device is unclaimed again |
 
 ### What it found
 

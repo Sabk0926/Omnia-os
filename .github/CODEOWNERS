@@ -126,6 +126,12 @@
 # relaxed directive or a missed path runs every agent with more than it asked.
 /runtime/crates/omni/src/agents.rs               @Sabk0926
 /packaging/omnia-cli/omnia-agents.slice          @Sabk0926
+# A userspace driver's unit and udev rule are rendered here, and what an agent
+# may propose for one is checked here. A widened DeviceAllow or a group-readable
+# node hands every driver every USB device.
+/runtime/crates/omnia-forge/src/userspace.rs     @Sabk0926
+/runtime/crates/omni/src/drivers.rs              @Sabk0926
+/packaging/omnia-cli/omnia-drivers.slice         @Sabk0926
 
 # ---------------------------------------------------------------------------
 # When the daemon may act on its own, and what a typed sentence may do.

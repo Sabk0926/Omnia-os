@@ -11,6 +11,11 @@
 //! (never from what the agent says), runs its test in scratch, and records the
 //! proposal in the change ledger. Then it stops.
 //!
+//! For a device no kernel driver knows, it can also write a driver: it lists
+//! the devices with no driver, reads one's descriptors, and proposes a
+//! userspace driver confined to that device (see `drivers.rs`). That too is
+//! a proposal and nothing more.
+//!
 //! It cannot approve, apply or undo anything. There is no tool for it, on
 //! purpose: a person does that on the machine with `sudo omni approve`, which
 //! insists on a terminal. "Agents propose, Omnia proves", and a person decides.
@@ -35,6 +40,7 @@ use omnia_registry::Registry;
 
 use crate::changes;
 use crate::context::{self, effective_uid, Context};
+use crate::drivers;
 use crate::render;
 
 /// MCP revisions this server speaks, newest first. A client asking for one of
@@ -45,8 +51,10 @@ const INSTRUCTIONS: &str = "\
 Omnia changes this Linux machine only through vetted parts, never through a shell. \
 Call list_parts to see what changes can be built from, then propose_change with a plan. \
 Omnia checks the plan, works out what it may touch from the parts, and tests it before \
-anything is kept. Nothing on the machine changes until a person approves the proposal \
-on the machine itself; you cannot approve changes. Use get_change to follow one up.";
+anything is kept. For a device with no driver, call list_devices and inspect_device, then \
+propose_driver with a userspace driver for it; it will be confined to that one device and \
+tested on it when approved. Nothing on the machine changes until a person approves the \
+proposal on the machine itself; you cannot approve changes. Use get_change to follow one up.";
 
 /// Everything a request needs, gathered once.
 pub struct Env {
@@ -60,6 +68,10 @@ pub struct Env {
     pub home: Option<String>,
     /// Running as root, so the ledger can be written.
     pub privileged: bool,
+    /// Where devices are read from: `/sys`, or a scratch tree in tests.
+    pub sys_root: PathBuf,
+    /// The module index, `/lib/modules/<release>` unless a test names one.
+    pub modules_dir: Option<PathBuf>,
 }
 
 pub struct Server {
@@ -79,6 +91,8 @@ pub fn run(context: Context) -> Result<i32> {
         requester,
         home: context.home,
         privileged: effective_uid() == 0,
+        sys_root: PathBuf::from(omnia_kernel::device::SYS_ROOT),
+        modules_dir: None,
     };
     if !env.privileged {
         omnia_core::warn!(
@@ -186,8 +200,116 @@ impl Server {
             "propose_change" => self.propose(&args),
             "get_change" => self.get_change(&args),
             "list_changes" => self.list_changes(),
+            "list_devices" => self.list_devices(),
+            "inspect_device" => self.inspect_device(&args),
+            "propose_driver" => self.propose_driver(&args),
             other => return Err((-32602, format!("no tool called '{other}'"))),
         })
+    }
+
+    fn index(&self) -> omnia_kernel::ModuleIndex {
+        match &self.env.modules_dir {
+            Some(dir) => omnia_kernel::ModuleIndex::load(dir),
+            None => omnia_kernel::ModuleIndex::for_running_kernel(),
+        }
+    }
+
+    fn list_devices(&self) -> Value {
+        let listed = drivers::list_devices(&self.env.sys_root, &self.index());
+        let devices = listed["unclaimed"].as_array().cloned().unwrap_or_default();
+        let mut text = if devices.is_empty() {
+            "Every device that wants a driver has one.".to_string()
+        } else {
+            format!("{} devices have no driver:\n\n", devices.len())
+        };
+        for device in &devices {
+            text.push_str(&format!(
+                "{}  {}\n  {}\n\n",
+                device["name"].as_str().unwrap_or("?"),
+                device["description"].as_str().unwrap_or(""),
+                device["needs"].as_str().unwrap_or("")
+            ));
+        }
+        ok(text, Some(listed))
+    }
+
+    fn inspect_device(&self, args: &Value) -> Value {
+        let Some(name) = args.get("device").and_then(Value::as_str) else {
+            return failure("device is required: a name from list_devices.");
+        };
+        match drivers::inspect(&self.env.sys_root, &self.index(), name) {
+            Ok(shown) => ok(
+                serde_json::to_string_pretty(&shown).unwrap_or_default(),
+                Some(shown),
+            ),
+            Err(e) => failure(&e),
+        }
+    }
+
+    fn propose_driver(&mut self, args: &Value) -> Value {
+        if !self.env.privileged {
+            return failure(
+                "omni mcp is not running as root, so it cannot record a proposal. The client \
+                 must start it with: sudo -n omni mcp",
+            );
+        }
+        let (driver, device, usb) = match drivers::proposal(&self.env.sys_root, args) {
+            Ok(found) => found,
+            Err(e) => {
+                return failure(&format!(
+                    "Not accepted: {e}\nNothing was proposed and nothing changed."
+                ))
+            }
+        };
+        let id = new_change_id();
+        let plan = drivers::plan_json(&driver, &device);
+        let reach = Value::String(drivers::reach_text(&driver));
+        let asserts = format!(
+            "`{}` passes against {} in the driver's sandbox",
+            driver.test.join(" "),
+            usb.node().display()
+        );
+        let recorded = self.env.ledger.record(
+            &id,
+            Event::Proposed {
+                agent: self.agent.clone(),
+                requester: self.env.requester.clone(),
+                intent: driver.summary.clone(),
+                plan: plan.clone(),
+                reach: reach.clone(),
+                proof: ProofRecord {
+                    asserts: asserts.clone(),
+                    passed: false,
+                    detail: "not run yet: a driver is tested on its device, when a person \
+                             approves it"
+                        .into(),
+                },
+            },
+        );
+        if let Err(e) = recorded {
+            return failure(&format!("the proposal could not be recorded: {e}"));
+        }
+        let text = format!(
+            "Proposed {id}. Nothing on this machine has changed yet.\n\n\
+             It would be: {}\n\
+             It may touch: {}\n\
+             Its test: {asserts}, when a person approves it. If it fails there, the driver \
+             is removed again.\n\n\
+             A person has to approve it on this machine with: sudo omni approve {id}\n\
+             You cannot approve it yourself. Use get_change to see whether it was approved.",
+            drivers::summary(&plan),
+            drivers::reach_text(&driver),
+        );
+        ok(
+            text,
+            Some(json!({
+                "change_id": id,
+                "state": "proposed",
+                "package": driver.package(),
+                "device": usb.node(),
+                "approve_with": format!("sudo omni approve {id}"),
+            })),
+        )
     }
 
     fn list_parts(&self) -> Value {
@@ -415,6 +537,55 @@ fn tools() -> Value {
             "description": "The most recent changes proposed on this machine and where each stands.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "list_devices",
+            "description": "Devices on this machine that want a driver and have none, with what the \
+                driver ladder says each one needs. A USB device no kernel driver knows can be given \
+                a userspace driver with propose_driver.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "inspect_device",
+            "description": "One device in full: for USB, its descriptors (class, interfaces, \
+                endpoints with direction, transfer type and packet size, class-specific \
+                descriptors in hex) and the node a driver would get. Read from sysfs; the device \
+                is not touched.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "device": { "type": "string", "description": "A name from list_devices." } },
+                "required": ["device"]
+            },
+            "annotations": { "readOnlyHint": true }
+        },
+        {
+            "name": "propose_driver",
+            "description": "Propose a userspace driver for a USB device with no driver. It is \
+                installed only if a person approves it, and then runs as its own unprivileged user \
+                with that device's usbfs node (path in $OMNIA_DEVICE) and nothing else: no other \
+                devices, no network, no privileges, writing only $STATE_DIRECTORY. Its test runs \
+                against the device in the same sandbox when approved, and a driver whose test \
+                fails is removed again. Use programs this machine has (sh, and whatever \
+                inspect_device's machine shows); talk to the device with read, write and the \
+                USBDEVFS ioctls.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": "A name from list_devices." },
+                    "summary": { "type": "string", "description": "One line: what the driver does with the device. The person approving it reads this." },
+                    "files": {
+                        "type": "object",
+                        "description": "The driver's files by relative path, as text. A file starting with #! is installed executable.",
+                        "additionalProperties": { "type": "string" }
+                    },
+                    "exec": { "type": "array", "items": { "type": "string" }, "description": "The driver: program and arguments, one instance per device, restarted if it fails." },
+                    "test": { "type": "array", "items": { "type": "string" }, "description": "Its test: program and arguments, run once against the device. Exit 0 passes." },
+                    "version": { "type": "string", "description": "Optional; 0.1.0 by default." }
+                },
+                "required": ["device", "summary", "files", "exec", "test"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false }
         }
     ])
 }
@@ -467,7 +638,15 @@ mod tests {
             requester: "tester".into(),
             home: Some("/home/tester".into()),
             privileged,
+            sys_root: crate::drivers::tests::sys_with_a_reader(name),
+            modules_dir: Some(root.join("modules")),
         };
+        std::fs::create_dir_all(root.join("modules")).unwrap();
+        std::fs::write(
+            root.join("modules/modules.alias"),
+            "alias usb:v1234p5678d*dc*dsc*dp*ic*isc*ip*in* other\n",
+        )
+        .unwrap();
         (Server::new(env), Scratch(root))
     }
 
@@ -553,9 +732,19 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
+        // The whole list, on purpose: a new tool is a new thing an agent can
+        // do, and it should arrive with this line changed in the same diff.
         assert_eq!(
             names,
-            ["list_parts", "propose_change", "get_change", "list_changes"]
+            [
+                "list_parts",
+                "propose_change",
+                "get_change",
+                "list_changes",
+                "list_devices",
+                "inspect_device",
+                "propose_driver"
+            ]
         );
         for name in names {
             assert!(
@@ -667,6 +856,62 @@ mod tests {
         let reply = server.handle("{not json").unwrap();
         assert_eq!(reply["error"]["code"], -32700);
         assert_eq!(reply["id"], Value::Null);
+    }
+
+    #[test]
+    fn an_agent_can_find_read_and_propose_a_driver_and_no_more() {
+        let (mut server, _scratch) = server("driver", true);
+        initialize(&mut server);
+        let listed = call(&mut server, "list_devices", json!({}));
+        assert!(text(&listed).contains("1-1:1.0"), "{listed}");
+        assert!(text(&listed).contains("propose_driver"));
+        let shown = call(&mut server, "inspect_device", json!({"device": "1-1:1.0"}));
+        assert_eq!(shown["structuredContent"]["usb"]["vendor"], "08e6");
+
+        let proposed = call(
+            &mut server,
+            "propose_driver",
+            json!({
+                "device": "1-1:1.0",
+                "summary": "Reports the reader's descriptor",
+                "files": { "ccid.sh": "#!/bin/sh\nod -An -tx1 -N18 \"$OMNIA_DEVICE\"\n" },
+                "exec": ["./ccid.sh"],
+                "test": ["./ccid.sh"]
+            }),
+        );
+        assert_eq!(proposed["isError"], false, "{proposed}");
+        let id = proposed["structuredContent"]["change_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(text(&proposed).contains("sudo omni approve"));
+        let change = server.env.ledger.change(&id).unwrap();
+        assert_eq!(change.state, omnia_audit::State::Proposed);
+        assert!(crate::drivers::is_driver_plan(&change.plan));
+        assert!(
+            !change.proof.passed,
+            "a driver is not proven until it meets its device"
+        );
+
+        let refused = call(
+            &mut server,
+            "propose_driver",
+            json!({"device": "1-1:1.0", "summary": "x", "files": {"a": "#!/bin/sh\n"}, "exec": ["/bin/sh", "-c", "x"], "test": ["./nope"]}),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+    }
+
+    #[test]
+    fn without_root_no_driver_can_be_proposed() {
+        let (mut server, _scratch) = server("driver-unprivileged", false);
+        initialize(&mut server);
+        let refused = call(
+            &mut server,
+            "propose_driver",
+            json!({"device": "1-1:1.0", "summary": "x", "files": {"a.sh": "#!/bin/sh\n"}, "exec": ["./a.sh"], "test": ["./a.sh"]}),
+        );
+        assert_eq!(refused["isError"], true);
+        assert!(text(&refused).contains("sudo -n omni mcp"));
     }
 
     #[test]
