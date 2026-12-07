@@ -73,6 +73,31 @@ pub enum Event {
         by: String,
         package: String,
     },
+    /// A person said yes to one of the vetted actions, and it is about to
+    /// run. Recorded before it runs, with the command and how to reverse it,
+    /// so an action whose process dies -- the terminal closed, the machine
+    /// rebooted -- still shows that it started.
+    Acting {
+        by: String,
+        /// What they typed, when it came from the shell.
+        line: String,
+        action: String,
+        argument: Option<String>,
+        command: Vec<String>,
+        undo: Option<Vec<String>>,
+    },
+    /// How it went.
+    Acted {
+        succeeded: bool,
+        detail: String,
+    },
+    /// An action taken back, by running its recorded undo command.
+    Reverted {
+        by: String,
+        command: Vec<String>,
+        succeeded: bool,
+        detail: String,
+    },
 }
 
 impl Event {
@@ -84,6 +109,9 @@ impl Event {
             Event::Applied { .. } => "applied",
             Event::Failed { .. } => "failed",
             Event::Removed { .. } => "removed",
+            Event::Acting { .. } => "acting",
+            Event::Acted { .. } => "acted",
+            Event::Reverted { .. } => "reverted",
         }
     }
 }
@@ -98,6 +126,13 @@ pub enum State {
     Applied,
     Failed,
     Removed,
+    /// An action started, and how it ended is not recorded: its process
+    /// was killed, or it was a reboot.
+    Acting,
+    /// An action ran.
+    Acted,
+    /// An action was taken back.
+    Reverted,
 }
 
 impl State {
@@ -109,6 +144,9 @@ impl State {
             State::Applied => "applied",
             State::Failed => "failed",
             State::Removed => "removed",
+            State::Acting => "started",
+            State::Acted => "acted",
+            State::Reverted => "reverted",
         }
     }
 
@@ -124,6 +162,27 @@ impl State {
             (Some(State::Approved), Event::Applied { .. }) => Some(State::Applied),
             (Some(State::Approved), Event::Failed { .. }) => Some(State::Failed),
             (Some(State::Applied), Event::Removed { .. }) => Some(State::Removed),
+            // An action is recorded as it starts, then its outcome. Only one
+            // that worked can be taken back, and a failed undo leaves it where
+            // it was.
+            (None, Event::Acting { .. }) => Some(State::Acting),
+            (Some(State::Acting), Event::Acted { succeeded, .. }) => Some(if *succeeded {
+                State::Acted
+            } else {
+                State::Failed
+            }),
+            (
+                Some(State::Acted),
+                Event::Reverted {
+                    succeeded: true, ..
+                },
+            ) => Some(State::Reverted),
+            (
+                Some(State::Acted),
+                Event::Reverted {
+                    succeeded: false, ..
+                },
+            ) => Some(State::Acted),
             _ => None,
         }
     }
@@ -185,6 +244,22 @@ pub struct Change {
     pub proof: ProofRecord,
     pub proposed_at: u64,
     pub package: Option<String>,
+    pub history: Vec<Entry>,
+}
+
+/// One action, folded from its entries.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ActionRecord {
+    pub id: String,
+    pub state: State,
+    pub at: u64,
+    pub by: String,
+    pub line: String,
+    pub action: String,
+    pub argument: Option<String>,
+    pub command: Vec<String>,
+    pub undo: Option<Vec<String>>,
+    pub detail: String,
     pub history: Vec<Entry>,
 }
 
@@ -354,6 +429,65 @@ impl Ledger {
             .collect();
         changes.reverse();
         Ok(changes)
+    }
+
+    /// Every action, newest first.
+    pub fn actions(&self) -> Result<Vec<ActionRecord>> {
+        let entries = self.entries()?;
+        let mut records: Vec<ActionRecord> = Vec::new();
+        for entry in entries {
+            match &entry.event {
+                Event::Acting {
+                    by,
+                    line,
+                    action,
+                    argument,
+                    command,
+                    undo,
+                } => records.push(ActionRecord {
+                    id: entry.change.clone(),
+                    state: State::Acting,
+                    at: entry.at,
+                    by: by.clone(),
+                    line: line.clone(),
+                    action: action.clone(),
+                    argument: argument.clone(),
+                    command: command.clone(),
+                    undo: undo.clone(),
+                    detail: String::new(),
+                    history: vec![entry.clone()],
+                }),
+                Event::Acted { succeeded, detail } => {
+                    if let Some(record) = records.iter_mut().find(|r| r.id == entry.change) {
+                        record.state = if *succeeded {
+                            State::Acted
+                        } else {
+                            State::Failed
+                        };
+                        record.detail = detail.clone();
+                        record.history.push(entry.clone());
+                    }
+                }
+                Event::Reverted { succeeded, .. } => {
+                    if let Some(record) = records.iter_mut().find(|r| r.id == entry.change) {
+                        if *succeeded {
+                            record.state = State::Reverted;
+                        }
+                        record.history.push(entry.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        records.reverse();
+        Ok(records)
+    }
+
+    pub fn action(&self, id: &str) -> Result<ActionRecord> {
+        self.actions()?
+            .into_iter()
+            .find(|record| record.id == id)
+            .ok_or_else(|| LedgerError::UnknownChange(id.to_string()))
     }
 
     pub fn change(&self, id: &str) -> Result<Change> {
@@ -572,6 +706,91 @@ mod tests {
             package: "omnia-cap-backup-pictures-sam".into(),
             version: "1.0.0".into(),
         }
+    }
+
+    fn acting() -> Event {
+        Event::Acting {
+            by: "sam".into(),
+            line: "stop nginx".into(),
+            action: "service.stop".into(),
+            argument: Some("nginx.service".into()),
+            command: vec!["systemctl".into(), "stop".into(), "nginx.service".into()],
+            undo: Some(vec![
+                "systemctl".into(),
+                "start".into(),
+                "nginx.service".into(),
+            ]),
+        }
+    }
+
+    fn acted(succeeded: bool) -> Event {
+        Event::Acted {
+            succeeded,
+            detail: String::new(),
+        }
+    }
+
+    fn reverted(succeeded: bool) -> Event {
+        Event::Reverted {
+            by: "sam".into(),
+            command: vec!["systemctl".into(), "start".into(), "nginx.service".into()],
+            succeeded,
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_action_is_recorded_reverted_once_and_kept_apart_from_changes() {
+        let ledger = Ledger::open(&scratch("actions"));
+        ledger.record("ch-p", proposed("back up photos")).unwrap();
+        ledger.record("ch-a", acting()).unwrap();
+        assert_eq!(
+            ledger.action("ch-a").unwrap().state,
+            State::Acting,
+            "started, outcome not yet known"
+        );
+        assert!(
+            ledger.record("ch-a", reverted(true)).is_err(),
+            "nothing is taken back before it is known to have worked"
+        );
+        ledger.record("ch-a", acted(true)).unwrap();
+
+        let record = ledger.action("ch-a").unwrap();
+        assert_eq!(record.state, State::Acted);
+        assert_eq!(record.command, ["systemctl", "stop", "nginx.service"]);
+        assert_eq!(record.line, "stop nginx");
+
+        // A failed undo leaves it undoable; a good one ends it.
+        ledger.record("ch-a", reverted(false)).unwrap();
+        assert_eq!(ledger.action("ch-a").unwrap().state, State::Acted);
+        ledger.record("ch-a", reverted(true)).unwrap();
+        assert_eq!(ledger.action("ch-a").unwrap().state, State::Reverted);
+        assert!(
+            ledger.record("ch-a", reverted(true)).is_err(),
+            "nothing is taken back twice"
+        );
+
+        // Agent changes and actions are separate lists over one chain.
+        assert_eq!(ledger.changes().unwrap().len(), 1);
+        assert_eq!(ledger.actions().unwrap().len(), 1);
+        assert_eq!(ledger.verify().unwrap().entries, 5);
+    }
+
+    #[test]
+    fn a_failed_action_cannot_be_reverted_and_an_action_is_not_a_proposal() {
+        let ledger = Ledger::open(&scratch("failed-action"));
+        assert!(
+            ledger.record("ch-f", acted(true)).is_err(),
+            "an outcome needs a start"
+        );
+        ledger.record("ch-f", acting()).unwrap();
+        ledger.record("ch-f", acted(false)).unwrap();
+        assert_eq!(ledger.action("ch-f").unwrap().state, State::Failed);
+        assert!(ledger.record("ch-f", reverted(true)).is_err());
+        assert!(
+            ledger.record("ch-f", approved()).is_err(),
+            "an action cannot be approved into an install"
+        );
     }
 
     #[test]

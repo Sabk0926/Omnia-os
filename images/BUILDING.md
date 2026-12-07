@@ -132,6 +132,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `why_asks_the_local_model` | `omni why` reaches that server through the chat template and `/completion` |
 | `chat_streams_from_the_local_model` | `omni chat` streams an answer from that server, through the chat template |
 | `shell_answers_a_question` | **in a terminal's bash, a question typed at the prompt is answered, while a typo and a real command are left alone, and a script is never answered** |
+| `router_acts_and_undoes` | **a typed "stop omnia-modeld" is shown as the exact command, run on a yes, recorded in the ledger, and taken back by `omni undo`** |
 | `benchmark_runs` | `omni doctor --benchmark` completes every measurement through the unit, including a grammar-constrained plan, and can see the server's memory |
 | `modeld_stops_cleanly` | stopping it leaves nothing listening and nothing failed |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |

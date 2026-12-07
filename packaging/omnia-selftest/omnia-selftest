@@ -263,6 +263,30 @@ shell_answers_a_question() {
 	echo "answered at a terminal; typo, real command and script untouched"
 }
 
+# The router's action path on real systemd: a sentence typed at a terminal's
+# shell is shown as the exact command, run on a yes, recorded, and taken back
+# by omni undo. The model server is the service, since it is the one there.
+router_acts_and_undoes() {
+	out=$(printf 'stop omnia-modeld\ny\nexit\n' |
+		timeout 180 script -qc 'env -u XDG_RUNTIME_DIR bash -i' /dev/null 2>&1 |
+		tr -d '\r' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g')
+	printf '%s\n' "$out" | grep -q 'systemctl stop omnia-modeld.service' ||
+		{ printf '%s\n' "$out" | tail -20; echo "the action was not offered"; return 1; }
+	if systemctl is-active --quiet omnia-modeld.service; then
+		printf '%s\n' "$out" | tail -20
+		echo "still running after the yes"
+		return 1
+	fi
+	id=$(omni actions --json | grep -o '"id":"ch-[0-9a-f]*"' | head -1 | cut -d'"' -f4)
+	[ -n "$id" ] || { echo "nothing was recorded"; return 1; }
+	omni undo "$id" >/dev/null 2>&1 || { omni undo "$id"; return 1; }
+	systemctl is-active --quiet omnia-modeld.service ||
+		{ echo "undo did not start it again"; return 1; }
+	omni actions --json | grep -q '"state":"reverted"' ||
+		{ echo "the ledger does not show it taken back"; return 1; }
+	echo "offered, run on a yes, recorded as $id, taken back"
+}
+
 modeld_stops_cleanly() {
 	systemctl stop omnia-modeld.service
 	rm -f "$MODEL_DROPIN"
@@ -581,6 +605,7 @@ check why_asks_the_local_model why_asks_the_local_model
 check benchmark_runs benchmark_runs
 check chat_streams_from_the_local_model chat_streams_from_the_local_model
 check shell_answers_a_question shell_answers_a_question
+check router_acts_and_undoes router_acts_and_undoes
 check modeld_stops_cleanly modeld_stops_cleanly
 
 prepare_source

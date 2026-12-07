@@ -108,7 +108,9 @@ dependencies = [
  "omnia-parts",
  "omnia-registry",
  "regex-lite",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

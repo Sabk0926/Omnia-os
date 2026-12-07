@@ -33,5 +33,6 @@ mod ledger;
 
 pub use chain::{hash_hex, GENESIS};
 pub use ledger::{
-    new_change_id, Agent, Change, Entry, Event, Ledger, LedgerError, ProofRecord, State, Verified,
+    new_change_id, ActionRecord, Agent, Change, Entry, Event, Ledger, LedgerError, ProofRecord,
+    State, Verified,
 };

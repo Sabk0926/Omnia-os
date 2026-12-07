@@ -289,6 +289,10 @@ pub fn reject(id: &str, reason: &str, json: bool) -> Result<i32> {
 
 /// `omni undo <id>` — take an applied change back off the machine.
 pub fn undo(id: &str, context: &mut Context, json: bool) -> Result<i32> {
+    // An action is taken back by the command it was recorded with.
+    if let Ok(record) = ledger().action(id) {
+        return crate::actions::revert(&record, json);
+    }
     require_root("undoing a change")?;
     let ledger = ledger();
     let change = ledger.change(id).map_err(ledger_error)?;
@@ -463,6 +467,27 @@ pub fn describe_event(event: &Event) -> String {
         Event::Applied { package, version } => format!("applied as {package} {version}"),
         Event::Failed { stage, reason } => format!("failed at {stage}: {reason}"),
         Event::Removed { by, package } => format!("{package} removed by {by}"),
+        Event::Acting { by, command, .. } => {
+            format!("{by} said yes, and `{}` started", command.join(" "))
+        }
+        Event::Acted { succeeded, detail } => {
+            if *succeeded {
+                "it worked".to_string()
+            } else {
+                format!("it failed: {detail}")
+            }
+        }
+        Event::Reverted {
+            by,
+            command,
+            succeeded,
+            ..
+        } => format!(
+            "{} took it back with `{}`{}",
+            by,
+            command.join(" "),
+            if *succeeded { "" } else { ", which failed" }
+        ),
     }
 }
 
