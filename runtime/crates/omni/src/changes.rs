@@ -143,6 +143,10 @@ fn apply(change: &Change, approver: &str, context: &mut Context, json: bool) -> 
     let ledger = ledger();
     let id = change.id.as_str();
 
+    if crate::drivers::is_driver_plan(&change.plan) {
+        return crate::drivers::apply(change, approver, context, json);
+    }
+
     // The change runs as whoever it was proposed for, not whoever approved it.
     let (run_as, home) = account(&change.requester)?;
     let composition: Composition = serde_json::from_value(change.plan.clone())
@@ -371,7 +375,7 @@ fn agent_label(change: &Change) -> String {
     }
 }
 
-fn fail(ledger: &Ledger, id: &str, stage: &str, reason: &str) {
+pub(crate) fn fail(ledger: &Ledger, id: &str, stage: &str, reason: &str) {
     if let Err(e) = ledger.record(
         id,
         Event::Failed {
@@ -419,22 +423,29 @@ pub fn detail(change: &Change) -> String {
         "proposed",
         &omnia_registry::format_utc(change.proposed_at),
     );
-    let reach = serde_json::from_value::<Permissions>(change.reach.clone())
-        .map(|permissions| render::reach(&permissions))
-        .unwrap_or_else(|_| change.reach.to_string());
+    let reach = match &change.reach {
+        serde_json::Value::String(text) => text.clone(),
+        other => serde_json::from_value::<Permissions>(other.clone())
+            .map(|permissions| render::reach(&permissions))
+            .unwrap_or_else(|_| other.to_string()),
+    };
     render::field(&mut out, "reaches", &reach);
+    let outcome = if change.proof.passed {
+        "passed"
+    } else if crate::drivers::is_driver_plan(&change.plan) {
+        // A driver is tested on its device, which happens when it is applied.
+        match change.state {
+            State::Applied | State::Removed => "passed on the device",
+            State::Failed => "did not pass on the device",
+            _ => "runs on the device when approved",
+        }
+    } else {
+        "FAILED"
+    };
     render::field(
         &mut out,
         "proves",
-        &format!(
-            "{} — {}",
-            change.proof.asserts,
-            if change.proof.passed {
-                "passed"
-            } else {
-                "FAILED"
-            }
-        ),
+        &format!("{} — {outcome}", change.proof.asserts),
     );
     render::field(&mut out, "plan", &plan_summary(&change.plan));
     if let Some(package) = &change.package {
@@ -445,6 +456,9 @@ pub fn detail(change: &Change) -> String {
 
 /// `snapshot(source=~/Pictures, destination=/var/backups/pictures) → schedule(at=02:00)`
 pub fn plan_summary(plan: &serde_json::Value) -> String {
+    if crate::drivers::is_driver_plan(plan) {
+        return crate::drivers::summary(plan);
+    }
     let Ok(composition) = serde_json::from_value::<Composition>(plan.clone()) else {
         return plan.to_string();
     };

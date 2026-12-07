@@ -31,6 +31,7 @@ mod chat;
 mod context;
 mod devices;
 mod doctor;
+mod drivers;
 mod eval;
 mod events;
 mod list;

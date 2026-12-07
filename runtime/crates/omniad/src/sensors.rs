@@ -28,7 +28,84 @@ pub fn all() -> Vec<Box<dyn Sensor + Send>> {
         Box::new(Disk::default()),
         Box::new(Memory::default()),
         Box::new(Thermal::default()),
+        Box::new(Drivers::default()),
     ]
+}
+
+// --- devices with no driver --------------------------------------------------
+
+/// A USB device that wants a driver and has none: something was plugged in
+/// that this kernel does not know. Reported once per device while it stays
+/// unclaimed, with its IDs, so `omni fix` or a coding agent can take it up
+/// (`omni mcp`, list_devices). USB only, because that is where a new device
+/// arrives on its own and where a userspace driver can be written for it; a
+/// healthy machine has a handful of unclaimed platform devices that are not
+/// a problem. Looked at every thirty seconds, not every tick: walking /sys
+/// is not free.
+pub struct Drivers {
+    known: HashSet<String>,
+    last: Option<Instant>,
+    sys_root: std::path::PathBuf,
+}
+
+impl Default for Drivers {
+    fn default() -> Drivers {
+        Drivers {
+            known: HashSet::new(),
+            last: None,
+            sys_root: std::path::PathBuf::from(omnia_kernel::device::SYS_ROOT),
+        }
+    }
+}
+
+const DRIVER_SCAN_EVERY: Duration = Duration::from_secs(30);
+
+impl Sensor for Drivers {
+    fn name(&self) -> &'static str {
+        "devices with no driver"
+    }
+
+    fn sense(&mut self) -> Vec<Event> {
+        if self.last.is_some_and(|at| at.elapsed() < DRIVER_SCAN_EVERY) {
+            return Vec::new();
+        }
+        self.last = Some(Instant::now());
+        let unclaimed: Vec<omnia_kernel::Device> = omnia_kernel::unclaimed(&self.sys_root)
+            .into_iter()
+            .filter(|d| d.subsystem.as_deref() == Some("usb"))
+            .collect();
+        self.update(&unclaimed)
+    }
+}
+
+impl Drivers {
+    fn update(&mut self, unclaimed: &[omnia_kernel::Device]) -> Vec<Event> {
+        let now: HashSet<String> = unclaimed.iter().map(|d| d.name.clone()).collect();
+        let new = unclaimed
+            .iter()
+            .filter(|d| !self.known.contains(&d.name))
+            .map(|d| {
+                let id = d.id_pair().unwrap_or_default();
+                let (vendor, product) = id
+                    .split_once(':')
+                    .map(|(v, p)| {
+                        (
+                            u64::from_str_radix(v, 16).unwrap_or(0),
+                            u64::from_str_radix(p, 16).unwrap_or(0),
+                        )
+                    })
+                    .unwrap_or((0, 0));
+                Event::emit(
+                    EventType::User,
+                    Severity::Warn,
+                    &format!("no driver for usb {id} ({})", d.name),
+                )
+                .with_args(vendor, product)
+            })
+            .collect();
+        self.known = now;
+        new
+    }
 }
 
 // --- failed units ------------------------------------------------------------
@@ -425,5 +502,38 @@ mod tests {
         sensor.update(&[zone(80_000)]);
         let critical = sensor.update(&[zone(101_000)]);
         assert_eq!(critical[0].severity, Severity::Crit);
+    }
+
+    #[test]
+    fn a_device_with_no_driver_is_reported_once_while_it_stays_so() {
+        let device = |name: &str| omnia_kernel::Device {
+            syspath: std::path::PathBuf::from(format!("/sys/devices/usb1/{name}")),
+            name: name.into(),
+            subsystem: Some("usb".into()),
+            modalias: Some(omnia_kernel::Modalias::parse(
+                "usb:v08E6p4433d0100dc00dsc00dp00ic0Bisc00ip00in00",
+            )),
+            driver: None,
+            properties: Default::default(),
+        };
+        let mut sensor = Drivers::default();
+        let first = sensor.update(&[device("1-1:1.0")]);
+        assert_eq!(first.len(), 1);
+        assert!(
+            first[0].payload.contains("no driver for usb 08e6:4433"),
+            "{}",
+            first[0].payload
+        );
+        assert_eq!((first[0].arg0, first[0].arg1), (0x08e6, 0x4433));
+        assert!(
+            sensor.update(&[device("1-1:1.0")]).is_empty(),
+            "reported twice"
+        );
+        assert!(sensor.update(&[]).is_empty());
+        assert_eq!(
+            sensor.update(&[device("1-1:1.0")]).len(),
+            1,
+            "plugged in again"
+        );
     }
 }

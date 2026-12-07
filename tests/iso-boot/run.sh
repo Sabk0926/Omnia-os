@@ -142,8 +142,12 @@ cmdline=$(printf '%s' "$cmdline" |
 	     s/omnia\.selftest\( \|$\)/omnia.selftest=poweroff\1/')
 log "selftest: kernel command line: $cmdline"
 
+# A USB smart-card reader, which no kernel driver drives: card readers are
+# driven from userspace. It is the device the self-test has a coding agent
+# write a driver for (rung 5), so it must have no driver to begin with.
 rc=0
 boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
+	-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
 	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
 # Give it a moment to power off on its own, then make sure it is gone.
 sleep 5

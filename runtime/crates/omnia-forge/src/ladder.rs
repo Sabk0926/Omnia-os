@@ -436,30 +436,38 @@ impl Ladder<'_> {
             }
         }
 
-        // ---- rungs 4 and up ----
-        for rung in [
-            Rung::Config,
-            Rung::Source,
-            Rung::Userspace,
-            Rung::KernelModule,
-        ] {
-            if climb.attempts.iter().any(|a| a.rung == rung) {
-                continue;
-            }
-            if rung > self.ceiling {
-                climb.attempts.push(Attempt {
-                    rung,
-                    step: Step::NeedsApproval(format!(
-                        "{} is above this machine's ceiling of rung {}",
-                        rung,
-                        self.ceiling.number()
-                    )),
-                });
-                break;
-            }
+        // ---- rung 4: building a driver from source ----
+        climb.attempts.push(Attempt {
+            rung: Rung::Source,
+            step: Step::NotImplemented(Rung::Source.label().to_string()),
+        });
+
+        // ---- rung 5: a userspace driver, written for this device ----
+        //
+        // Never unattended, whatever the ceiling: a coding agent writes it,
+        // a person approves it, and it is kept only if its test passes on the
+        // device. So this rung is a hand-off, not an action.
+        let on_usb = device.subsystem.as_deref() == Some("usb");
+        climb.attempts.push(Attempt {
+            rung: Rung::Userspace,
+            step: if on_usb {
+                Step::NeedsApproval(format!(
+                    "no driver for {} exists in this kernel. A coding agent can write a \
+                     userspace driver confined to it (omni mcp, tool propose_driver); a person \
+                     approves it with omni approve, and it is kept only if its test passes on \
+                     the device",
+                    device.id_pair().unwrap_or_else(|| device.name.clone())
+                ))
+            } else {
+                Step::NotImplemented(
+                    "userspace drivers are written for USB devices so far".to_string(),
+                )
+            },
+        });
+        if !on_usb {
             climb.attempts.push(Attempt {
-                rung,
-                step: Step::NotImplemented(rung.label().to_string()),
+                rung: Rung::KernelModule,
+                step: Step::NotImplemented(Rung::KernelModule.label().to_string()),
             });
         }
 

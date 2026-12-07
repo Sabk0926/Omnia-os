@@ -11,6 +11,7 @@ pub mod ladder;
 pub mod package;
 mod planner;
 mod prove;
+pub mod userspace;
 
 pub use eval::{Case, Expect, Outcome as EvalOutcome, Report, Verdict};
 pub use ladder::{Climb, Declaration, Fix, Ladder, RealSystem, Rung, Step, System};

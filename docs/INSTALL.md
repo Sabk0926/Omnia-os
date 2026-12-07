@@ -170,7 +170,7 @@ model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of 
 and you are always served before it. Copy the example's directory to write your own
 (`man omni`, AGENTS AS APPLICATIONS).
 
-The second boot entry runs the same 56-check self-test that CI runs, and prints
+The second boot entry runs the same 62-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 

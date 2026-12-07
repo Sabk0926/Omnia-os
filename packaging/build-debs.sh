@@ -184,6 +184,8 @@ gzip -9n < "$HERE/omnia-cli/omni.1" > "$root/usr/share/man/man1/omni.1.gz"
 # Where agents run (omni agent), and one to start from.
 install -D -m 0644 "$HERE/omnia-cli/omnia-agents.slice" \
 	"$root/usr/lib/systemd/system/omnia-agents.slice"
+install -D -m 0644 "$HERE/omnia-cli/omnia-drivers.slice" \
+	"$root/usr/lib/systemd/system/omnia-drivers.slice"
 install -D -m 0644 "$DISTRO/examples/agents/hello/agent.toml" \
 	"$root/usr/share/omnia/examples/agents/hello/agent.toml"
 install -D -m 0755 "$DISTRO/examples/agents/hello/hello.sh" \
