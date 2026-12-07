@@ -281,7 +281,22 @@ in
 which sits below
 .B omnia.slice
 so the guard's never-list binds it, with its manifest's memory, CPU and task
-limits, read-only access to what it declared, no devices, no privileges, and
+limits, no devices, no privileges, and a view of the filesystem that holds the
+system's programs and nothing of anyone's:
+.IR /etc ,
+.IR /var ,
+the homes,
+.IR /srv ,
+.IR /opt ,
+.IR /mnt ,
+.IR /media ,
+.I /boot
+and other agents' files start empty, and only the few
+.I /etc
+files a program needs to run, its own files, its state, and the paths its
+manifest declared under
+.B reach.read
+come back, read-only but for its state. It has
 no IP to loopback: the model is reached only through
 .IR /run/omnia\-modeld/model.sock ,
 where the model server knows it by name and holds it to its budget (see
