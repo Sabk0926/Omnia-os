@@ -118,6 +118,15 @@ name = "omnia-abi"
 version = "0.1.0"
 
 [[package]]
+name = "omnia-agent"
+version = "0.1.0"
+dependencies = [
+ "omnia-core",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "omnia-audit"
 version = "0.1.0"
 dependencies = [
@@ -194,9 +203,12 @@ name = "omnia-modeld"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "omnia-agent",
  "omnia-core",
  "omnia-http",
  "omnia-model",
+ "serde",
+ "serde_json",
  "sha2",
 ]
 

@@ -29,8 +29,11 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 mod fetch;
+mod front;
 mod plan;
+mod queue;
 mod serve;
+mod usage;
 mod verify;
 
 use omnia_core::config::{Config, Settings};
@@ -49,6 +52,8 @@ USAGE
                              configured one) and verify it. Needs root
   omnia-modeld check         say what serve would run, or why it would not.
                              --quiet prints only problems
+  omnia-modeld queue         who has the model, who is waiting, and what each
+                             agent has used today
 
 TIERS
   orchestrator   Gemma 4 E2B, 3.3 GB. The default, and the floor
@@ -105,6 +110,7 @@ fn run() -> i32 {
     match words.as_slice() {
         [] | ["serve"] => serve(settings),
         ["check"] => check(settings, quiet),
+        ["queue"] => queue(settings),
         ["fetch"] => fetch(settings, &settings.model.tier),
         ["fetch", tier] => fetch(settings, tier),
         _ => {
@@ -149,7 +155,10 @@ fn serve(settings: &Settings) -> i32 {
         ),
     }
 
-    serve::run(&plan)
+    serve::run(
+        &plan,
+        std::time::Duration::from_secs(settings.model.request_timeout_seconds.max(1)),
+    )
 }
 
 fn check(settings: &Settings, quiet: bool) -> i32 {
@@ -175,7 +184,13 @@ fn check(settings: &Settings, quiet: bool) -> i32 {
                     plan::human_size(size)
                 );
                 println!("                {provenance}");
-                println!("    listens on  {}:{}", plan.host, plan.port);
+                println!(
+                    "    listens on  {}:{} and {}",
+                    plan.host,
+                    plan.port,
+                    plan.socket.display()
+                );
+                println!("    server on   {}", plan.upstream.display());
                 println!("    command     {}", plan.command_line());
             }
             0
@@ -189,6 +204,31 @@ fn check(settings: &Settings, quiet: bool) -> i32 {
         Err(refusal) => {
             eprintln!("omnia-modeld: {refusal}");
             255
+        }
+    }
+}
+
+/// The running server's `GET /scheduler`, as the doctor reads it.
+fn queue(settings: &Settings) -> i32 {
+    let client = omnia_http::Client::new(
+        settings.model.host.clone(),
+        settings.model.port,
+        std::time::Duration::from_secs(5),
+    );
+    match client.get("/scheduler") {
+        Ok(response) => {
+            match serde_json::from_str::<serde_json::Value>(&response.body) {
+                Ok(value) => println!(
+                    "{}",
+                    serde_json::to_string_pretty(&value).unwrap_or(response.body)
+                ),
+                Err(_) => println!("{}", response.body),
+            }
+            0
+        }
+        Err(e) => {
+            eprintln!("omnia-modeld: the server is not answering: {e}");
+            3
         }
     }
 }

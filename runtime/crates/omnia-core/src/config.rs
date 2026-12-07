@@ -39,6 +39,9 @@ log_level = "info"
 [model]
 host = "127.0.0.1"
 port = 9111
+# The model's other door. Whoever connects here is known by their uid, which
+# is how an agent is told apart from a person and held to its budget.
+socket = "/run/omnia-modeld/model.sock"
 # Tier the forge plans with. The floor target must work at "orchestrator".
 tier = "orchestrator"
 request_timeout_seconds = 300
@@ -56,9 +59,11 @@ temperature = 0.2
 thinking = false
 
 [modeld]
-# omnia-modeld runs llama.cpp's server with the model for [model] tier, on
-# [model] host and port. That host must be loopback: the server has no
-# authentication, and the model is for this machine.
+# omnia-modeld runs llama.cpp's server with the model for [model] tier, and
+# answers for it on [model] host and port and on [model] socket, queueing
+# every request: people first, then agents in turn, each held to its budget.
+# That host must be loopback: there is no authentication, and the model is
+# for this machine.
 server = "/usr/lib/omnia/llama/llama-server"
 # Empty: serve the pinned file for the tier, fetched and verified by
 # `sudo omnia-modeld fetch`. A path here is served as it is, unverified.
@@ -69,6 +74,10 @@ context = 8192
 # CPU threads for generation. 0 lets llama.cpp choose, which is one per
 # physical core.
 threads = 0
+# Where llama-server itself listens: a unix socket in a directory only
+# omnia-modeld can enter, so every request passes its queue. llama.cpp
+# requires the name to end in .sock.
+upstream = "/run/omnia-modeld/llama/llama.sock"
 # Refuse to start when memory is smaller than the model file plus this much,
 # so a machine that is too small says so instead of swapping itself to a halt.
 memory_headroom_mb = 1024
@@ -133,6 +142,7 @@ pub struct General {
 pub struct ModelConfig {
     pub host: String,
     pub port: u16,
+    pub socket: String,
     pub tier: String,
     pub request_timeout_seconds: u64,
     pub cache_static_prefix: bool,
@@ -154,6 +164,7 @@ pub struct ModeldConfig {
     pub model_file: String,
     pub context: u32,
     pub threads: u32,
+    pub upstream: String,
     pub memory_headroom_mb: u64,
 }
 

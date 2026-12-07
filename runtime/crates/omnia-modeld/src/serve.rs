@@ -10,14 +10,23 @@
 //! It also keeps watching. A server that stops answering /health for a minute
 //! and a half is hung, not busy: it is stopped and this exits non-zero, and
 //! systemd's restart policy brings both back.
+//!
+//! llama-server listens on a unix socket in a directory only this service can
+//! enter. Callers reach the model through the front door (`front.rs`), which
+//! is bound before the server starts, so a port already taken is reported at
+//! once rather than after a minute of loading.
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use omnia_http::{Client, HttpError};
 
+use crate::front::{self, Shared};
 use crate::plan::Plan;
+use crate::usage::Usage;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -35,7 +44,8 @@ const HEALTH_MISSES: u32 = 3;
 const STOP_GRACE: Duration = Duration::from_secs(20);
 
 /// Run the plan until told to stop. Returns the exit code for the process.
-pub fn run(plan: &Plan) -> i32 {
+/// `request_timeout` is how long one request may take the model for.
+pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
     // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
     unsafe {
         libc::signal(
@@ -46,6 +56,26 @@ pub fn run(plan: &Plan) -> i32 {
             libc::SIGINT,
             request_stop as *const () as libc::sighandler_t,
         );
+    }
+
+    // The server's own directory: this service's and nobody else's.
+    if let Some(dir) = plan.upstream.parent() {
+        let made = std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)));
+        if let Err(e) = made {
+            omnia_core::error!("modeld", "cannot prepare {}: {e}", dir.display());
+            return 1;
+        }
+    }
+    let _ = std::fs::remove_file(&plan.upstream);
+
+    let shared = Arc::new(Shared::new(
+        Client::unix(&plan.upstream, request_timeout),
+        Usage::from_environment(),
+    ));
+    if let Err(e) = front::start(shared, &plan.host, plan.port, &plan.socket) {
+        omnia_core::error!("modeld", "cannot listen: {e}");
+        return 1;
     }
 
     let argv = plan.argv();
@@ -62,7 +92,7 @@ pub fn run(plan: &Plan) -> i32 {
         }
     };
 
-    let client = Client::new(plan.host.clone(), plan.port, HEALTH_TIMEOUT);
+    let client = Client::unix(&plan.upstream, HEALTH_TIMEOUT);
     let started = Instant::now();
     let mut ready = false;
     let mut last_check = Instant::now();
@@ -91,11 +121,12 @@ pub fn run(plan: &Plan) -> i32 {
                 ready = true;
                 last_check = Instant::now();
                 let status = format!(
-                    "serving {} as {} on {}:{}",
+                    "serving {} as {} on {}:{} and {}",
                     plan.model.file_name().unwrap_or_default().to_string_lossy(),
                     plan.tier,
                     plan.host,
-                    plan.port
+                    plan.port,
+                    plan.socket.display()
                 );
                 omnia_core::info!(
                     "modeld",

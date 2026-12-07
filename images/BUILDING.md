@@ -135,6 +135,9 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `modeld_serves_through_its_unit` | **the real llama-server, in its sandboxed unit, loads a model and reports ready only then** |
 | `modeld_runs_unprivileged` | it and llama-server run as the unit's dynamic user, not root |
 | `modeld_is_loopback_only` | the kernel's socket table shows it listening on 127.0.0.1 alone, and `/slots` is off |
+| `modeld_hides_the_server` | llama-server listens only on a socket in a 0700 directory owned by the model server's own dynamic user; another user cannot reach it |
+| `agent_is_held_to_its_budget` | **a process running as `omnia-agent-selftest` is capped to its manifest's 8 tokens a request through the real unit, and refused with 429 once its 60 tokens for the day are spent** |
+| `agent_without_a_model_is_refused` | an agent whose manifest has no `[model]`, and one with no manifest, get 403; `/v1/*` and `/infill` answer 501 |
 | `why_asks_the_local_model` | `omni why` reaches that server through the chat template and `/completion` |
 | `chat_streams_from_the_local_model` | `omni chat` streams an answer from that server, through the chat template |
 | `shell_answers_a_question` | **in a terminal's bash, a question typed at the prompt is answered, while a typo and a real command are left alone, and a script is never answered** |
