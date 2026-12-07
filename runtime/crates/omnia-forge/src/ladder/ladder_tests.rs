@@ -445,7 +445,29 @@ fn past_what_it_may_do_alone_a_usb_device_is_handed_to_an_agent_and_a_person() {
 }
 
 #[test]
-fn a_device_off_usb_is_not_offered_a_userspace_driver_yet() {
+fn an_spi_chip_with_no_driver_is_handed_over_too() {
+    let system = FakeSystem::default();
+    let index = index_with(&[]);
+    let ladder = Ladder {
+        index: &index,
+        system: &system,
+        ceiling: Rung::KernelModule,
+    };
+    let chip = Device {
+        subsystem: Some("spi".into()),
+        modalias: Some(Modalias::parse("spi:bme280")),
+        name: "spi0.0".into(),
+        ..usb_adapter()
+    };
+    let climb = ladder.climb(&chip);
+    let last = climb.attempts.last().unwrap();
+    assert_eq!(last.rung, Rung::Userspace);
+    assert!(matches!(&last.step, Step::NeedsApproval(what) if what.contains("propose_driver")));
+    assert!(system.calls().is_empty());
+}
+
+#[test]
+fn a_device_off_usb_and_spi_is_not_offered_a_userspace_driver_yet() {
     let system = FakeSystem::default();
     let index = index_with(&[]);
     let ladder = Ladder {

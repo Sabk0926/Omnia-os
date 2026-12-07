@@ -175,6 +175,10 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `person_approves_the_driver` | a person approves it at a terminal; it is packaged, installed, and its own test passes on the device before it is kept |
 | `driver_has_its_device_and_nothing_else` | **the driver runs as a dynamic user in `/omnia.slice/omnia-drivers.slice/`, its `/dev` holds only its device's usbfs node, that node belongs to the driver's group alone, and it read the device's real descriptor** |
 | `undo_removes_the_driver` | `omni undo` purges it: the unit, the udev rule and the group are gone and the device is unclaimed again |
+| `agent_writes_a_port_driver` | with the self-test playing a device on ttyS2, wired to ttyS1, the agent lists the ports and proposes a driver for ttyS1; proposals for the console's port and for the port in use are refused |
+| `person_approves_the_port_driver` | approved, its test talks to the device on the other end of the wire and gets the device's answer before the driver is kept |
+| `port_driver_has_its_port_and_nothing_else` | **the driver runs as a dynamic user in `omnia-drivers.slice`, its `/dev` holds ttyS1 and no other port, the port is its group's and no longer `dialout`'s, and the device answered it** |
+| `undo_gives_the_port_back` | `omni undo` removes it, and ttyS1 is `dialout`'s again |
 
 ### What it found
 

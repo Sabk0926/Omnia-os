@@ -145,9 +145,17 @@ log "selftest: kernel command line: $cmdline"
 # A USB smart-card reader, which no kernel driver drives: card readers are
 # driven from userspace. It is the device the self-test has a coding agent
 # write a driver for (rung 5), so it must have no driver to begin with.
+#
+# And two more serial ports, ttyS1 and ttyS2, wired to each other like a
+# null-modem cable, over UDP on the host's loopback. The self-test plays a
+# device on ttyS2 and has the agent write a driver for it on ttyS1.
+WIRE_A=${WIRE_A:-47911}
+WIRE_B=${WIRE_B:-47912}
 rc=0
 boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
 	-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
+	-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
+	-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
 	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
 # Give it a moment to power off on its own, then make sure it is gone.
 sleep 5

@@ -51,9 +51,10 @@ const INSTRUCTIONS: &str = "\
 Omnia changes this Linux machine only through vetted parts, never through a shell. \
 Call list_parts to see what changes can be built from, then propose_change with a plan. \
 Omnia checks the plan, works out what it may touch from the parts, and tests it before \
-anything is kept. For a device with no driver, call list_devices and inspect_device, then \
-propose_driver with a userspace driver for it; it will be confined to that one device and \
-tested on it when approved. Nothing on the machine changes until a person approves the \
+anything is kept. For a device with no driver (a USB device or an SPI chip), or for whatever \
+is on a serial port, call list_devices and inspect_device, then propose_driver with a \
+userspace driver for it; it will be confined to that one device and tested on it when \
+approved. Nothing on the machine changes until a person approves the \
 proposal on the machine itself; you cannot approve changes. Use get_change to follow one up.";
 
 /// Everything a request needs, gathered once.
@@ -218,7 +219,7 @@ impl Server {
         let listed = drivers::list_devices(&self.env.sys_root, &self.index());
         let devices = listed["unclaimed"].as_array().cloned().unwrap_or_default();
         let mut text = if devices.is_empty() {
-            "Every device that wants a driver has one.".to_string()
+            "Every device that wants a driver has one.\n\n".to_string()
         } else {
             format!("{} devices have no driver:\n\n", devices.len())
         };
@@ -230,7 +231,33 @@ impl Server {
                 device["needs"].as_str().unwrap_or("")
             ));
         }
-        ok(text, Some(listed))
+        let ports = listed["serial_ports"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !ports.is_empty() {
+            text.push_str(
+                "Serial ports. Each has a driver for the port itself; a driver here is for \
+                 whatever is on the other end of its wire:\n\n",
+            );
+        }
+        for port in &ports {
+            let what = match (&port["usb_adapter"], port["uart"].as_str()) {
+                (Value::Object(usb), _) => format!(
+                    "USB adapter {}:{}",
+                    usb["vendor"].as_str().unwrap_or("?"),
+                    usb["product"].as_str().unwrap_or("?")
+                ),
+                (_, Some(uart)) => format!("{uart} UART"),
+                _ => "port".to_string(),
+            };
+            text.push_str(&format!(
+                "{}  {what}\n  {}\n\n",
+                port["name"].as_str().unwrap_or("?"),
+                port["offer"].as_str().unwrap_or("")
+            ));
+        }
+        ok(text.trim_end().to_string() + "\n", Some(listed))
     }
 
     fn inspect_device(&self, args: &Value) -> Value {
@@ -253,7 +280,7 @@ impl Server {
                  must start it with: sudo -n omni mcp",
             );
         }
-        let (driver, device, usb) = match drivers::proposal(&self.env.sys_root, args) {
+        let (driver, device, nodes) = match drivers::proposal(&self.env.sys_root, args) {
             Ok(found) => found,
             Err(e) => {
                 return failure(&format!(
@@ -267,7 +294,11 @@ impl Server {
         let asserts = format!(
             "`{}` passes against {} in the driver's sandbox",
             driver.test.join(" "),
-            usb.node().display()
+            nodes
+                .iter()
+                .map(|node| node.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         let recorded = self.env.ledger.record(
             &id,
@@ -306,7 +337,7 @@ impl Server {
                 "change_id": id,
                 "state": "proposed",
                 "package": driver.package(),
-                "device": usb.node(),
+                "nodes": nodes,
                 "approve_with": format!("sudo omni approve {id}"),
             })),
         )
@@ -541,17 +572,19 @@ fn tools() -> Value {
         {
             "name": "list_devices",
             "description": "Devices on this machine that want a driver and have none, with what the \
-                driver ladder says each one needs. A USB device no kernel driver knows can be given \
-                a userspace driver with propose_driver.",
+                driver ladder says each one needs, and the serial ports. A USB device or SPI chip \
+                no kernel driver knows can be given a userspace driver with propose_driver, and so \
+                can whatever is on a serial port that is not the console and not in use.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": { "readOnlyHint": true }
         },
         {
             "name": "inspect_device",
-            "description": "One device in full: for USB, its descriptors (class, interfaces, \
-                endpoints with direction, transfer type and packet size, class-specific \
-                descriptors in hex) and the node a driver would get. Read from sysfs; the device \
-                is not touched.",
+            "description": "One device or serial port in full: for USB, its descriptors (class, \
+                interfaces, endpoints with direction, transfer type and packet size, \
+                class-specific descriptors in hex); for an SPI chip, its modalias, bus and chip \
+                select; for a port, its UART or USB adapter. Each with the node a driver would \
+                get. Read from sysfs; the device is not touched.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "device": { "type": "string", "description": "A name from list_devices." } },
@@ -561,14 +594,15 @@ fn tools() -> Value {
         },
         {
             "name": "propose_driver",
-            "description": "Propose a userspace driver for a USB device with no driver. It is \
-                installed only if a person approves it, and then runs as its own unprivileged user \
-                with that device's usbfs node (path in $OMNIA_DEVICE) and nothing else: no other \
-                devices, no network, no privileges, writing only $STATE_DIRECTORY. Its test runs \
-                against the device in the same sandbox when approved, and a driver whose test \
-                fails is removed again. Use programs this machine has (sh, and whatever \
-                inspect_device's machine shows); talk to the device with read, write and the \
-                USBDEVFS ioctls.",
+            "description": "Propose a userspace driver for a USB device or SPI chip with no \
+                driver, or for whatever is on a serial port. It is installed only if a person \
+                approves it, and then runs as its own unprivileged user with that device's node \
+                (path in $OMNIA_DEVICE: a usbfs node, /dev/spidevB.C, or the port) and nothing \
+                else: no other devices, no network, no privileges, writing only \
+                $STATE_DIRECTORY. Its test runs against the device in the same sandbox when \
+                approved, and a driver whose test fails is removed again. Use programs this \
+                machine has (sh, stty, od, and whatever else it has); talk to the device with \
+                read, write and its ioctls (USBDEVFS_*, SPI_IOC_*, termios).",
             "inputSchema": {
                 "type": "object",
                 "properties": {

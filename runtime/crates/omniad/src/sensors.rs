@@ -37,10 +37,9 @@ pub fn all() -> Vec<Box<dyn Sensor + Send>> {
 /// A USB device that wants a driver and has none: something was plugged in
 /// that this kernel does not know. Reported once per device while it stays
 /// unclaimed, with its IDs, so `omni fix` or a coding agent can take it up
-/// (`omni mcp`, list_devices). USB only, because that is where a new device
-/// arrives on its own and where a userspace driver can be written for it; a
-/// healthy machine has a handful of unclaimed platform devices that are not
-/// a problem. Looked at every thirty seconds, not every tick: walking /sys
+/// (`omni mcp`, list_devices). USB and SPI only, because those are where a
+/// userspace driver can be written for a device; a healthy machine has a
+/// handful of unclaimed platform devices that are not a problem. Looked at every thirty seconds, not every tick: walking /sys
 /// is not free.
 pub struct Drivers {
     known: HashSet<String>,
@@ -72,7 +71,7 @@ impl Sensor for Drivers {
         self.last = Some(Instant::now());
         let unclaimed: Vec<omnia_kernel::Device> = omnia_kernel::unclaimed(&self.sys_root)
             .into_iter()
-            .filter(|d| d.subsystem.as_deref() == Some("usb"))
+            .filter(|d| matches!(d.subsystem.as_deref(), Some("usb" | "spi")))
             .collect();
         self.update(&unclaimed)
     }
@@ -86,6 +85,12 @@ impl Drivers {
             .filter(|d| !self.known.contains(&d.name))
             .map(|d| {
                 let id = d.id_pair().unwrap_or_default();
+                let bus = d.subsystem.as_deref().unwrap_or("?");
+                // An SPI chip has no ids; its modalias is what names it.
+                let named = match (&d.modalias, id.is_empty()) {
+                    (Some(alias), true) => alias.to_string(),
+                    _ => id.clone(),
+                };
                 let (vendor, product) = id
                     .split_once(':')
                     .map(|(v, p)| {
@@ -98,7 +103,7 @@ impl Drivers {
                 Event::emit(
                     EventType::User,
                     Severity::Warn,
-                    &format!("no driver for usb {id} ({})", d.name),
+                    &format!("no driver for {bus} {named} ({})", d.name),
                 )
                 .with_args(vendor, product)
             })
@@ -502,6 +507,27 @@ mod tests {
         sensor.update(&[zone(80_000)]);
         let critical = sensor.update(&[zone(101_000)]);
         assert_eq!(critical[0].severity, Severity::Crit);
+    }
+
+    #[test]
+    fn an_spi_chip_with_no_driver_is_named_by_its_modalias() {
+        let chip = omnia_kernel::Device {
+            syspath: std::path::PathBuf::from("/sys/devices/spi_master/spi0/spi0.0"),
+            name: "spi0.0".into(),
+            subsystem: Some("spi".into()),
+            modalias: Some(omnia_kernel::Modalias::parse("spi:bme280")),
+            driver: None,
+            properties: Default::default(),
+        };
+        let events = Drivers::default().update(&[chip]);
+        assert_eq!(events.len(), 1);
+        assert!(
+            events[0]
+                .payload
+                .contains("no driver for spi spi:bme280 (spi0.0)"),
+            "{}",
+            events[0].payload
+        );
     }
 
     #[test]
