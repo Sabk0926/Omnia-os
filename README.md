@@ -260,7 +260,7 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 55-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 56-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -278,7 +278,7 @@ the executor claim behind it, and from inside the daemon's slice sudoers, PAM, t
 ledger, the guard's own pins and the boot medium are all refused. A process running as an
 agent's user is capped by the model server to its manifest's tokens, and refused once its
 day's budget is spent. And an agent goes through its whole life: installed as a package,
-run as its own user under the guard, paused, stopped and started again by `omni undo`, and
+run as its own user under the guard, seeing the system's programs and none of anyone's files, paused, stopped and started again by `omni undo`, and
 removed. See
 [images/BUILDING.md](images/BUILDING.md).
 

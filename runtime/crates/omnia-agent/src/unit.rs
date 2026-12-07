@@ -10,13 +10,60 @@
 //! * with **its manifest's limits** on memory, CPU and tasks;
 //! * with **no IP to loopback**, so the model's only door is the socket where
 //!   the model server knows who is calling. Without `network = true`, no IP at
-//!   all.
+//!   all;
+//! * seeing **the system's programs and nothing of anyone's**: /etc, /var,
+//!   the homes and the other places data is kept start empty, and only what
+//!   a program needs to run, its own files, its state and what its manifest
+//!   declared are put back, read-only but for its state.
 
 use std::fmt::Write as _;
 
 use crate::manifest::Manifest;
 
 pub const SLICE: &str = "omnia-agents.slice";
+
+/// Trees an agent sees empty: where services and other agents keep what is
+/// theirs. The homes are emptied by `ProtectHome=tmpfs` instead: a dynamic
+/// user is given `ProtectHome=read-only` unless the unit says otherwise, and
+/// systemd ranks a read-only mount above a tmpfs at the same path, so an
+/// empty /home listed here lost to the real one and the agent saw every home
+/// on the machine.
+pub const HIDDEN: [&str; 9] = [
+    "/etc:ro",
+    "/var:ro",
+    "/srv:ro",
+    "/opt:ro",
+    "/mnt:ro",
+    "/media:ro",
+    "/boot:ro",
+    "/usr/lib/omnia/agents:ro",
+    "/usr/share/omnia/agents:ro",
+];
+
+/// What a program needs from /etc to start and to name users: the loader's
+/// cache, the name-service switch, the time zone, and the alternatives that
+/// commands like awk resolve through.
+pub const SYSTEM_FILES: [&str; 9] = [
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/nsswitch.conf",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/localtime",
+    "/etc/alternatives",
+    "/etc/os-release",
+];
+
+/// And with the network: resolving names, and the certificates to check.
+pub const NETWORK_FILES: [&str; 6] = [
+    "/etc/resolv.conf",
+    "/etc/hosts",
+    "/etc/host.conf",
+    "/etc/gai.conf",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+];
 pub const MODEL_SOCKET: &str = "/run/omnia-modeld/model.sock";
 
 fn quote(word: &str) -> String {
@@ -106,19 +153,22 @@ pub fn render_service(manifest: &Manifest) -> String {
 
     let _ = writeln!(
         out,
-        "# --- filesystem: its state directory, and what it declared ---"
+        "# --- filesystem: it sees the system's programs, and nothing of anyone's ---"
     );
     let _ = writeln!(out, "ProtectSystem=strict");
-    let reads_homes = manifest
-        .reach
-        .read
-        .iter()
-        .any(|p| p.starts_with("/home") || p.starts_with("/root"));
-    let _ = writeln!(
-        out,
-        "ProtectHome={}",
-        if reads_homes { "read-only" } else { "yes" }
-    );
+    // /home, /root and /run/user, empty. What reach.read names under them is
+    // bound back below.
+    let _ = writeln!(out, "ProtectHome=tmpfs");
+    // Read-only is not unseen: under ProtectSystem alone an agent can read
+    // every world-readable file. So these trees start empty, and only what a
+    // program needs to start, its own files and what it declared come back.
+    let _ = writeln!(out, "TemporaryFileSystem={}", HIDDEN.join(" "));
+    let mut shown: Vec<String> = SYSTEM_FILES.iter().map(|p| format!("-{p}")).collect();
+    if manifest.reach.network {
+        shown.extend(NETWORK_FILES.iter().map(|p| format!("-{p}")));
+    }
+    let _ = writeln!(out, "BindReadOnlyPaths={}", shown.join(" "));
+    let _ = writeln!(out, "BindReadOnlyPaths={}", manifest.home());
     if !manifest.reach.read.is_empty() {
         // A dash: a path that is not there yet does not stop it starting.
         let paths: Vec<String> = manifest
@@ -127,8 +177,14 @@ pub fn render_service(manifest: &Manifest) -> String {
             .iter()
             .map(|p| format!("-{p}"))
             .collect();
-        let _ = writeln!(out, "ReadOnlyPaths={}", paths.join(" "));
+        let _ = writeln!(out, "BindReadOnlyPaths={}", paths.join(" "));
     }
+    // Its state directory needs nothing here, and must get nothing: systemd
+    // keeps a dynamic user's state under /var/lib/private and, finding /var
+    // empty, makes the link from /var/lib/omnia-agent/<name> to it inside the
+    // namespace itself (compile_symlinks in exec-invoke.c). A bind of our own
+    // on that path made it a mount point, the link could not be made, and the
+    // agent never started: 226/NAMESPACE, "File exists".
     let _ = writeln!(out, "PrivateTmp=yes");
     let _ = writeln!(out, "ProtectProc=invisible");
     let _ = writeln!(out, "ProcSubset=pid");
@@ -264,12 +320,37 @@ mod tests {
     }
 
     #[test]
-    fn reads_are_read_only_and_homes_stay_closed_unless_named() {
+    fn it_starts_from_an_empty_view_and_sees_only_what_it_needs() {
         let unit = render_service(&manifest("[reach]\nread = [\"/var/log/syslog\"]\n"));
-        assert!(unit.contains("ReadOnlyPaths=-/var/log/syslog"));
-        assert!(unit.contains("ProtectHome=yes"));
-        let unit = render_service(&manifest("[reach]\nread = [\"/home/ada/notes\"]\n"));
-        assert!(unit.contains("ProtectHome=read-only"));
+        assert!(unit.lines().any(|l| l == "ProtectHome=tmpfs"), "{unit}");
+        assert_eq!(unit.matches("ProtectHome=").count(), 1);
+        let hidden = unit
+            .lines()
+            .find_map(|l| l.strip_prefix("TemporaryFileSystem="))
+            .unwrap();
+        for tree in ["/etc:ro", "/var:ro", "/srv:ro", "/usr/lib/omnia/agents:ro"] {
+            assert!(
+                hidden.split(' ').any(|t| t == tree),
+                "{tree} is visible:\n{unit}"
+            );
+        }
+        // Back: the loader's cache, its own files, its state, what it declared.
+        assert!(unit.contains("-/etc/ld.so.cache"));
+        assert!(unit.contains("BindReadOnlyPaths=/usr/lib/omnia/agents/hello\n"));
+        assert!(
+            !unit.lines().any(|l| l.starts_with("BindPaths=")),
+            "systemd links the state directory itself; a bind there stops it starting"
+        );
+        assert!(unit.contains("StateDirectory=omnia-agent/hello"));
+        assert!(unit.contains("BindReadOnlyPaths=-/var/log/syslog"));
+        // Not back: name resolution and certificates, without the network.
+        assert!(!unit.contains("/etc/resolv.conf"));
+        assert!(
+            !unit.lines().any(|l| l.starts_with("ReadOnlyPaths=")),
+            "the old, visible-but-read-only way"
+        );
+        let unit = render_service(&manifest("[reach]\nnetwork = true\n"));
+        assert!(unit.contains("-/etc/resolv.conf") && unit.contains("-/etc/ssl"));
     }
 
     #[test]

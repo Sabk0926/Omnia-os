@@ -563,6 +563,33 @@ agent_runs_as_itself_under_the_guard() {
 	echo "uid $uid in $cgroup; it asked the model through its socket, as itself"
 }
 
+# Read-only is not unseen. From inside its own view the agent finds the
+# system's programs, its files and its state, and nothing of anyone's: the
+# host's /etc, its logs, the package database, homes and other agents' files
+# are not there to read.
+agent_sees_only_what_it_needs() {
+	pid=$(systemctl show -p MainPID --value "$HELLO_UNIT")
+	[ "${pid:-0}" -gt 0 ] || { echo "it is not running"; return 1; }
+	for hidden in /etc/hostname /etc/fstab /etc/omnia /var/log /var/lib/dpkg /var/lib/omnia \
+		/usr/share/omnia/agents/hello; do
+		if nsenter -t "$pid" -m -- test -e "$hidden"; then
+			echo "it can see $hidden"
+			return 1
+		fi
+	done
+	for empty in /home /root /srv /boot; do
+		listing=$(nsenter -t "$pid" -m -- ls -A "$empty" 2>/dev/null)
+		[ -z "$listing" ] || { echo "$empty holds: $listing"; return 1; }
+	done
+	agents=$(nsenter -t "$pid" -m -- ls -A /usr/lib/omnia/agents)
+	[ "$agents" = hello ] || { echo "/usr/lib/omnia/agents holds: $agents"; return 1; }
+	for shown in /etc/ld.so.cache /usr/bin/curl /var/lib/omnia-agent/hello/last.json \
+		/usr/lib/omnia/agents/hello/hello.sh /run/omnia-modeld/model.sock; do
+		nsenter -t "$pid" -m -- test -e "$shown" || { echo "it cannot see $shown"; return 1; }
+	done
+	echo "/etc holds $(nsenter -t "$pid" -m -- ls -A /etc | wc -l) entries; no logs, homes, dpkg or other agents"
+}
+
 agent_pauses_and_resumes() {
 	omni agent pause hello >/dev/null || return 1
 	state=$(systemctl show -p FreezerState --value "$HELLO_UNIT")
@@ -934,6 +961,7 @@ check shell_answers_a_question shell_answers_a_question
 check router_acts_and_undoes router_acts_and_undoes
 check agent_installs_like_a_package agent_installs_like_a_package
 check agent_runs_as_itself_under_the_guard agent_runs_as_itself_under_the_guard
+check agent_sees_only_what_it_needs agent_sees_only_what_it_needs
 check agent_pauses_and_resumes agent_pauses_and_resumes
 check agent_stop_is_taken_back_by_undo agent_stop_is_taken_back_by_undo
 check agent_removes_cleanly agent_removes_cleanly

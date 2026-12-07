@@ -145,6 +145,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `benchmark_runs` | `omni doctor --benchmark` completes every measurement through the unit, including a grammar-constrained plan, and can see the server's memory |
 | `agent_installs_like_a_package` | `omni agent install` builds the example agent into `omnia-agent-hello` and installs it with dpkg; it is listed, and stopped |
 | `agent_runs_as_itself_under_the_guard` | **started, it runs as a dynamic user in `/omnia.slice/omnia-agents.slice/`, asks the model through its socket, and the scheduler counts its tokens under its name** |
+| `agent_sees_only_what_it_needs` | **inside the running agent's own view, the host's `/etc` files, logs, package database, Omnia's state, homes and other agents' files are not there; the system's programs, its own files, its state and the model socket are** |
 | `agent_pauses_and_resumes` | `omni agent pause` freezes its cgroup and `resume` thaws it |
 | `agent_stop_is_taken_back_by_undo` | `omni agent stop` is recorded in the ledger, and `omni undo` starts it again |
 | `agent_removes_cleanly` | removed, its package, unit and process are gone; purged, so is its state |
