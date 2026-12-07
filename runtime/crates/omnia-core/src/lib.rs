@@ -8,6 +8,7 @@
 pub mod config;
 pub mod error;
 pub mod log;
+pub mod notify;
 pub mod paths;
 
 pub use config::Config;

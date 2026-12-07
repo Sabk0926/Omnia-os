@@ -87,6 +87,8 @@ pub enum Command {
     Actions,
     /// Score the router on its frozen set.
     EvalRouter,
+    /// What the daemon has seen.
+    Events,
     Help,
     Version,
 }
@@ -135,7 +137,8 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 21] = [
+const SUBCOMMANDS: [&str; 22] = [
+    "events",
     "ask",
     "why",
     "chat",
@@ -330,6 +333,7 @@ fn command_from(
             None => Err("act on what? omni actions lists them".into()),
         },
         "actions" => Ok(Command::Actions),
+        "events" => Ok(Command::Events),
         "mcp" => Ok(Command::Mcp),
         "changes" => Ok(Command::Changes {
             id: rest.first().cloned(),
@@ -424,6 +428,8 @@ USAGE
   omni fix <name>               work down the driver ladder for one device
   omni doctor                   re-run every test this machine relies on
   omni doctor --benchmark       how fast the local model is on this machine
+  omni events                   what the daemon has seen: failed units, full
+                                disks, memory pressure, heat, kernel events
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
   omni eval router              score the router (rules, then the model) on its

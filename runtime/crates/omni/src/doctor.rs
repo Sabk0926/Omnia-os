@@ -140,17 +140,77 @@ fn model(context: &Context, report: &mut Report) {
 
 fn kernel(report: &mut Report) {
     let device = std::path::Path::new("/dev/omnia");
-    report.section(
-        "kernel",
-        vec![(
-            "/dev/omnia".into(),
-            if device.exists() {
-                "present".into()
-            } else {
-                "absent — the event path is not wired up on this machine".into()
-            },
-        )],
-    );
+    let mut rows = vec![(
+        "/dev/omnia".into(),
+        if device.exists() {
+            "present".into()
+        } else {
+            "absent — the kernel module is not loaded".into()
+        },
+    )];
+    rows.extend(daemon_rows(
+        std::fs::read_to_string(paths::daemon_status())
+            .ok()
+            .as_deref(),
+        omnia_registry::now_epoch_seconds(),
+    ));
+    report.section("kernel", rows);
+}
+
+/// What omniad last wrote about itself. It rewrites the file every five
+/// seconds, so one much older than that is a daemon that has stopped.
+fn daemon_rows(status: Option<&str>, now: u64) -> Vec<(String, String)> {
+    let Some(status) = status.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+    else {
+        return vec![(
+            "omniad".into(),
+            "not running — nothing is watching the kernel or the machine".into(),
+        )];
+    };
+    let text = |key: &str| status[key].as_str().unwrap_or("?").to_string();
+    let updated = status["updated_at"].as_u64().unwrap_or(0);
+    let mut rows = Vec::new();
+    if now.saturating_sub(updated) > 30 {
+        rows.push((
+            "omniad".into(),
+            format!(
+                "STALE — its status was last written {}s ago; it has stopped or hung",
+                now.saturating_sub(updated)
+            ),
+        ));
+    } else {
+        rows.push((
+            "omniad".into(),
+            format!("{} — {}", text("mode"), text("reason")),
+        ));
+    }
+    if let Some(guard) = status["guard"]["state"].as_str() {
+        rows.push(("guard".into(), guard.to_string()));
+    }
+    rows.push((
+        "executor".into(),
+        if status["executor_claimed"].as_bool() == Some(true) {
+            "claimed by omniad, heartbeating".into()
+        } else {
+            "not claimed: nothing on this machine may act on its own".into()
+        },
+    ));
+    if let Some(dropped) = status["kernel"]["events_dropped"].as_u64() {
+        if dropped > 0 {
+            rows.push((
+                "event ring".into(),
+                format!("{dropped} events dropped: the reader fell behind"),
+            ));
+        }
+    }
+    rows.push((
+        "events".into(),
+        format!(
+            "{} recorded since it started (omni events)",
+            status["events_journaled"].as_u64().unwrap_or(0)
+        ),
+    ));
+    rows
 }
 
 /// The forge needs somewhere to stage a package. Finding out it cannot write
@@ -354,6 +414,24 @@ mod tests {
             column(cache),
             "values must line up:\n{text}"
         );
+    }
+
+    #[test]
+    fn the_daemon_is_reported_from_its_own_status_and_staleness_is_caught() {
+        let missing = daemon_rows(None, 100);
+        assert!(missing[0].1.starts_with("not running"));
+
+        let status = r#"{"mode":"observe","reason":"the guard is not loaded","updated_at":95,
+            "guard":{"state":"absent"},"executor_claimed":false,
+            "kernel":{"events_dropped":0},"events_journaled":4}"#;
+        let rows = daemon_rows(Some(status), 100);
+        assert_eq!(rows[0].1, "observe — the guard is not loaded");
+        assert_eq!(rows[1], ("guard".into(), "absent".into()));
+        assert!(rows[2].1.starts_with("not claimed"));
+        assert!(rows[3].1.starts_with("4 recorded"));
+
+        let stale = daemon_rows(Some(status), 1000);
+        assert!(stale[0].1.starts_with("STALE"), "{stale:?}");
     }
 
     #[test]

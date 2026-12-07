@@ -255,12 +255,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; all programs pass the verifier and attach on a booted image. The guard ships disabled: nothing fills its maps yet |
-| `runtime/` — Rust workspace, 15 crates | 12 implemented, 497 tests. The daemon, autonomy and learning crates are stubs |
-| `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
+| `runtime/` — Rust workspace, 15 crates | 13 implemented, 512 tests. `omniad` watches but does not act yet; the autonomy and learning crates are stubs |
+| `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 40-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 42-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -271,7 +271,9 @@ it checks that a terminal's shell picks up the `why` hook and explains a failure
 model, and runs the real model server through its sandboxed unit: ready only once the
 model has loaded, unprivileged, on loopback alone. A question typed into a terminal's shell
 is answered through that server, while a typo and a real command are left alone, and a
-typed "stop omnia-modeld" is shown, run on a yes, recorded and taken back by `omni undo`. See
+typed "stop omnia-modeld" is shown, run on a yes, recorded and taken back by `omni undo`.
+And `omniad` runs: a unit that fails reaches `omni events` through the kernel module's
+event ring, and the daemon observes rather than acts, because the guard is off. See
 [images/BUILDING.md](images/BUILDING.md).
 
 **The local model is one command away.** No weights ship in the image (3.3 GB would

@@ -108,6 +108,20 @@
 /packaging/omnia-modeld/omnia-modeld.service     @Sabk0926
 
 # ---------------------------------------------------------------------------
+# When the daemon may act on its own, and what a typed sentence may do.
+# ---------------------------------------------------------------------------
+#
+# The gate is the rule that omniad claims the executor role only while the
+# guard is enforcing; a gate that let a degraded or absent guard through would
+# pass every test written for whatever it was loosened for, and the machine
+# would be autonomous and unguarded with nothing to show it. The unit is the
+# daemon's sandbox. The action catalogue is everything a sentence at the
+# prompt can do to the machine, and the list of what it refuses to stop.
+/runtime/crates/omniad/src/gate.rs               @Sabk0926
+/packaging/omnia-daemon/omniad.service           @Sabk0926
+/runtime/crates/omni/src/actions.rs              @Sabk0926
+
+# ---------------------------------------------------------------------------
 # The gate that configuration cannot open.
 # ---------------------------------------------------------------------------
 #

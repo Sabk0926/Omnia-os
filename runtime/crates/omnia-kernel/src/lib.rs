@@ -10,16 +10,18 @@
 //! **Knowing what the kernel is telling us** — `/dev/omnia`, BPF ringbufs
 //! consumed by mmapping the map fd directly (no libbpf), and sysfs pollers for
 //! the level-triggered signals that do not need a BPF program. That half needs
-//! the module loaded and lands with the daemon.
+//! the module loaded: [`omnia_dev`] is the device client the daemon uses.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod device;
 pub mod modalias;
 pub mod modules;
+pub mod omnia_dev;
 pub mod uevent;
 
 pub use device::{enumerate, unclaimed, Device};
 pub use modalias::{Expectation, Modalias};
 pub use modules::{IdCandidate, Lookup, ModuleIndex};
+pub use omnia_dev::OmniaDevice;
 pub use uevent::{Action, Uevent};

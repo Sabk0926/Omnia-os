@@ -132,6 +132,44 @@ why_hook_records_a_failure() {
 
 MODEL_DROPIN=/etc/omnia/config.d/90-selftest-model.toml
 
+# The daemon is running, and observing rather than acting: the image's guard
+# ships disabled, so it must not have claimed the executor role, and the
+# kernel's own counter must agree.
+omniad_observes_without_a_guard() {
+	for _ in $(seq 30); do
+		systemctl is-active --quiet omniad.service && [ -s /run/omniad/status.json ] && break
+		sleep 1
+	done
+	systemctl is-active --quiet omniad.service ||
+		{ journalctl -u omniad.service --no-pager -n 20; return 1; }
+	status=$(omniad status) || return 1
+	printf '%s\n' "$status" | grep -q '"mode": "observe"' &&
+		printf '%s\n' "$status" | grep -q 'guard is not loaded' &&
+		printf '%s\n' "$status" | grep -q '"executor_claimed": false' &&
+		printf '%s\n' "$status" | grep -q '"executor_pid": 0' &&
+		printf '%s\n' "$status" | grep -q '"present": true' ||
+		{ printf '%s\n' "$status"; return 1; }
+	echo "running, observing: the guard is absent and nothing holds the executor claim"
+}
+
+# A unit failing reaches the event journal through the kernel: the daemon's
+# sensor posts it into the module's ring, and its reader writes it down.
+omniad_records_a_unit_failure() {
+	systemd-run --quiet --unit=omnia-selftest-fails --service-type=oneshot /bin/false \
+		>/dev/null 2>&1 || true
+	found=
+	for _ in $(seq 30); do
+		if omni events --json | grep -q '"payload":"omnia-selftest-fails.service"[^}]*"via":"kernel"\|"via":"kernel"[^}]*"payload":"omnia-selftest-fails.service"'; then
+			found=1
+			break
+		fi
+		sleep 1
+	done
+	systemctl reset-failed omnia-selftest-fails.service 2>/dev/null || true
+	[ -n "$found" ] || { omni events | head -20; echo "the failure never reached the journal"; return 1; }
+	echo "a failed unit went sensor -> kernel ring -> journal -> omni events"
+}
+
 modeld_skipped_without_a_model() {
 	rc=0
 	omnia-modeld check >/dev/null 2>&1 || rc=$?
@@ -595,6 +633,8 @@ check doctor_offline doctor_offline
 check eval_floor_holds eval_floor_holds
 check why_explains_without_a_model why_explains_without_a_model
 check why_hook_records_a_failure why_hook_records_a_failure
+check omniad_observes_without_a_guard omniad_observes_without_a_guard
+check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence
 prepare_model

@@ -154,7 +154,7 @@ Without a model, a question still shows what the machine looked at.
 `omni ask` now plans with the model instead of the stub. Ask for the backup again and it
 says the machine already has one, rather than building a second.
 
-The second boot entry runs the same 40-check self-test that CI runs, and prints
+The second boot entry runs the same 42-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
@@ -182,7 +182,7 @@ sudo packaging/build-debs.sh          # writes packaging/out/*.deb
 ```bash
 cd packaging/out
 sudo apt install ./omnia_*.deb ./omnia-cli_*.deb ./omnia-llama_*.deb \
-    ./omnia-modeld_*.deb ./omnia-kmod-dkms_*.deb ./omnia-bpf_*.deb
+    ./omnia-modeld_*.deb ./omnia-daemon_*.deb ./omnia-kmod-dkms_*.deb ./omnia-bpf_*.deb
 ```
 
 `omnia-kmod-dkms` builds the kernel module for your running kernel, so that kernel's
@@ -204,7 +204,7 @@ everything `omni ask` builds stay where they are after a reboot.
 **Remove it:**
 
 ```bash
-sudo apt remove omnia omnia-cli omnia-llama omnia-modeld omnia-kmod-dkms omnia-bpf
+sudo apt remove omnia omnia-cli omnia-llama omnia-modeld omnia-daemon omnia-kmod-dkms omnia-bpf
 ```
 
 `remove` keeps the downloaded model in `/var/lib/omnia/models`, so reinstalling doesn't

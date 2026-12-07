@@ -31,6 +31,7 @@ mod context;
 mod devices;
 mod doctor;
 mod eval;
+mod events;
 mod list;
 mod mcp;
 mod render;
@@ -94,6 +95,7 @@ fn run() -> i32 {
         )),
         Command::Actions => Some(actions::list(invocation.json)),
         Command::EvalRouter => Some(router::eval::run(invocation.json)),
+        Command::Events => Some(events::run(invocation.json)),
         _ => None,
     };
     if let Some(result) = early {
@@ -146,7 +148,8 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         | Command::Intent { .. }
         | Command::Act { .. }
         | Command::Actions
-        | Command::EvalRouter => {
+        | Command::EvalRouter
+        | Command::Events => {
             unreachable!("handled before dispatch")
         }
     }

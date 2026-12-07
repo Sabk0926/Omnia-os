@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 use omnia_http::{Client, HttpError};
 
-use crate::notify;
 use crate::plan::Plan;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -71,7 +70,7 @@ pub fn run(plan: &Plan) -> i32 {
 
     loop {
         if STOP.load(Ordering::SeqCst) {
-            notify::send("STOPPING=1");
+            omnia_core::notify::send("STOPPING=1");
             return stop(&mut child);
         }
 
@@ -103,7 +102,7 @@ pub fn run(plan: &Plan) -> i32 {
                     "{status}; loaded in {:.1}s",
                     started.elapsed().as_secs_f32()
                 );
-                notify::send(&format!("READY=1\nSTATUS={status}"));
+                omnia_core::notify::send(&format!("READY=1\nSTATUS={status}"));
             }
         } else if last_check.elapsed() >= HEALTH_EVERY {
             last_check = Instant::now();
