@@ -226,8 +226,11 @@ pub fn inspect(
             "A userspace driver gets {} (its path is in $OMNIA_DEVICE) and nothing else in \
              /dev, and the port's group is its alone while it is installed. Set the line up \
              with termios first (for example: stty -F \"$OMNIA_DEVICE\" raw -echo clocal \
-             9600), then read and write. It runs as its own unprivileged user with no \
-             network; it can write only $STATE_DIRECTORY. Its test runs the same way, against \
+             9600), then read and write. A driver is started as a session leader, so the \
+             port becomes its controlling terminal unless it is opened with O_NOCTTY; a \
+             process that reads it from another process group is then stopped by SIGTTIN \
+             (from a shell, use timeout --foreground, not timeout). It runs as its own \
+             unprivileged user with no network; it can write only $STATE_DIRECTORY. Its test runs the same way, against \
              the port, when a person approves it.",
             port.node().display()
         ));
@@ -949,10 +952,8 @@ pub(crate) mod tests {
         assert_eq!(ports[2]["usb_adapter"]["vendor"], "0403");
 
         let shown = inspect(&root, &index("", "ports2"), "ttyS1").unwrap();
-        assert!(shown["how_a_driver_reaches_it"]
-            .as_str()
-            .unwrap()
-            .contains("stty"));
+        let how = shown["how_a_driver_reaches_it"].as_str().unwrap();
+        assert!(how.contains("stty") && how.contains("O_NOCTTY"), "{how}");
 
         let err = proposal(&root, &args_for("ttyS0")).unwrap_err();
         assert!(err.contains("console"), "{err}");
