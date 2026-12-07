@@ -22,13 +22,15 @@ use crate::manifest::Manifest;
 
 pub const SLICE: &str = "omnia-agents.slice";
 
-/// Trees an agent sees empty: where people, services and other agents keep
-/// what is theirs.
-pub const HIDDEN: [&str; 11] = [
+/// Trees an agent sees empty: where services and other agents keep what is
+/// theirs. The homes are emptied by `ProtectHome=tmpfs` instead: a dynamic
+/// user is given `ProtectHome=read-only` unless the unit says otherwise, and
+/// systemd ranks a read-only mount above a tmpfs at the same path, so an
+/// empty /home listed here lost to the real one and the agent saw every home
+/// on the machine.
+pub const HIDDEN: [&str; 9] = [
     "/etc:ro",
     "/var:ro",
-    "/home:ro",
-    "/root:ro",
     "/srv:ro",
     "/opt:ro",
     "/mnt:ro",
@@ -154,6 +156,9 @@ pub fn render_service(manifest: &Manifest) -> String {
         "# --- filesystem: it sees the system's programs, and nothing of anyone's ---"
     );
     let _ = writeln!(out, "ProtectSystem=strict");
+    // /home, /root and /run/user, empty. What reach.read names under them is
+    // bound back below.
+    let _ = writeln!(out, "ProtectHome=tmpfs");
     // Read-only is not unseen: under ProtectSystem alone an agent can read
     // every world-readable file. So these trees start empty, and only what a
     // program needs to start, its own files and what it declared come back.
@@ -317,17 +322,13 @@ mod tests {
     #[test]
     fn it_starts_from_an_empty_view_and_sees_only_what_it_needs() {
         let unit = render_service(&manifest("[reach]\nread = [\"/var/log/syslog\"]\n"));
+        assert!(unit.lines().any(|l| l == "ProtectHome=tmpfs"), "{unit}");
+        assert_eq!(unit.matches("ProtectHome=").count(), 1);
         let hidden = unit
             .lines()
             .find_map(|l| l.strip_prefix("TemporaryFileSystem="))
             .unwrap();
-        for tree in [
-            "/etc:ro",
-            "/var:ro",
-            "/home:ro",
-            "/root:ro",
-            "/usr/lib/omnia/agents:ro",
-        ] {
+        for tree in ["/etc:ro", "/var:ro", "/srv:ro", "/usr/lib/omnia/agents:ro"] {
             assert!(
                 hidden.split(' ').any(|t| t == tree),
                 "{tree} is visible:\n{unit}"
