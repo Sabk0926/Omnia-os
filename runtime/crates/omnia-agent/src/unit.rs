@@ -174,13 +174,12 @@ pub fn render_service(manifest: &Manifest) -> String {
             .collect();
         let _ = writeln!(out, "BindReadOnlyPaths={}", paths.join(" "));
     }
-    // Its state directory, where $STATE_DIRECTORY says. systemd keeps a
-    // dynamic user's state under /var/lib/private and links to it from here,
-    // a link the empty /var above does not have.
-    let _ = writeln!(
-        out,
-        "BindPaths=/var/lib/private/omnia-agent/{name}:/var/lib/omnia-agent/{name}"
-    );
+    // Its state directory needs nothing here, and must get nothing: systemd
+    // keeps a dynamic user's state under /var/lib/private and, finding /var
+    // empty, makes the link from /var/lib/omnia-agent/<name> to it inside the
+    // namespace itself (compile_symlinks in exec-invoke.c). A bind of our own
+    // on that path made it a mount point, the link could not be made, and the
+    // agent never started: 226/NAMESPACE, "File exists".
     let _ = writeln!(out, "PrivateTmp=yes");
     let _ = writeln!(out, "ProtectProc=invisible");
     let _ = writeln!(out, "ProcSubset=pid");
@@ -337,8 +336,11 @@ mod tests {
         // Back: the loader's cache, its own files, its state, what it declared.
         assert!(unit.contains("-/etc/ld.so.cache"));
         assert!(unit.contains("BindReadOnlyPaths=/usr/lib/omnia/agents/hello\n"));
-        assert!(unit
-            .contains("BindPaths=/var/lib/private/omnia-agent/hello:/var/lib/omnia-agent/hello"));
+        assert!(
+            !unit.lines().any(|l| l.starts_with("BindPaths=")),
+            "systemd links the state directory itself; a bind there stops it starting"
+        );
+        assert!(unit.contains("StateDirectory=omnia-agent/hello"));
         assert!(unit.contains("BindReadOnlyPaths=-/var/log/syslog"));
         // Not back: name resolution and certificates, without the network.
         assert!(!unit.contains("/etc/resolv.conf"));
