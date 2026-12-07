@@ -327,6 +327,16 @@ modeld_serves_through_its_unit() {
 
 # Read from /proc: the image is minbase, which has no ps.
 uid_of() { awk '/^Uid:/ {print $2}' "/proc/$1/status"; }
+# A unit's main process once it runs as its own user: systemd sets up the
+# sandbox as root first, so a unit that has just started is still root.
+running_pid() {
+	for _ in $(seq 20); do
+		pid=$(systemctl show -p MainPID --value "$1")
+		[ "${pid:-0}" -gt 0 ] && [ "$(uid_of "$pid" 2>/dev/null || echo 0)" != 0 ] && break
+		sleep 0.5
+	done
+	echo "$pid"
+}
 
 modeld_runs_unprivileged() {
 	pid=$(systemctl show -p MainPID --value omnia-modeld.service)
@@ -1084,7 +1094,7 @@ driver_has_its_device_and_nothing_else() {
 	instance=$(printf '%s' "$node" | sed 's|^/||; s|/|-|g')
 	unit="omnia-driver-usb-08e6-4433@$instance.service"
 	systemctl is-active --quiet "$unit" || { journalctl -u "$unit" --no-pager -n 10; return 1; }
-	pid=$(systemctl show -p MainPID --value "$unit")
+	pid=$(running_pid "$unit")
 	uid=$(uid_of "$pid")
 	cgroup=$(systemctl show -p ControlGroup --value "$unit")
 	[ "${uid:-0}" -ge 61184 ] && [ "$uid" -le 65519 ] &&
@@ -1146,11 +1156,13 @@ PORT_CHANGE_FILE=/run/omnia-selftest.port-change
 PORT_DEVICE_PID=/run/omnia-selftest.port-device
 port_change() { cat "$PORT_CHANGE_FILE" 2>/dev/null; }
 
-# The device on the far end of the wire.
+# The device on the far end of the wire. Started outside any check, and with
+# nothing of the self-test's open: check reads a check's output to its end,
+# and a device holding that pipe would keep it from ending.
 start_the_device() {
 	stty -F "$PORT_PEER" raw -echo clocal || return 1
 	sh -c 'while IFS= read -r line; do printf "ok %s\n" "$line"; done' \
-		<"$PORT_PEER" >"$PORT_PEER" &
+		<"$PORT_PEER" >"$PORT_PEER" 2>/dev/null &
 	echo $! > "$PORT_DEVICE_PID"
 }
 stop_the_device() {
@@ -1171,7 +1183,7 @@ port_session() {
 }
 
 agent_writes_a_port_driver() {
-	start_the_device || { echo "could not set up $PORT_PEER"; return 1; }
+	[ -s "$PORT_DEVICE_PID" ] || { echo "there is no device on $PORT_PEER"; return 1; }
 	out=$(port_session) || { printf '%s\n' "$out" | tail -4; return 1; }
 	printf '%s' "$out" | grep -q '"uart":"16550A"' ||
 		{ echo "list_devices did not show the ports' UARTs"; printf '%s\n' "$out" | tail -4; return 1; }
@@ -1202,7 +1214,7 @@ person_approves_the_port_driver() {
 port_driver_has_its_port_and_nothing_else() {
 	node=/dev/$PORT
 	systemctl is-active --quiet "$PORT_UNIT" || { journalctl -u "$PORT_UNIT" --no-pager -n 10; return 1; }
-	pid=$(systemctl show -p MainPID --value "$PORT_UNIT")
+	pid=$(running_pid "$PORT_UNIT")
 	uid=$(uid_of "$pid")
 	cgroup=$(systemctl show -p ControlGroup --value "$PORT_UNIT")
 	[ "${uid:-0}" -ge 61184 ] && [ "$uid" -le 65519 ] &&
@@ -1238,6 +1250,7 @@ undo_gives_the_port_back() {
 	echo "removed; the driver is stopped and /dev/$PORT is dialout's again"
 }
 
+start_the_device >/dev/null 2>&1 || rm -f "$PORT_DEVICE_PID"
 check agent_writes_a_port_driver agent_writes_a_port_driver
 check person_approves_the_port_driver person_approves_the_port_driver
 check port_driver_has_its_port_and_nothing_else port_driver_has_its_port_and_nothing_else
