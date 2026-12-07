@@ -522,6 +522,87 @@ router_acts_and_undoes() {
 	echo "offered, run on a yes, recorded as $id, taken back"
 }
 
+# --- agents, as applications ----------------------------------------------
+#
+# The example agent, through its whole life: installed as a package, run as
+# its own dynamic user in the guard's slice, asking the model through its
+# socket, paused, stopped and started again by omni undo, and removed.
+
+HELLO=/usr/share/omnia/examples/agents/hello
+HELLO_UNIT=omnia-agent-hello.service
+
+agent_installs_like_a_package() {
+	out=$(omni agent install "$HELLO" 2>&1) || { printf '%s\n' "$out"; return 1; }
+	dpkg -s omnia-agent-hello 2>/dev/null | grep -q '^Status: install ok installed' ||
+		{ printf '%s\n' "$out"; return 1; }
+	[ -f "/usr/lib/systemd/system/$HELLO_UNIT" ] || { echo "no unit"; return 1; }
+	if systemctl is-active --quiet "$HELLO_UNIT"; then
+		echo "it started on install"
+		return 1
+	fi
+	omni agent list | grep -q '^  hello .* stopped' || { omni agent list; return 1; }
+	echo "omnia-agent-hello $(dpkg-query -W -f '${Version}' omnia-agent-hello) installed, stopped"
+}
+
+agent_runs_as_itself_under_the_guard() {
+	out=$(omni agent start hello 2>&1) || { printf '%s\n' "$out"; return 1; }
+	answer=/var/lib/omnia-agent/hello/last.json
+	for _ in $(seq 40); do
+		[ -s "$answer" ] && break
+		sleep 1
+	done
+	grep -q '"content"' "$answer" 2>/dev/null ||
+		{ journalctl -u "$HELLO_UNIT" --no-pager -n 20; return 1; }
+	pid=$(systemctl show -p MainPID --value "$HELLO_UNIT")
+	uid=$(uid_of "$pid")
+	cgroup=$(systemctl show -p ControlGroup --value "$HELLO_UNIT")
+	[ "${uid:-0}" -ge 61184 ] && [ "$uid" -le 65519 ] &&
+		[ "$cgroup" = "/omnia.slice/omnia-agents.slice/$HELLO_UNIT" ] ||
+		{ echo "uid '$uid', cgroup '$cgroup'"; return 1; }
+	omnia-modeld queue | grep -q '"hello"' || { omnia-modeld queue; return 1; }
+	echo "uid $uid in $cgroup; it asked the model through its socket, as itself"
+}
+
+agent_pauses_and_resumes() {
+	omni agent pause hello >/dev/null || return 1
+	state=$(systemctl show -p FreezerState --value "$HELLO_UNIT")
+	[ "$state" = frozen ] || { echo "FreezerState=$state after pause"; return 1; }
+	omni agent list | grep -q '^  hello .* paused' || { omni agent list; return 1; }
+	omni agent resume hello >/dev/null || return 1
+	state=$(systemctl show -p FreezerState --value "$HELLO_UNIT")
+	[ "$state" = running ] || { echo "FreezerState=$state after resume"; return 1; }
+	echo "frozen, then thawed"
+}
+
+agent_stop_is_taken_back_by_undo() {
+	out=$(omni agent stop hello --json) || { printf '%s\n' "$out"; return 1; }
+	id=$(printf '%s' "$out" | grep -o '"change":"[^"]*"' | cut -d'"' -f4)
+	if systemctl is-active --quiet "$HELLO_UNIT"; then
+		echo "still running after stop"
+		return 1
+	fi
+	omni undo "$id" >/dev/null || { echo "omni undo $id failed"; return 1; }
+	systemctl is-active --quiet "$HELLO_UNIT" || { echo "omni undo $id did not start it"; return 1; }
+	echo "stopped, and omni undo $id started it again"
+}
+
+agent_removes_cleanly() {
+	omni agent remove hello >/dev/null 2>&1 || return 1
+	if dpkg -s omnia-agent-hello 2>/dev/null | grep -q '^Status: install ok installed'; then
+		echo "still installed"
+		return 1
+	fi
+	[ ! -e "/usr/lib/systemd/system/$HELLO_UNIT" ] || { echo "its unit is still there"; return 1; }
+	if systemctl is-active --quiet "$HELLO_UNIT"; then
+		echo "still running"
+		return 1
+	fi
+	dpkg --purge omnia-agent-hello >/dev/null 2>&1
+	[ ! -e /var/lib/private/omnia-agent/hello ] || { echo "purge left its state"; return 1; }
+	echo "removed and purged; the ledger has: $(omni actions --json |
+		grep -o '"action":"agent-[a-z]*"' | cut -d'"' -f4 | sort -u | tr '\n' ' ')"
+}
+
 modeld_stops_cleanly() {
 	systemctl stop omnia-modeld.service
 	rm -f "$MODEL_DROPIN"
@@ -851,6 +932,11 @@ check benchmark_runs benchmark_runs
 check chat_streams_from_the_local_model chat_streams_from_the_local_model
 check shell_answers_a_question shell_answers_a_question
 check router_acts_and_undoes router_acts_and_undoes
+check agent_installs_like_a_package agent_installs_like_a_package
+check agent_runs_as_itself_under_the_guard agent_runs_as_itself_under_the_guard
+check agent_pauses_and_resumes agent_pauses_and_resumes
+check agent_stop_is_taken_back_by_undo agent_stop_is_taken_back_by_undo
+check agent_removes_cleanly agent_removes_cleanly
 check modeld_stops_cleanly modeld_stops_cleanly
 
 prepare_source

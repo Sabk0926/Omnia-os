@@ -22,6 +22,7 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 mod actions;
+mod agents;
 mod args;
 mod ask;
 mod bench;
@@ -123,6 +124,7 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
 
     match invocation.command {
         Command::Inbox => list::inbox(&context, json),
+        Command::Agent(ref command) => agents::run(command, &context, json),
         Command::Capabilities => list::capabilities(&context, json),
         Command::Show { ref name } => list::show(name, &context, json),
         Command::Parts => list::parts(&context, json),

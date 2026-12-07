@@ -14,6 +14,11 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod manifest;
+pub mod unit;
+
+pub use manifest::Manifest;
+
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -82,6 +87,7 @@ impl ModelBudget {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ModelSection {
     tokens_per_day: Option<u64>,
     max_tokens_per_request: Option<u32>,

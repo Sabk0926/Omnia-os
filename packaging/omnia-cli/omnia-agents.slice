@@ -1,0 +1,15 @@
+# Where agents run: below omnia.slice, so the guard's never-list binds every
+# agent as it binds omniad, and together they take a small share of the
+# machine next to people's work. Each agent's own limits are in its unit.
+[Unit]
+Description=Omnia agents, under the guard
+Documentation=man:omni(1)
+Before=slices.target
+
+[Slice]
+# A fifth of the CPU weight of a person's session or a system service: when
+# the machine is busy, agents wait.
+CPUWeight=20
+IOWeight=20
+# All agents together never take more than half the memory.
+MemoryMax=50%

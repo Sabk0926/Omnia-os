@@ -8,7 +8,7 @@
 
 pub mod eval;
 pub mod ladder;
-mod package;
+pub mod package;
 mod planner;
 mod prove;
 
@@ -396,6 +396,8 @@ impl Forge<'_> {
             description: unit.description.clone(),
             files,
             executable: Vec::new(),
+            copies: Vec::new(),
+            extended: None,
             directories,
             scripts,
         }

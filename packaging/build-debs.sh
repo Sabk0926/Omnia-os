@@ -181,6 +181,13 @@ gzip -9n < "$HERE/omnia-cli/omni.1" > "$root/usr/share/man/man1/omni.1.gz"
 # The shell hook behind `why`: one dim line after a failed command, and a
 # record of what failed. Login shells get it from profile.d; the image also
 # sources it from /etc/bash.bashrc, which terminals' non-login shells read.
+# Where agents run (omni agent), and one to start from.
+install -D -m 0644 "$HERE/omnia-cli/omnia-agents.slice" \
+	"$root/usr/lib/systemd/system/omnia-agents.slice"
+install -D -m 0644 "$DISTRO/examples/agents/hello/agent.toml" \
+	"$root/usr/share/omnia/examples/agents/hello/agent.toml"
+install -D -m 0755 "$DISTRO/examples/agents/hello/hello.sh" \
+	"$root/usr/share/omnia/examples/agents/hello/hello.sh"
 install -D -m 0644 "$HERE/omnia-cli/shell/omnia.bash" "$root/usr/share/omnia/shell/omnia.bash"
 install -D -m 0644 "$HERE/omnia-cli/shell/omnia.zsh" "$root/usr/share/omnia/shell/omnia.zsh"
 install -D -m 0644 "$HERE/omnia-cli/shell/profile.sh" "$root/etc/profile.d/omnia.sh"

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+omnia-agent.workspace = true
 omnia-audit.workspace = true
 omnia-core.workspace = true
 omnia-forge.workspace = true
@@ -13,6 +14,7 @@ omnia-kernel.workspace = true
 omnia-model.workspace = true
 omnia-parts.workspace = true
 omnia-registry.workspace = true
+omnia-sandbox.workspace = true
 regex-lite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

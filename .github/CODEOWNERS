@@ -122,6 +122,10 @@
 # written for the feature it was opened for, and an agent then runs unmetered.
 /runtime/crates/omnia-modeld/src/front.rs        @Sabk0926
 /runtime/crates/omnia-agent/                     @Sabk0926
+# An agent's unit is rendered here, and what it may read is checked here. A
+# relaxed directive or a missed path runs every agent with more than it asked.
+/runtime/crates/omni/src/agents.rs               @Sabk0926
+/packaging/omnia-cli/omnia-agents.slice          @Sabk0926
 
 # ---------------------------------------------------------------------------
 # When the daemon may act on its own, and what a typed sentence may do.
