@@ -14,7 +14,9 @@ use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
-use omnia_abi::ioctl::{IOC_ABI, IOC_CLAIM, IOC_EMIT, IOC_GUARD, IOC_HEARTBEAT, IOC_STATS};
+use omnia_abi::ioctl::{
+    IOC_ABI, IOC_CLAIM, IOC_EMIT, IOC_GUARD, IOC_HEARTBEAT, IOC_SET_GUARD, IOC_STATS,
+};
 use omnia_abi::{abi_compatible, Event, GuardStatus, RawEvent, Stats, ABI_VERSION, EVENT_SIZE};
 
 /// Records read at once. The ring holds 1024; a burst is drained in a few
@@ -81,6 +83,16 @@ impl OmniaDevice {
         // is exactly that long.
         self.ioctl(IOC_GUARD, buffer.as_mut_ptr().cast())?;
         GuardStatus::from_bytes(&buffer).ok_or_else(|| short("guard status"))
+    }
+
+    /// Report what the guard loader established. The module accepts this
+    /// once per boot and never after an executor has claimed, so EPERM here
+    /// means someone reported first.
+    pub fn set_guard(&self, status: &GuardStatus) -> io::Result<()> {
+        let mut bytes = status.to_bytes();
+        // SAFETY: IOC_SET_GUARD encodes size_of::<GuardStatus>(), and
+        // `bytes` is exactly that long; the kernel only reads from it.
+        self.ioctl(IOC_SET_GUARD, bytes.as_mut_ptr().cast())
     }
 
     /// Become the one executor. The kernel refuses a second one with EBUSY,

@@ -10,7 +10,7 @@
 #   omnia-modeld       the model server that runs it, and its systemd unit
 #   omnia-daemon       omniad, which watches the kernel and the machine
 #   omnia-kmod-dkms    the kernel module as DKMS source, rebuilt per kernel
-#   omnia-bpf          the CO-RE BPF objects and the guard loader (guard disabled)
+#   omnia-bpf          the CO-RE BPF objects, the guard's loader and map populator
 #   omnia-selftest     the boot self-test, gated on the kernel command line
 #   omnia              metapackage: cli + modeld + daemon + kmod + bpf
 #
@@ -169,8 +169,8 @@ finish() {
 
 # --- omnia-cli -------------------------------------------------------------
 
-log "compiling omni, omnia-modeld and omniad (release)"
-(cd "$DISTRO/runtime" && cargo build --release --locked -p omni -p omnia-modeld -p omniad) >&2
+log "compiling omni, omnia-modeld, omniad and omnia-guard-populate (release)"
+(cd "$DISTRO/runtime" && cargo build --release --locked -p omni -p omnia-modeld -p omniad -p omnia-guard) >&2
 
 root=$WORK/omnia-cli
 install -D -m 0755 "$DISTRO/runtime/target/release/omni" "$root/usr/bin/omni"
@@ -421,9 +421,28 @@ install -d "$root/usr/share/lintian/overrides"
 printf 'omnia-bpf: binary-from-other-architecture [usr/lib/omnia/bpf/%s]\n' \
 	omnia_guard.bpf.o omnia_probes.bpf.o > "$root/usr/share/lintian/overrides/omnia-bpf"
 install -D -m 0755 "$DISTRO/kernel/bpf/omnia-guard-load.sh" "$root/usr/lib/omnia/omnia-guard-load"
+install -D -m 0755 "$DISTRO/runtime/target/release/omnia-guard-populate" \
+	"$root/usr/lib/omnia/omnia-guard-populate"
 install -D -m 0644 "$HERE/omnia-bpf/omnia-guard.service" \
 	"$root/usr/lib/systemd/system/omnia-guard.service"
+install -D -m 0644 "$HERE/omnia-bpf/omnia.slice" "$root/usr/lib/systemd/system/omnia.slice"
+mkdir -p "$root/usr/share/man/man8"
+gzip -9n < "$HERE/omnia-bpf/omnia-guard-populate.8" > "$root/usr/share/man/man8/omnia-guard-populate.8.gz"
 copyright omnia-bpf GPL-2.0 "$root"
+# The BPF objects are GPL-2.0, as the kernel requires of anything calling its
+# GPL-only helpers. The populator is built from the Rust workspace, which is
+# GPL-3.0+.
+cat >> "$root/usr/share/doc/omnia-bpf/copyright" <<'EOF'
+
+Files: runtime/*
+Copyright: 2026 Sabk0926
+License: GPL-3.0+
+ On Debian and Ubuntu systems, the full text of this licence is in
+ /usr/share/common-licenses/GPL-3.
+EOF
+
+depends=$(shlib_depends "$root" "$root/usr/lib/omnia/omnia-guard-populate")
+[ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for omnia-guard-populate"
 
 # Architecture-specific even though BPF is its own instruction set: the objects
 # are compiled with __TARGET_ARCH_<arch>, which fixes how they read registers
@@ -432,8 +451,8 @@ finish omnia-bpf "$root" "Package: omnia-bpf
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
-Depends: linux-tools-common
-Recommends: linux-tools-generic
+Depends: linux-tools-common, $depends
+Recommends: linux-tools-generic, omnia-kmod-dkms (= $VERSION)
 Section: admin
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os
@@ -442,9 +461,12 @@ Description: Omnia BPF telemetry probes and self-preservation floor
  Omnia executor from damaging the system it is meant to maintain. The guard
  needs 'bpf' in the kernel's LSM list (lsm=...,bpf on the command line).
  .
- omnia-guard.service ships disabled. It guards the executor daemon, which is
- not packaged yet, and it refuses to attach until its map populator exists,
- because a guard with empty maps would enforce nothing."
+ omnia-guard.service runs at boot, before omniad. It attaches the guard to
+ omnia.slice, fills its maps from this machine (boot disk, sudoers, sshd,
+ PAM, authorized_keys, the change ledger, the guard's own pins), and reports
+ to the kernel module whether it is enforcing. omniad acts on its own only
+ when it is. Without the BPF LSM it reports the guard absent, and the
+ system observes without acting."
 
 # --- omnia-selftest --------------------------------------------------------
 

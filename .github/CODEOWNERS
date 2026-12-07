@@ -59,6 +59,14 @@
 /runtime/crates/omnia-sandbox/src/unit.rs        @Sabk0926
 /kernel/bpf/omnia_guard.bpf.c                    @Sabk0926
 
+# What the guard protects is not in its programs but in its maps, and these
+# fill them. A path dropped from the plan, a device not widened to its disk, or
+# a report of Active sent with a hook missing would each leave the programs
+# attached, matching nothing, while the daemon acts as though they held.
+/runtime/crates/omnia-guard/                     @Sabk0926
+/kernel/bpf/omnia-guard-load.sh                  @Sabk0926
+/packaging/omnia-bpf/                            @Sabk0926
+
 # ---------------------------------------------------------------------------
 # The parts library.
 # ---------------------------------------------------------------------------

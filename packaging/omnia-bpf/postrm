@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+# A loaded guard stays loaded until the next boot: removing its files does not
+# detach programs that are already attached, and detaching them under a
+# running executor is exactly what the guard exists to refuse.
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi
+
+if [ "$1" = "purge" ]; then
+	deb-systemd-helper purge omnia-guard.service >/dev/null || true
+fi

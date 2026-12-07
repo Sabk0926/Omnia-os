@@ -6,11 +6,15 @@
 [Unit]
 Description=Omnia daemon: watches the kernel and the machine
 Documentation=man:omniad(8)
-# The module is loaded by systemd-modules-load, and the guard, when enabled,
-# must be in place before the daemon decides whether it may act.
+# The module is loaded by systemd-modules-load, and the guard must be in
+# place -- or have reported that it cannot be -- before the daemon decides
+# whether it may act.
 After=systemd-modules-load.service omnia-guard.service
 
 [Service]
+# The guard's slice: this process and everything it starts are refused the
+# never-list (omnia-guard-populate(8)).
+Slice=omnia.slice
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/sbin/omniad

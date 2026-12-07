@@ -15,6 +15,7 @@ members = [
     "crates/omnia-learn",
     "crates/omni",
     "crates/omniad",
+    "crates/omnia-guard",
     "crates/omnia-modeld",
 ]
 

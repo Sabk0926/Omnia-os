@@ -22,7 +22,22 @@
  *   3. Detaching or deleting the guard's own programs, links and maps
  *   4. Unmounting the root filesystem
  *   5. Touching the paths that keep a human able to get back in
- *      (sshd host keys, authorized_keys, sudoers, the console device)
+ *      (sshd configuration and host keys, authorized_keys, sudoers, PAM)
+ *
+ * Who is guarded, what is protected and which devices are the boot disk are
+ * all data, written into the maps below by omnia-guard-populate at boot. The
+ * programs only match. A protected inode can be:
+ *
+ *   - unwritable, or append-only (the change ledger);
+ *   - undeletable: no unlink, rmdir, rename away or rename over;
+ *   - a sealed directory (`recurse`): nothing in it may be removed, and
+ *     nothing new may appear in it -- no create, mkdir, mknod, symlink, hard
+ *     link or rename into it. Protecting sudoers is worth nothing if a new
+ *     file can be dropped into /etc/sudoers.d.
+ *
+ * and a protected inode's size, mode, owner and attribute flags are not
+ * changed: truncate(2) never opens the file, and chmod 0666 on
+ * authorized_keys locks a person out as surely as rewriting it.
  *
  * Everything else is the userspace budget/undo layer's problem.
  *
@@ -47,13 +62,21 @@ char LICENSE[] SEC("license") = "GPL";
 #define OMNIA_O_WRONLY	00000001
 #define OMNIA_O_RDWR	00000002
 #define OMNIA_O_TRUNC	00001000
+#define OMNIA_O_APPEND	00002000
+
+/* Attribute-flag ioctls: FS_IOC_SETFLAGS (native and 32-bit width) and
+ * FS_IOC_FSSETXATTR. The ledger is made append-only (chattr +a) at boot. */
+#define OMNIA_FS_IOC_SETFLAGS		0x40086602
+#define OMNIA_FS_IOC32_SETFLAGS		0x40046602
+#define OMNIA_FS_IOC_FSSETXATTR		0x401c5820
 
 #define S_IFMT_MASK	0170000
 #define S_IFBLK_VAL	0060000
 
-/* Cgroups subject to the floor. Populated by the loader with the cgroup ids of
- * omniad.service and anything it spawns (the service's own cgroup covers the
- * subtree, because cgroup ids of descendants are checked via ancestor walk). */
+/* Cgroups subject to the floor: omnia.slice, where omniad and everything it
+ * starts run. One entry covers the subtree, because the ancestors of the
+ * current cgroup are checked too. Written last by omnia-guard-populate, after
+ * every rule is in place, so the guard switches on whole. */
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 16);
@@ -190,11 +213,15 @@ int BPF_PROG(omnia_file_open, struct file *file)
 			return deny(OMNIA_RULE_BOOT_DEVICE, rdev, ino, NULL);
 	}
 
-	/* Rule 5: protected files (sshd keys, sudoers, console). */
+	/* Rule 5, and the ledger: protected files. Some may not be written at
+	 * all (sshd keys, sudoers, console); the ledger may only be appended to. */
 	key.dev = dev;
 	key.ino = ino;
 	rule = bpf_map_lookup_elem(&protected_inodes, &key);
-	if (rule && rule->deny_write)
+	if (rule && rule->deny_write == OMNIA_WRITE_DENIED)
+		return deny(rule->rule, dev, ino, NULL);
+	if (rule && rule->deny_write == OMNIA_WRITE_APPEND_ONLY &&
+	    ((f_flags & OMNIA_O_TRUNC) || !(f_flags & OMNIA_O_APPEND)))
 		return deny(rule->rule, dev, ino, NULL);
 
 	return 0;
@@ -250,8 +277,130 @@ SEC("lsm/inode_rename")
 int BPF_PROG(omnia_inode_rename, struct inode *old_dir, struct dentry *old_dentry,
 	     struct inode *new_dir, struct dentry *new_dentry)
 {
+	int ret;
+
 	/* Renaming the journal away is deletion with extra steps. */
-	return check_unlink(old_dir, old_dentry);
+	ret = check_unlink(old_dir, old_dentry);
+	if (ret)
+		return ret;
+	/* And renaming something over a protected file replaces it: writing a
+	 * new sudoers elsewhere and moving it into place is a write to
+	 * sudoers by another name. The target is checked as if unlinked. */
+	return check_unlink(new_dir, new_dentry);
+}
+
+/* ---- sealed directories: nothing new appears in them -------------------- */
+
+static __always_inline int check_create(struct inode *dir)
+{
+	struct omnia_inode_key key = {};
+	struct omnia_inode_rule *rule;
+
+	if (!task_is_guarded())
+		return 0;
+
+	key.dev = BPF_CORE_READ(dir, i_sb, s_dev);
+	key.ino = BPF_CORE_READ(dir, i_ino);
+	rule = bpf_map_lookup_elem(&protected_inodes, &key);
+	if (rule && rule->recurse && rule->deny_unlink)
+		return deny(rule->rule, key.dev, key.ino, NULL);
+	return 0;
+}
+
+SEC("lsm/inode_create")
+int BPF_PROG(omnia_inode_create, struct inode *dir, struct dentry *dentry,
+	     umode_t mode)
+{
+	return check_create(dir);
+}
+
+SEC("lsm/inode_mkdir")
+int BPF_PROG(omnia_inode_mkdir, struct inode *dir, struct dentry *dentry,
+	     umode_t mode)
+{
+	return check_create(dir);
+}
+
+SEC("lsm/inode_mknod")
+int BPF_PROG(omnia_inode_mknod, struct inode *dir, struct dentry *dentry,
+	     umode_t mode, dev_t dev)
+{
+	return check_create(dir);
+}
+
+SEC("lsm/inode_symlink")
+int BPF_PROG(omnia_inode_symlink, struct inode *dir, struct dentry *dentry,
+	     const char *old_name)
+{
+	return check_create(dir);
+}
+
+SEC("lsm/inode_link")
+int BPF_PROG(omnia_inode_link, struct dentry *old_dentry, struct inode *dir,
+	     struct dentry *new_dentry)
+{
+	return check_create(dir);
+}
+
+/* ---- a protected inode's size, mode, owner and flags -------------------- */
+
+static __always_inline int check_attr(struct inode *inode)
+{
+	struct omnia_inode_key key = {};
+	struct omnia_inode_rule *rule;
+
+	if (!task_is_guarded() || !inode)
+		return 0;
+
+	key.dev = BPF_CORE_READ(inode, i_sb, s_dev);
+	key.ino = BPF_CORE_READ(inode, i_ino);
+	rule = bpf_map_lookup_elem(&protected_inodes, &key);
+	if (rule && (rule->deny_write || rule->deny_unlink))
+		return deny(rule->rule, key.dev, key.ino, NULL);
+	return 0;
+}
+
+static __always_inline struct inode *path_inode(const struct path *path)
+{
+	return BPF_CORE_READ(path, dentry, d_inode);
+}
+
+SEC("lsm/path_truncate")
+int BPF_PROG(omnia_path_truncate, const struct path *path)
+{
+	return check_attr(path_inode(path));
+}
+
+SEC("lsm/file_truncate")
+int BPF_PROG(omnia_file_truncate, struct file *file)
+{
+	return check_attr(BPF_CORE_READ(file, f_inode));
+}
+
+SEC("lsm/path_chmod")
+int BPF_PROG(omnia_path_chmod, const struct path *path, umode_t mode)
+{
+	return check_attr(path_inode(path));
+}
+
+/* The owner arguments are structs, which BPF_PROG cannot take by value, and
+ * the check does not need them: only the path is declared. */
+SEC("lsm/path_chown")
+int BPF_PROG(omnia_path_chown, const struct path *path)
+{
+	return check_attr(path_inode(path));
+}
+
+/* chattr -a on the ledger would undo the one property the kernel itself
+ * enforces for it. Every other ioctl passes. */
+SEC("lsm/file_ioctl")
+int BPF_PROG(omnia_file_ioctl, struct file *file, unsigned int cmd,
+	     unsigned long arg)
+{
+	if (cmd != OMNIA_FS_IOC_SETFLAGS && cmd != OMNIA_FS_IOC32_SETFLAGS &&
+	    cmd != OMNIA_FS_IOC_FSSETXATTR)
+		return 0;
+	return check_attr(BPF_CORE_READ(file, f_inode));
 }
 
 /* ---- 3: the guard protecting itself ------------------------------------- */

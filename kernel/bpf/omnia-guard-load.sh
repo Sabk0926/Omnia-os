@@ -1,11 +1,20 @@
 #!/bin/sh
-# Attach and pin the self-preservation floor. Runs from omnia-guard.service,
-# before omniad, outside the guarded cgroup -- the loader must not be subject to
-# the rules it installs, or it could not install them.
+# Attach and pin the self-preservation floor, fill its maps, and tell the
+# kernel module what was established. Runs from omnia-guard.service, before
+# omniad, outside the guarded cgroup -- the loader must not be subject to the
+# rules it installs, or it could not install them.
 #
-# Exits non-zero if the floor cannot be established. omniad then refuses to
-# claim the executor role, and the system runs observe-only. That is the
-# intended failure mode: no floor, no autonomy.
+# Once per boot. The module seals the first report, so a second run could
+# not correct it anyway; and tearing a running guard down to load it again
+# would leave the executor unguarded in between while the module still said
+# Active. Loading a new guard object takes a reboot.
+#
+# Outcomes, each one reported to the module so omniad reads it:
+#   - no BPF LSM in this kernel: Absent, exit 0. A supported way to run --
+#     a stock Ubuntu kernel command line -- and the system observes only.
+#   - anything else short of every hook attached and every map filled:
+#     Degraded, exit 1. Something is broken and the unit says so.
+#   - all of it: Active, exit 0. omniad may claim the executor role.
 set -eu
 
 BPFFS=/sys/fs/bpf
@@ -16,44 +25,53 @@ POPULATE=/usr/lib/omnia/omnia-guard-populate
 
 log() { echo "omnia-guard: $*" >&2; }
 
-# Everything that can be checked is checked before anything is attached. The
-# guard's rules live in maps, and an attached guard with empty maps guards
-# nothing: task_is_guarded() is false for every task. Attaching first and
-# failing on the populate step afterwards would leave exactly that behind --
-# programs pinned and running, protecting nobody, with the service marked
-# failed as though nothing had been loaded.
+if [ -e "$PIN/guard" ]; then
+	log "the guard is already loaded this boot; reboot to load it again"
+	exit 0
+fi
+
+# Everything that can be checked is checked before anything is attached. An
+# attached guard with empty maps guards nothing, and a guard with no
+# populator could never be anything else.
 if [ ! -x "$POPULATE" ]; then
 	log "$POPULATE is missing: the guard would load with empty maps and enforce nothing"
 	exit 1
 fi
+
+if ! grep -qw bpf /sys/kernel/security/lsm 2>/dev/null; then
+	log "BPF LSM is not enabled in this kernel; the system will observe and not act"
+	log "to enable autonomy, add lsm=...,bpf to the kernel command line (see INSTALL.md)"
+	"$POPULATE" --report absent
+	exit 0
+fi
+
+degraded() {
+	log "$*"
+	"$POPULATE" --report degraded || true
+	exit 1
+}
+
 for obj in "$OBJ" "$PROBES"; do
-	[ -r "$obj" ] || { log "missing $obj"; exit 1; }
+	[ -r "$obj" ] || degraded "missing $obj"
 done
 
 if ! mountpoint -q "$BPFFS"; then
-	mount -t bpf bpf "$BPFFS" || { log "no bpffs at $BPFFS"; exit 1; }
-fi
-
-if ! grep -qw bpf /sys/kernel/security/lsm 2>/dev/null; then
-	log "BPF LSM is not enabled in this kernel (CONFIG_LSM must include 'bpf')"
-	log "boot with lsm=...,bpf on the kernel command line to enable autonomy"
-	exit 1
+	mount -t bpf bpf "$BPFFS" || degraded "no bpffs at $BPFFS"
 fi
 
 rm -rf "$PIN"
 mkdir -p "$PIN"
+chmod 0700 "$PIN"
 
 log "loading guard programs"
-bpftool prog loadall "$OBJ" "$PIN/guard" autoattach
+bpftool prog loadall "$OBJ" "$PIN/guard" pinmaps "$PIN/maps" autoattach ||
+	degraded "the guard programs did not load"
 
+# Telemetry is not part of the floor: losing it costs visibility, not safety.
 log "loading telemetry probes"
-bpftool prog loadall "$PROBES" "$PIN/probes" autoattach
+bpftool prog loadall "$PROBES" "$PIN/probes" autoattach ||
+	log "the telemetry probes did not load; continuing without them"
 
-# Populate the maps: which cgroup is guarded, which device is the boot disk,
-# which inodes are protected. It has to resolve the systemd cgroup path, the
-# boot device behind /, and stat a path list. Not written yet, which is why
-# omnia-guard.service ships disabled; see the check at the top.
-"$POPULATE"
-
-chmod 0700 "$PIN"
-log "floor active"
+# Fills the maps -- rules first, the guarded cgroup last -- counts the hooks,
+# and reports Active or Degraded itself.
+exec "$POPULATE"

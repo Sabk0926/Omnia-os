@@ -1,0 +1,16 @@
+[package]
+name = "omnia-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "omnia-guard-populate"
+path = "src/main.rs"
+
+[dependencies]
+omnia-abi.workspace = true
+omnia-kernel.workspace = true
+serde_json.workspace = true
+libc.workspace = true

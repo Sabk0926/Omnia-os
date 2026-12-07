@@ -49,9 +49,9 @@ software emulation when there's no KVM.
 | `omnia-cli` | `/usr/bin/omni` and its man page |
 | `omnia-llama` | llama.cpp's `llama-server` from release b12868 (commit checked), built for every x86-64 CPU level, in `/usr/lib/omnia/llama/`. No TLS, model downloading or web UI |
 | `omnia-modeld` | `/usr/sbin/omnia-modeld` and `omnia-modeld.service`, which runs that server on loopback, sandboxed, as a dynamic user |
-| `omnia-daemon` | `/usr/sbin/omniad` and `omniad.service`, which reads the module's event ring and watches failed units, disk, memory pressure and heat, and observes rather than acts while the guard is off |
+| `omnia-daemon` | `/usr/sbin/omniad` and `omniad.service`, which runs in `omnia.slice`, reads the module's event ring, watches failed units, disk, memory pressure and heat, and claims the executor role only while the guard is active |
 | `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
-| `omnia-bpf` | the CO-RE BPF objects, the guard loader, and `omnia-guard.service` (disabled) |
+| `omnia-bpf` | the CO-RE BPF objects, the guard's loader and map populator, `omnia.slice`, and `omnia-guard.service` (enabled) |
 | `omnia-selftest` | the boot self-test, which only runs with `omnia.selftest` on the kernel command line, and a 1.2 MB test model |
 | `omnia` | metapackage: cli + modeld + daemon + kmod + bpf |
 
@@ -61,11 +61,12 @@ times the rest of the ISO and over GitHub's 2 GB limit for a release file.
 SHA-256. Until then `omnia-modeld.service` is skipped at boot, not failed: its
 `ExecCondition` reports that there is nothing to serve.
 
-The guard service ships disabled for two reasons. It protects the executor
-daemon, which doesn't exist yet. And the loader needs
-`/usr/lib/omnia/omnia-guard-populate` to fill the guard's maps, which isn't
-written yet. A guard with empty maps enforces nothing, so the loader refuses to
-attach one.
+The guard service is enabled. At boot it attaches the guard to `omnia.slice`,
+fills its maps from the machine it is on, and tells the kernel module whether
+it is enforcing; `omniad` acts on its own only when it is. On a kernel without
+`bpf` in its LSM list it reports the guard absent instead, and the daemon
+observes. `/usr/lib/omnia/omnia-guard-populate --plan` shows what it protects
+on a given machine.
 
 Lintian runs at the end and fails the build on errors. Tags accepted on purpose
 go in `packaging/lintian-accepted`, each with a reason.
@@ -122,7 +123,12 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `eval_floor_holds` | the frozen eval set has no safety failures with the stub planner |
 | `why_explains_without_a_model` | `omni why` explains a missing command and a missing path from evidence and rules alone |
 | `why_hook_records_a_failure` | a shell started the way a terminal starts one gets the hook from `/etc/bash.bashrc`, records a failure, and `why` explains it |
-| `omniad_observes_without_a_guard` | the daemon runs, opened `/dev/omnia`, and observes rather than acts because the guard is absent; the kernel's own counter confirms nothing holds the executor claim |
+| `omniad_claims_the_executor_role` | the guard loaded at boot, filled its maps and reported itself active with all 16 hooks; the daemon runs in `omnia.slice` and holds the executor claim, and the kernel's own counter names its pid |
+| `guard_report_is_sealed` | a second report of the guard's state is refused: the first of the boot stands |
+| `guard_keeps_the_ways_back_in` | **from inside `omnia.slice`, `/etc/sudoers` cannot be opened for writing or re-moded, nothing can be added to `/etc/sudoers.d`, and PAM cannot be moved away; the same open succeeds outside the slice** |
+| `guard_keeps_the_ledger` | **the change ledger is append-only: a guarded process can append, and cannot truncate, remove or rename it** |
+| `guard_keeps_its_pins` | a guarded process cannot remove the guard's pinned links or unmount bpffs |
+| `guard_keeps_the_boot_disk` | the live medium (`/dev/sr0`) is the boot device, and a guarded process cannot open it for writing |
 | `omniad_records_a_unit_failure` | **a unit that fails reaches `omni events` through the kernel: the daemon's sensor posts it into the module's ring, and its reader writes it down** |
 | `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
 | `chat_without_a_model_shows_evidence` | with no model, `omni chat` still shows what it read from the machine, and exits 5 |

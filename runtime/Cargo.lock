@@ -154,6 +154,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-guard"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "omnia-abi",
+ "omnia-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "omnia-http"
 version = "0.1.0"
 

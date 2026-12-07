@@ -72,6 +72,9 @@ struct omnia_dev {
 	u64			last_heartbeat_ns;
 
 	struct omnia_guard_status guard;
+	/* Set by the first OMNIA_IOC_SET_GUARD or the first executor claim.
+	 * After that the guard's reported state cannot change until reboot. */
+	bool			guard_sealed;
 	struct timer_list	watchdog;
 };
 
@@ -371,7 +374,12 @@ static long omnia_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EPERM;
 
 		mutex_lock(&omnia->ctl_lock);
-		if (omnia->executor && pid_vnr(omnia->executor) != current->tgid) {
+		if (omnia->guard.state != OMNIA_GUARD_ACTIVE) {
+			/* Never autonomous and unguarded at once. omniad checks
+			 * this too; here it holds for any caller, and a refused
+			 * claim seals nothing. */
+			ret = -EACCES;
+		} else if (omnia->executor && pid_vnr(omnia->executor) != current->tgid) {
 			/* Two autonomous executors on one machine would fight
 			 * over the same system. One is a design invariant. */
 			ret = -EBUSY;
@@ -379,8 +387,43 @@ static long omnia_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			if (!omnia->executor)
 				omnia->executor = get_pid(task_tgid(current));
 			omnia->last_heartbeat_ns = omnia_now_ns();
+			/* From here on, what the guard reported is final: the
+			 * executor must not be able to report on its own guard. */
+			omnia->guard_sealed = true;
 		}
 		mutex_unlock(&omnia->ctl_lock);
+		return ret;
+	}
+
+	case OMNIA_IOC_SET_GUARD: {
+		struct omnia_guard_status status;
+
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		if (copy_from_user(&status, uarg, sizeof(status)))
+			return -EFAULT;
+		if (status.state > OMNIA_GUARD_DEGRADED)
+			return -EINVAL;
+		status.last_rule[sizeof(status.last_rule) - 1] = '\0';
+
+		mutex_lock(&omnia->ctl_lock);
+		if (omnia->guard_sealed) {
+			/* Reported once already, or an executor exists. */
+			ret = -EPERM;
+		} else {
+			omnia->guard = status;
+			omnia->guard_sealed = true;
+		}
+		mutex_unlock(&omnia->ctl_lock);
+
+		if (!ret)
+			omnia_post_event(OMNIA_EV_USER,
+					 status.state == OMNIA_GUARD_ACTIVE ?
+						OMNIA_SEV_INFO : OMNIA_SEV_WARN,
+					 status.state, status.hooks_attached,
+					 status.state == OMNIA_GUARD_ACTIVE ?
+						"guard reported active" :
+						"guard reported not active");
 		return ret;
 	}
 
