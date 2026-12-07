@@ -255,12 +255,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 16 crates | 14 implemented, 525 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 17 crates | 15 implemented, 562 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; the autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 42-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 50-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -275,7 +275,9 @@ typed "stop omnia-modeld" is shown, run on a yes, recorded and taken back by `om
 And `omniad` runs: a unit that fails reaches `omni events` through the kernel module's
 event ring. The guard loads, fills its maps and reports itself active, the daemon holds
 the executor claim behind it, and from inside the daemon's slice sudoers, PAM, the change
-ledger, the guard's own pins and the boot medium are all refused. See
+ledger, the guard's own pins and the boot medium are all refused. A process running as an
+agent's user is capped by the model server to its manifest's tokens, and refused once its
+day's budget is spent. See
 [images/BUILDING.md](images/BUILDING.md).
 
 **The local model is one command away.** No weights ship in the image (3.3 GB would
@@ -290,8 +292,11 @@ gemma-4-E2B_q4_0-it.gguf is verified and in place.
 omnia-modeld is serving it on this machine. `omni why` now asks it first.
 ```
 
-`omnia-modeld` runs llama.cpp's server on loopback, sandboxed, with the file checked
-against its pinned SHA-256. `omni why` then explains what its rules cannot, on the machine:
+`omnia-modeld` runs llama.cpp's server, sandboxed, with the file checked against its
+pinned SHA-256, and stands in front of it: one model runs one request at a time, so it
+decides the order. A person goes first; agents take turns, each capped to its manifest's
+budget; and a person who asks while an agent is generating is answered at once, the
+agent's request continuing afterwards from where it stopped (`omnia-modeld queue`). `omni why` then explains what its rules cannot, on the machine:
 a C syntax error took 12 seconds on four x86 cores, citing the compiler's own line. And
 `omni ask` plans with it. Plans are generated inside a grammar built from the parts, so
 the model cannot name a part or a parameter that does not exist, and refusing is one of

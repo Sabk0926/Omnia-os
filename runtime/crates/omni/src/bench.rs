@@ -125,7 +125,7 @@ pub fn run(context: &Context, json: bool) -> Result<i32> {
     let generation_rate = median(&mut generation);
 
     let plan = plan_attempt(context);
-    let memory = server_memory(settings.port);
+    let memory = server_memory(&context.config.settings.modeld.upstream);
 
     let cold_rate = tokens_per_second(cold.stats.evaluated, cold.stats.prefill_ms);
     let why_estimate = seconds(cached.stats.prefill_ms) + WHY_TOKENS / generation_rate.max(0.01);
@@ -226,9 +226,10 @@ struct Memory {
 }
 
 /// Someone may run a llama-server of their own beside omnia-modeld's, so the
-/// one serving `port` is preferred, and any other is the fallback.
-fn server_memory(port: u16) -> Option<Memory> {
-    let port_argument = format!("--port\0{port}\0");
+/// one listening on omnia-modeld's `upstream` socket is preferred, and any
+/// other is the fallback.
+fn server_memory(upstream: &str) -> Option<Memory> {
+    let host_argument = format!("--host\0{upstream}\0");
     let mut fallback = None;
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let path = entry.path();
@@ -243,7 +244,7 @@ fn server_memory(port: u16) -> Option<Memory> {
             continue;
         };
         let cmdline = std::fs::read(path.join("cmdline")).unwrap_or_default();
-        if String::from_utf8_lossy(&cmdline).contains(&port_argument) {
+        if String::from_utf8_lossy(&cmdline).contains(&host_argument) {
             return Some(memory);
         }
         fallback.get_or_insert(memory);

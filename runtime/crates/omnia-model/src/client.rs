@@ -338,6 +338,15 @@ impl ModelClient {
 
     /// Which model is loaded, if any. `None` means the server is up but has
     /// nothing resident -- a real state, since models load lazily.
+    /// The model scheduler's account of itself: who has the model, who is
+    /// waiting, and what each agent has used today (omnia-modeld's
+    /// `GET /scheduler`).
+    pub fn scheduler(&self) -> Result<serde_json::Value> {
+        let response = self.http.get("/scheduler")?;
+        serde_json::from_str(&response.body)
+            .map_err(|e| ModelError::Protocol(format!("/scheduler is not JSON: {e}")))
+    }
+
     pub fn loaded_model(&self) -> Result<Option<String>> {
         let response = self.http.get("/props")?;
         let parsed: serde_json::Value = serde_json::from_str(&response.body)

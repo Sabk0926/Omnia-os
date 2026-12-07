@@ -16,6 +16,7 @@ members = [
     "crates/omni",
     "crates/omniad",
     "crates/omnia-guard",
+    "crates/omnia-agent",
     "crates/omnia-modeld",
 ]
 
@@ -28,6 +29,7 @@ repository = "https://github.com/Sabk0926/omnia-os"
 
 [workspace.dependencies]
 omnia-abi = { path = "crates/omnia-abi" }
+omnia-agent = { path = "crates/omnia-agent" }
 omnia-core = { path = "crates/omnia-core" }
 omnia-http = { path = "crates/omnia-http" }
 omnia-kernel = { path = "crates/omnia-kernel" }

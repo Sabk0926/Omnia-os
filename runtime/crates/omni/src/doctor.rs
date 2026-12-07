@@ -121,21 +121,56 @@ fn model(context: &Context, report: &mut Report) {
         }
     };
 
-    report.section(
-        "model",
-        vec![
-            ("endpoint".into(), settings.base_url()),
-            ("status".into(), status),
-            (
-                "kv cache".into(),
-                if settings.cache_static_prefix {
-                    "static prefix reused (this is what keeps planning fast without a GPU)".into()
-                } else {
-                    "DISABLED — every request re-prefills the whole prompt".into()
-                },
-            ),
-        ],
-    );
+    let mut rows = vec![
+        ("endpoint".into(), settings.base_url()),
+        ("status".into(), status),
+    ];
+    if reachable {
+        if let Ok(queue) = client.scheduler() {
+            rows.extend(queue_rows(&queue));
+        }
+    }
+    rows.push((
+        "kv cache".into(),
+        if settings.cache_static_prefix {
+            "static prefix reused (this is what keeps planning fast without a GPU)".into()
+        } else {
+            "DISABLED — every request re-prefills the whole prompt".into()
+        },
+    ));
+    report.section("model", rows);
+}
+
+/// The scheduler's queue and today's use, as doctor rows.
+fn queue_rows(queue: &serde_json::Value) -> Vec<(String, String)> {
+    let people = queue["waiting"]["people"].as_u64().unwrap_or(0);
+    let agents: u64 = queue["waiting"]["agents"]
+        .as_object()
+        .map(|waiting| waiting.values().filter_map(serde_json::Value::as_u64).sum())
+        .unwrap_or(0);
+    let running = match queue["running"]["who"].as_str() {
+        Some(who) => format!("{who} has the model; "),
+        None => String::new(),
+    };
+    let mut rows = vec![(
+        "queue".into(),
+        format!(
+            "{running}{people} people and {agents} agent requests waiting; {} resumed after \
+             a person",
+            queue["resumed_after_a_person"].as_u64().unwrap_or(0)
+        ),
+    )];
+    if let Some(today) = queue["today"]["agents"].as_object() {
+        for (name, use_) in today {
+            let used = use_["used"].as_u64().unwrap_or(0);
+            let budget = match use_["tokens_per_day"].as_u64() {
+                Some(budget) => format!("{used} of {budget} tokens today"),
+                None => format!("{used} tokens today; no manifest now"),
+            };
+            rows.push((format!("agent {name}"), budget));
+        }
+    }
+    rows
 }
 
 fn kernel(report: &mut Report) {
@@ -394,6 +429,31 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_reads_as_a_sentence_and_each_agent_as_a_row() {
+        let queue: serde_json::Value = serde_json::from_str(
+            r#"{"running":{"who":"agent writer","resumable":true,"seconds":1.5},
+                "waiting":{"people":1,"agents":{"writer":2,"other":1}},
+                "resumed_after_a_person":4,
+                "today":{"people_tokens":10,"agents":{
+                    "writer":{"used":120,"tokens_per_day":1000},
+                    "gone":{"used":5,"tokens_per_day":null}}}}"#,
+        )
+        .unwrap();
+        let rows = queue_rows(&queue);
+        assert_eq!(rows[0].0, "queue");
+        assert_eq!(
+            rows[0].1,
+            "agent writer has the model; 1 people and 3 agent requests waiting; 4 resumed \
+             after a person"
+        );
+        assert!(rows.contains(&("agent writer".into(), "120 of 1000 tokens today".into())));
+        assert!(rows.contains(&(
+            "agent gone".into(),
+            "5 tokens today; no manifest now".into()
+        )));
+    }
 
     #[test]
     fn a_section_aligns_its_labels() {

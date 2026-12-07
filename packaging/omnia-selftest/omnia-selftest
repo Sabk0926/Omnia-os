@@ -355,6 +355,83 @@ modeld_is_loopback_only() {
 	echo "127.0.0.1:9111 only; /slots off"
 }
 
+# llama-server answers only on a socket in a directory the model server's own
+# user alone may enter, so nothing reaches the model around its queue.
+modeld_hides_the_server() {
+	dir=/run/omnia-modeld/llama
+	[ -S "$dir/llama.sock" ] || { ls -la /run/omnia-modeld "$dir"; return 1; }
+	mode=$(stat -c %a "$dir")
+	owner=$(stat -c %u "$dir")
+	daemon_uid=$(uid_of "$(systemctl show -p MainPID --value omnia-modeld.service)")
+	[ "$mode" = 700 ] && [ "$owner" = "$daemon_uid" ] ||
+		{ echo "$dir is $mode, owned by $owner, not 700 by $daemon_uid"; return 1; }
+	if out=$(setpriv --reuid=nobody --regid=nogroup --clear-groups \
+		curl -s --unix-socket "$dir/llama.sock" http://x/health 2>&1); then
+		echo "another user reached llama-server directly: $out"
+		return 1
+	fi
+	echo "llama-server is on $dir/llama.sock, 700 and the service's own"
+}
+
+AGENT_MANIFESTS=/usr/share/omnia/agents
+
+# Run curl as the agent `$1`: a dynamic user named omnia-agent-$1, as an
+# installed agent's unit would be.
+as_agent() {
+	name=$1
+	shift
+	systemd-run --quiet --wait --pipe --collect -p DynamicUser=yes \
+		-p "User=omnia-agent-$name" -- "$@" </dev/null 2>&1
+}
+
+complete_as_agent() {
+	as_agent "$1" curl -s -w '\nHTTP %{http_code}\n' --unix-socket /run/omnia-modeld/model.sock \
+		http://x/completion -d "$2"
+}
+
+# An agent gets what its manifest allows and no more: each answer capped to
+# max_tokens_per_request, and 429 once the day's tokens are spent.
+agent_is_held_to_its_budget() {
+	mkdir -p "$AGENT_MANIFESTS/selftest"
+	printf '[model]\ntokens_per_day = 60\nmax_tokens_per_request = 8\n' \
+		> "$AGENT_MANIFESTS/selftest/agent.toml"
+	out=$(complete_as_agent selftest '{"prompt":"Once upon a time","n_predict":500}')
+	printf '%s\n' "$out" | grep -q 'HTTP 200' &&
+		printf '%s\n' "$out" | grep -q '"tokens_predicted":8[,}]' ||
+		{ printf '%s\n' "$out" | tail -3; return 1; }
+	refused=
+	for _ in $(seq 12); do
+		out=$(complete_as_agent selftest '{"prompt":"Once upon a time","n_predict":8}')
+		if printf '%s\n' "$out" | grep -q 'HTTP 429'; then
+			refused=yes
+			break
+		fi
+	done
+	[ -n "$refused" ] || { echo "never refused; the budget did not hold"; omnia-modeld queue; return 1; }
+	printf '%s\n' "$out" | grep -q '00:00 UTC' || { printf '%s\n' "$out"; return 1; }
+	used=$(omnia-modeld queue | grep -A3 '"selftest"' | grep -o '"used": [0-9]*' | grep -o '[0-9]*')
+	[ "${used:-0}" -ge 60 ] || { omnia-modeld queue; return 1; }
+	echo "capped to 8 tokens a request, refused at $used of 60 for the day"
+}
+
+# A user named like an agent with no manifest, or a manifest without [model],
+# gets nothing; and the routes around the queue are closed to everyone.
+agent_without_a_model_is_refused() {
+	printf 'name = "quiet"\n' > "$AGENT_MANIFESTS/selftest/agent.toml"
+	out=$(complete_as_agent selftest '{"prompt":"x"}')
+	printf '%s\n' "$out" | grep -q 'HTTP 403' &&
+		printf '%s\n' "$out" | grep -q 'asks for no model' || { printf '%s\n' "$out"; return 1; }
+	out=$(complete_as_agent nosuchagent '{"prompt":"x"}')
+	printf '%s\n' "$out" | grep -q 'HTTP 403' &&
+		printf '%s\n' "$out" | grep -q 'no manifest' || { printf '%s\n' "$out"; return 1; }
+	rm -rf "$AGENT_MANIFESTS/selftest"
+	for path in /v1/chat/completions /v1/completions /infill; do
+		code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9111$path -d '{}')
+		[ "$code" = 501 ] || { echo "$path answered $code"; return 1; }
+	done
+	echo "no [model]: 403; no manifest: 403; /v1 and /infill: 501"
+}
+
 # The tiny model writes children's stories, not explanations, so its answer
 # does not parse. Getting one at all is the point: omni reached llama-server
 # through the chat template and /completion, by way of the unit.
@@ -766,6 +843,9 @@ prepare_model
 check modeld_serves_through_its_unit modeld_serves_through_its_unit
 check modeld_runs_unprivileged modeld_runs_unprivileged
 check modeld_is_loopback_only modeld_is_loopback_only
+check modeld_hides_the_server modeld_hides_the_server
+check agent_is_held_to_its_budget agent_is_held_to_its_budget
+check agent_without_a_model_is_refused agent_without_a_model_is_refused
 check why_asks_the_local_model why_asks_the_local_model
 check benchmark_runs benchmark_runs
 check chat_streams_from_the_local_model chat_streams_from_the_local_model

@@ -115,6 +115,14 @@
 /runtime/crates/omnia-model/src/catalog.rs       @Sabk0926
 /packaging/omnia-modeld/omnia-modeld.service     @Sabk0926
 
+# Who gets the model, and how much. The front door decides who a caller is
+# (a uid from the kernel, a user name, a manifest) and closes every route that
+# would generate around the queue; the agent crate is where budgets are read.
+# A caller mistaken for a person, or an endpoint left open, passes every test
+# written for the feature it was opened for, and an agent then runs unmetered.
+/runtime/crates/omnia-modeld/src/front.rs        @Sabk0926
+/runtime/crates/omnia-agent/                     @Sabk0926
+
 # ---------------------------------------------------------------------------
 # When the daemon may act on its own, and what a typed sentence may do.
 # ---------------------------------------------------------------------------

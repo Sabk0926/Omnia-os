@@ -22,14 +22,21 @@ RestartPreventExitStatus=78
 TimeoutStartSec=10min
 TimeoutStopSec=30s
 
-# The model is for this machine. --host keeps the server on loopback, and the
-# kernel enforces the same thing here, so a configuration that got past the
-# check still could not reach the network.
+# Two doors, both for this machine: 127.0.0.1:9111, and the unix socket
+# /run/omnia-modeld/model.sock, where the kernel says who is calling, so an
+# agent is held to its budget. llama-server itself listens on a socket in
+# /run/omnia-modeld/llama, which only this service can enter: every request
+# goes through the queue. The kernel keeps the network to loopback as well,
+# so a configuration that got past the check still could not reach it.
+RuntimeDirectory=omnia-modeld
+RuntimeDirectoryMode=0755
+# Each agent's tokens today, kept across restarts (usage.json).
+StateDirectory=omnia-modeld
 IPAddressDeny=any
 IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
-# It reads a model file and writes nothing.
+# It reads a model file, and writes only its sockets and the day's usage.
 DynamicUser=yes
 ProtectSystem=strict
 ProtectHome=yes

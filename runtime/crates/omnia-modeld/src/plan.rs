@@ -19,8 +19,12 @@ pub struct Plan {
     /// The pin this file must match. `None` when an admin named a file with
     /// `[modeld] model_file`, which is served as it is.
     pub pinned: Option<&'static PinnedModel>,
+    /// Where the front door answers: loopback TCP, and a unix socket.
     pub host: String,
     pub port: u16,
+    pub socket: PathBuf,
+    /// Where llama-server itself listens, behind the front door.
+    pub upstream: PathBuf,
     pub context: u32,
     pub threads: u32,
 }
@@ -98,6 +102,29 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
     }
 
     let modeld = &settings.modeld;
+    let socket = PathBuf::from(settings.model.socket.trim());
+    let upstream = PathBuf::from(modeld.upstream.trim());
+    if !socket.is_absolute() {
+        return Err(Refusal::Misconfigured(format!(
+            "[model] socket is {:?}; it must be an absolute path",
+            settings.model.socket
+        )));
+    }
+    if !upstream.is_absolute() || upstream.extension().map_or(true, |e| e != "sock") {
+        return Err(Refusal::Misconfigured(format!(
+            "[modeld] upstream is {:?}; it must be an absolute path ending in .sock, \
+             which is how llama-server knows to listen on a unix socket",
+            modeld.upstream
+        )));
+    }
+    if upstream.parent() == socket.parent() {
+        return Err(Refusal::Misconfigured(
+            "[modeld] upstream must be in a directory of its own, not beside [model] \
+             socket: that directory is closed to everyone but this service, so nothing \
+             reaches the model around the queue"
+                .into(),
+        ));
+    }
     let server = PathBuf::from(&modeld.server);
     if !is_executable(&server) {
         return Err(Refusal::Misconfigured(format!(
@@ -162,6 +189,8 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         pinned,
         host,
         port: settings.model.port,
+        socket,
+        upstream,
         context: modeld.context,
         threads: modeld.threads,
     })
@@ -176,11 +205,11 @@ impl Plan {
             self.server.display().to_string(),
             "--model".into(),
             self.model.display().to_string(),
-            // Loopback only; see `resolve`.
+            // A unix socket only omnia-modeld can reach: everything goes
+            // through its queue (front.rs). Its door is loopback; see
+            // `resolve`.
             "--host".into(),
-            self.host.clone(),
-            "--port".into(),
-            self.port.to_string(),
+            self.upstream.display().to_string(),
             "--ctx-size".into(),
             self.context.to_string(),
             // One slot. The KV cache holds one conversation's prefix, and with
@@ -344,8 +373,13 @@ mod tests {
         assert_eq!(plan.pinned, Some(pin));
         let argv = plan.argv();
         let after = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
-        assert_eq!(after("--host"), "127.0.0.1");
-        assert_eq!(after("--port"), "9111");
+        assert_eq!(after("--host"), "/run/omnia-modeld/llama/llama.sock");
+        assert!(
+            !argv.contains(&"--port".to_string()),
+            "no TCP port of its own"
+        );
+        assert_eq!((plan.host.as_str(), plan.port), ("127.0.0.1", 9111));
+        assert_eq!(plan.socket, Path::new("/run/omnia-modeld/model.sock"));
         assert_eq!(after("--parallel"), "1");
         assert_eq!(after("--alias"), "orchestrator");
         assert!(argv.contains(&"--no-slots".to_string()));
@@ -358,6 +392,25 @@ mod tests {
             !argv.contains(&"--threads".to_string()),
             "0 leaves it to llama.cpp"
         );
+    }
+
+    #[test]
+    fn the_server_is_kept_behind_the_queue() {
+        let scratch = Scratch::new("sockets");
+        let mut settings = settings(&scratch.server());
+        settings.modeld.upstream = "/run/omnia-modeld/llama.sock".into();
+        let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+        assert!(
+            refusal.to_string().contains("directory of its own"),
+            "{refusal}"
+        );
+        settings.modeld.upstream = "/run/omnia-modeld/llama/llama".into();
+        let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+        assert!(refusal.to_string().contains(".sock"), "{refusal}");
+        let mut settings = self::settings(&scratch.server());
+        settings.model.socket = "model.sock".into();
+        let refusal = resolve(&settings, &scratch.machine(PLENTY)).unwrap_err();
+        assert!(refusal.to_string().contains("absolute"), "{refusal}");
     }
 
     #[test]

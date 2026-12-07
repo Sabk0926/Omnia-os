@@ -10,6 +10,8 @@ omnia-modeld \- the shared model server
 .br
 .B omnia-modeld check
 .RB [ \-\-quiet ]
+.br
+.B omnia-modeld queue
 .SH DESCRIPTION
 .B omnia-modeld
 runs one language model for every program on the machine:
@@ -26,6 +28,53 @@ decides which file to serve, checks the file against its pinned SHA-256,
 refuses any address other than loopback, and refuses a model larger than the
 machine's memory allows. It tells systemd the service is ready only once the
 model has loaded.
+.SS The queue
+There is one model and it runs one request at a time, so
+.B omnia-modeld
+decides the order. llama-server listens on a unix socket in a directory only
+this service can enter, and every request comes through
+.BR omnia-modeld 's
+own two doors:
+.B 127.0.0.1:9111
+and
+.IR /run/omnia-modeld/model.sock .
+On the socket the kernel says which user is calling. A user named
+.BI omnia-agent- name
+is that agent; everyone else, and everything over TCP, is a person.
+.IP \(bu 2
+A person goes first, in the order people asked.
+.IP \(bu 2
+Agents take turns: the one served least recently goes next.
+.IP \(bu 2
+An agent gets only what its manifest's
+.B [model]
+section allows: at most
+.B max_tokens_per_request
+generated tokens per request, and
+.B tokens_per_day
+in all, counting the prompt tokens the model reads and the tokens it writes.
+Past that it gets HTTP 429 until 00:00 UTC. An agent with no
+.B [model]
+section, or no manifest, gets 403.
+.IP \(bu 2
+When a person asks while an agent's plain-text request is generating, the
+agent stops at the next token, the person is answered, and the agent's request
+continues from where it stopped: its prompt is sent again with what it had
+generated appended. The agent receives one answer. A request with a grammar or
+a JSON schema cannot pick up in the middle, so it runs to the end; its token
+cap is what bounds the wait.
+.PP
+Only the endpoints Omnia uses are served:
+.BR /completion ,
+.BR /health ,
+.BR /props ,
+.BR /apply-template ,
+.BR /tokenize ,
+.B /detokenize
+and
+.BR /scheduler .
+Every other one, the OpenAI-compatible routes included, answers 501: each
+would be a way to generate around the queue.
 .PP
 No model ships with Omnia. The model for each tier is pinned to one file at
 one commit of its Hugging Face repository, and downloaded when someone asks
@@ -54,6 +103,14 @@ Say what
 .B serve
 would run, or why it would not, and change nothing. The unit uses it as its
 .BR ExecCondition .
+.TP
+.B queue
+Print the running server's
+.B /scheduler
+report: who has the model, who is waiting, how many agent requests were
+resumed after a person, and each agent's tokens today against its budget.
+.B omni doctor
+shows the same.
 .SH TIERS
 .TP
 .B orchestrator
@@ -70,8 +127,13 @@ In
 or a drop-in under
 .IR /etc/omnia/config.d/ .
 .TP
-.BR "[model] tier" ", " host ", " port
+.BR "[model] tier" ", " host ", " port ", " socket
 Which tier to serve, and where. The host must be loopback.
+.TP
+.B [modeld] upstream
+Where llama-server itself listens. It must end in
+.B .sock
+and be in a directory of its own.
 .TP
 .B [modeld] model_file
 Serve this file instead of the pinned one. It is not checked against any pin.
@@ -109,6 +171,16 @@ stamp beside each recording what was checked.
 .TP
 .I /usr/lib/omnia/llama/llama-server
 The server, built from a pinned llama.cpp release.
+.TP
+.I /run/omnia-modeld/model.sock
+The door where callers are known by their user.
+.TP
+.I /var/lib/omnia-modeld/usage.json
+Each agent's tokens today.
+.TP
+.IR /usr/share/omnia/agents/ name /agent.toml ", " /etc/omnia/agents/ name .toml
+An agent's manifest, and an administrator's overrides of it; see
+.BR "[model] tokens_per_day" " and " max_tokens_per_request .
 .SH SECURITY
 The server has no authentication, so it listens on loopback only, and the
 unit's
@@ -121,4 +193,5 @@ from
 holds someone's command and its error output.
 .SH SEE ALSO
 .BR omni (1),
+.BR omnia\-guard\-populate (8),
 .BR systemd.exec (5)
