@@ -71,6 +71,9 @@ pub const IOC_GUARD: u32 = ior(0x05, std::mem::size_of::<GuardStatus>());
 pub const IOC_CLAIM: u32 = io(0x06);
 /// Prove the executor is still alive. Missing it trips the watchdog.
 pub const IOC_HEARTBEAT: u32 = io(0x07);
+/// The guard loader reports what it established. Accepted once per boot,
+/// and never after an executor has claimed.
+pub const IOC_SET_GUARD: u32 = iow(0x08, std::mem::size_of::<GuardStatus>());
 
 /// Whether the never-list is actually enforcing.
 ///
@@ -161,6 +164,17 @@ impl GuardStatus {
         String::from_utf8_lossy(&self.last_rule[..end]).into_owned()
     }
 
+    /// The record as the module reads it, field by field in native order.
+    pub fn to_bytes(&self) -> [u8; std::mem::size_of::<GuardStatus>()] {
+        let mut bytes = [0u8; std::mem::size_of::<GuardStatus>()];
+        bytes[0..4].copy_from_slice(&self.state.to_ne_bytes());
+        bytes[4..8].copy_from_slice(&self.hooks_attached.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&self.denials.to_ne_bytes());
+        bytes[16..24].copy_from_slice(&self.last_denial_ns.to_ne_bytes());
+        bytes[24..].copy_from_slice(&self.last_rule);
+        bytes
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Option<GuardStatus> {
         if bytes.len() < std::mem::size_of::<GuardStatus>() {
             return None;
@@ -237,6 +251,19 @@ fn u64_at(bytes: &[u8], offset: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guard_status_round_trips_through_its_bytes() {
+        let mut status = GuardStatus {
+            state: 1,
+            hooks_attached: 6,
+            denials: 3,
+            last_denial_ns: 42,
+            ..GuardStatus::default()
+        };
+        status.last_rule[..9].copy_from_slice(b"sudoers.d");
+        assert_eq!(GuardStatus::from_bytes(&status.to_bytes()), Some(status));
+    }
 
     /// The values the C macros produce on asm-generic, computed by hand from
     /// the header so this is an independent check and not a restatement of the

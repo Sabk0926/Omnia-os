@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# Enabled, not started: the guard loads once per boot, before omniad, and a
+# running daemon is not moved into its slice until it restarts. It takes
+# effect at the next boot.
+if [ "$1" = "configure" ]; then
+	deb-systemd-helper enable omnia-guard.service >/dev/null
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi

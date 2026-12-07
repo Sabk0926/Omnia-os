@@ -198,6 +198,23 @@ echo '. /usr/share/omnia/shell/omnia.bash' >> ~/.bashrc   # bash
 echo '. /usr/share/omnia/shell/omnia.zsh'  >> ~/.zshrc    # zsh
 ```
 
+**Turn on the guard (optional).** `omniad` acts on its own only while the BPF-LSM guard
+is enforcing, and Ubuntu's kernel has the guard's hooks compiled in but switched off.
+Without them the daemon watches and records, and says why in `omniad status`. To switch
+them on, add `bpf` to the kernel's LSM list. `lsm=` replaces the whole list, so repeat
+the one your kernel already uses:
+
+```bash
+cat /sys/kernel/security/lsm     # e.g. lockdown,capability,landlock,yama,apparmor
+sudoedit /etc/default/grub       # add lsm=<that list>,bpf to GRUB_CMDLINE_LINUX_DEFAULT
+sudo update-grub && sudo reboot
+```
+
+After the reboot, `omniad status` shows the guard `active` and the mode `autonomous`, and
+`/usr/lib/omnia/omnia-guard-populate --plan` lists what it protects on this machine:
+the boot disk, sudoers, sshd, PAM, `authorized_keys`, the change ledger and its own pins.
+Only `omniad` and what it starts are held to it; you and your own `sudo` are not.
+
 Then continue with [First steps](#4-first-steps). On an installed system, the model and
 everything `omni ask` builds stay where they are after a reboot.
 
@@ -222,4 +239,7 @@ remove them.
 | A sentence at the prompt just says "command not found" | It starts with a command's name, or isn't two or more words. Start it with a word like "is", "what", "how" or "show", or use `omni chat` |
 | The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl-C and type it without the apostrophe, or use `omni chat` |
 | `omni ask` or `why` says omnia-modeld is not answering | No model has been fetched yet. Run `sudo omnia-modeld fetch`, or use `--planner=stub` and `why --no-model` |
+| `omniad status` says the guard is not loaded | The kernel has no `bpf` in its LSM list. See "Turn on the guard" under [section 5](#5-install-the-packages-on-an-existing-ubuntu-2404) |
+| `omniad status` says the guard is degraded | `journalctl -b -u omnia-guard` says what failed. It loads once per boot, so fix it and reboot |
+| Deleting `/var/lib/omnia/changes.jsonl` says "Operation not permitted", even as root | The ledger is append-only (`chattr +a`), so the history can grow and not be erased. `sudo chattr -a` it first if you really mean to |
 | `omni doctor --benchmark` says the context is too small | Raise `context` under `[modeld]` in `/etc/omnia/config.toml` to 2048 or more, then `sudo systemctl restart omnia-modeld` |

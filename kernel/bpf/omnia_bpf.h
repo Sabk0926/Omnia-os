@@ -43,9 +43,16 @@ struct omnia_inode_key {
 	__u32 _pad;
 };
 
+/* deny_write values. Append-only is for records that must be able to grow
+ * and must never shrink: the change ledger is hash-chained, but an empty
+ * ledger is a valid one, so truncating it would erase history undetectably. */
+#define OMNIA_WRITE_ALLOWED	0
+#define OMNIA_WRITE_DENIED	1	/* no write, append or truncate      */
+#define OMNIA_WRITE_APPEND_ONLY	2	/* O_APPEND writes only, no truncate */
+
 struct omnia_inode_rule {
 	__u32 rule;		/* enum omnia_guard_rule                     */
-	__u32 deny_write;	/* refuse write-ish opens                    */
+	__u32 deny_write;	/* OMNIA_WRITE_*                             */
 	__u32 deny_unlink;	/* refuse unlink/rmdir/rename-over           */
 	__u32 recurse;		/* also protect children (dir inode as parent) */
 };

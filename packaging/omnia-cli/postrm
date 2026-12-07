@@ -4,6 +4,10 @@ set -e
 # Only on purge. A plain remove keeps the registry, so reinstalling the CLI
 # still knows which capabilities this machine already has and does not build
 # them twice.
+#
+# The change ledger is append-only (chattr +a, set by the guard at boot), and
+# even root cannot remove an append-only file without clearing that first.
 if [ "$1" = "purge" ]; then
+	chattr -a /var/lib/omnia/changes.jsonl 2>/dev/null || true
 	rm -rf /var/lib/omnia
 fi

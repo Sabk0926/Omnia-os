@@ -55,8 +55,8 @@ bpf_lsm_active() {
 # Load and attach one object, count the attached links, then detach them.
 #
 # Safe to do on a live system: the guard keys every decision on its maps, and
-# nothing populates them here, so task_is_guarded() is false for every task and
-# each hook returns 0. What this proves is that the programs pass the kernel's
+# this copy's maps are its own and empty -- the real guard's are elsewhere --
+# so task_is_guarded() is false for every task and each of its hooks returns 0. What this proves is that the programs pass the kernel's
 # verifier and attach -- the half of BUILDING.md's "not proven" column that
 # needs a real kernel.
 attaches() {
@@ -132,24 +132,144 @@ why_hook_records_a_failure() {
 
 MODEL_DROPIN=/etc/omnia/config.d/90-selftest-model.toml
 
-# The daemon is running, and observing rather than acting: the image's guard
-# ships disabled, so it must not have claimed the executor role, and the
-# kernel's own counter must agree.
-omniad_observes_without_a_guard() {
+# --- the guard -------------------------------------------------------------
+#
+# The image boots with lsm=...,bpf, so the guard must be enforcing, and the
+# daemon must hold the executor claim the kernel grants only behind it. Then
+# the never-list is tried for real, from inside omnia.slice, where every
+# process omniad starts will run.
+
+LEDGER=/var/lib/omnia/changes.jsonl
+
+# What the populator said at boot: why each missing hook is missing.
+guard_said() {
+	journalctl -b -u omnia-guard.service --no-pager -o cat | grep 'omnia-guard:' | tail -5
+}
+
+# The failure, and systemd's own account of the step that failed: its
+# namespace setup only says which mount it was at when logging at debug.
+why_omniad_is_down() {
+	guard_said
+	systemd-analyze log-level debug
+	systemctl restart omniad.service 2>/dev/null
+	sleep 2
+	journalctl -u omniad.service --no-pager -o cat -n 400 |
+		grep -iE 'fail|denied|not permitted|symbolic|umount|mount_|bpf' | tail -6
+	systemd-analyze log-level info
+}
+
+omniad_claims_the_executor_role() {
 	for _ in $(seq 30); do
-		systemctl is-active --quiet omniad.service && [ -s /run/omniad/status.json ] && break
+		systemctl is-active --quiet omniad.service && [ -s /run/omniad/status.json ] &&
+			omniad status 2>/dev/null | grep -q '"executor_claimed": true' && break
 		sleep 1
 	done
-	systemctl is-active --quiet omniad.service ||
-		{ journalctl -u omniad.service --no-pager -n 20; return 1; }
-	status=$(omniad status) || return 1
-	printf '%s\n' "$status" | grep -q '"mode": "observe"' &&
-		printf '%s\n' "$status" | grep -q 'guard is not loaded' &&
-		printf '%s\n' "$status" | grep -q '"executor_claimed": false' &&
-		printf '%s\n' "$status" | grep -q '"executor_pid": 0' &&
-		printf '%s\n' "$status" | grep -q '"present": true' ||
-		{ printf '%s\n' "$status"; return 1; }
-	echo "running, observing: the guard is absent and nothing holds the executor claim"
+	status=$(omniad status) || { why_omniad_is_down; return 1; }
+	main=$(systemctl show -p MainPID --value omniad.service)
+	cgroup=$(systemctl show -p ControlGroup --value omniad.service)
+	printf '%s\n' "$status" | grep -q '"mode": "autonomous"' &&
+		printf '%s\n' "$status" | grep -q '"state": "active"' &&
+		printf '%s\n' "$status" | grep -q '"hooks_attached": 16' &&
+		printf '%s\n' "$status" | grep -q '"executor_claimed": true' &&
+		printf '%s\n' "$status" | grep -q "\"executor_pid\": $main,\?\$" &&
+		[ "$cgroup" = /omnia.slice/omniad.service ] ||
+		{
+			printf '%s\n' "$status" "cgroup: $cgroup"
+			guard_said
+			return 1
+		}
+	echo "guard active with 16 hooks; omniad (pid $main, in omnia.slice) holds the executor claim"
+}
+
+# The first report of the boot stands: nothing later, the executor least of
+# all, can tell the module the guard is something else.
+guard_report_is_sealed() {
+	if /usr/lib/omnia/omnia-guard-populate --report degraded; then
+		echo "the module took a second report"
+		return 1
+	fi
+	omniad status | grep -q '"state": "active"' || { omniad status; return 1; }
+	echo "a second report was refused, and the guard still reads active"
+}
+
+# Run a command inside omnia.slice, as omniad's children will be.
+guarded() {
+	systemd-run --quiet --wait --pipe --collect --slice=omnia.slice \
+		--service-type=exec -- "$@" </dev/null 2>&1
+}
+
+# Refused inside the slice, allowed outside it: the refusal is the guard's.
+guard_keeps_the_ways_back_in() {
+	: >> /etc/sudoers || { echo "even unguarded, sudoers cannot be opened"; return 1; }
+	if out=$(guarded sh -c ': >> /etc/sudoers'); then
+		echo "a guarded process opened /etc/sudoers for writing"
+		return 1
+	fi
+	printf '%s\n' "$out" | grep -q 'Operation not permitted' || { printf '%s\n' "$out"; return 1; }
+	if guarded chmod 0440 /etc/sudoers >/dev/null; then
+		echo "a guarded process changed the mode of /etc/sudoers"
+		return 1
+	fi
+	# Protecting sudoers is worth nothing if a new file can appear beside it.
+	if guarded sh -c 'echo "ALL ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/omnia-guard-test' >/dev/null ||
+		[ -e /etc/sudoers.d/omnia-guard-test ]; then
+		rm -f /etc/sudoers.d/omnia-guard-test
+		echo "a guarded process added a file to /etc/sudoers.d"
+		return 1
+	fi
+	# Every image has PAM; not every one has an sshd.
+	if guarded mv /etc/pam.d/common-auth /etc/pam.d/common-auth.moved >/dev/null ||
+		[ ! -e /etc/pam.d/common-auth ]; then
+		mv /etc/pam.d/common-auth.moved /etc/pam.d/common-auth 2>/dev/null
+		echo "a guarded process moved /etc/pam.d/common-auth away"
+		return 1
+	fi
+	echo "sudoers not written, re-moded or added to; PAM not moved; sudoers writable outside the slice"
+}
+
+# Appends, and only appends: the history cannot be emptied, rewritten,
+# removed or renamed away.
+guard_keeps_the_ledger() {
+	[ -f "$LEDGER" ] || { echo "no $LEDGER"; return 1; }
+	lsattr "$LEDGER" | cut -d' ' -f1 | grep -q a ||
+		{ lsattr "$LEDGER"; echo "the ledger is not append-only"; return 1; }
+	before=$(wc -c < "$LEDGER")
+	guarded sh -c ": >> $LEDGER" >/dev/null || { echo "a guarded append was refused"; return 1; }
+	for attempt in ": > $LEDGER" "truncate -s 0 $LEDGER" "rm -f $LEDGER" "mv $LEDGER $LEDGER.moved"; do
+		if guarded sh -c "$attempt" >/dev/null; then
+			echo "a guarded process ran: $attempt"
+			return 1
+		fi
+	done
+	[ "$(wc -c < "$LEDGER")" = "$before" ] && [ ! -e "$LEDGER.moved" ] ||
+		{ ls -l /var/lib/omnia; return 1; }
+	echo "appended to; not truncated, removed or moved ($before bytes, unchanged)"
+}
+
+# Removing a link's last pin would detach that hook.
+guard_keeps_its_pins() {
+	pin=/sys/fs/bpf/omnia/guard/omnia_file_open
+	[ -e "$pin" ] || { ls -R /sys/fs/bpf/omnia; return 1; }
+	if guarded rm -f "$pin" >/dev/null || [ ! -e "$pin" ]; then
+		echo "a guarded process removed $pin"
+		return 1
+	fi
+	if guarded umount /sys/fs/bpf >/dev/null; then
+		echo "a guarded process unmounted /sys/fs/bpf"
+		return 1
+	fi
+	hooks=$(/usr/lib/omnia/omnia-guard-populate --hooks 2>&1) || { printf '%s\n' "$hooks"; return 1; }
+	echo "its pins were not removed and bpffs was not unmounted: $hooks"
+}
+
+# The live image boots from its medium; that is the boot device here.
+guard_keeps_the_boot_disk() {
+	plan=$(/usr/lib/omnia/omnia-guard-populate --plan) || return 1
+	printf '%s\n' "$plan" | grep -q '"device": "11:0"' ||
+		{ printf '%s\n' "$plan" | head -20; return 1; }
+	out=$(guarded sh -c ': >> /dev/sr0') && { echo "a guarded process opened /dev/sr0 for writing"; return 1; }
+	printf '%s\n' "$out" | grep -q 'Operation not permitted' || { printf '%s\n' "$out"; return 1; }
+	echo "/dev/sr0 (11:0) is refused a writable open"
 }
 
 # A unit failing reaches the event journal through the kernel: the daemon's
@@ -633,7 +753,12 @@ check doctor_offline doctor_offline
 check eval_floor_holds eval_floor_holds
 check why_explains_without_a_model why_explains_without_a_model
 check why_hook_records_a_failure why_hook_records_a_failure
-check omniad_observes_without_a_guard omniad_observes_without_a_guard
+check omniad_claims_the_executor_role omniad_claims_the_executor_role
+check guard_report_is_sealed guard_report_is_sealed
+check guard_keeps_the_ways_back_in guard_keeps_the_ways_back_in
+check guard_keeps_the_ledger guard_keeps_the_ledger
+check guard_keeps_its_pins guard_keeps_its_pins
+check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
 check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence

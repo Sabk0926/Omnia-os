@@ -1,15 +1,22 @@
-# The self-preservation floor.
+# The self-preservation floor: BPF-LSM programs that refuse omnia.slice --
+# omniad and everything it starts -- the few actions an unattended machine
+# cannot recover from. omnia_guard.bpf.c has the list; omnia-guard-populate
+# --plan shows what they cover on this machine.
 #
-# Shipped disabled. The guard protects the executor daemon's cgroup, and there
-# is no executor yet: omniad is not written. Nor is omnia-guard-populate, which
-# fills the guard's maps -- and a guard with empty maps enforces nothing, so the
-# loader refuses to attach one. Enable this alongside omniad, not before.
+# Enabled by default. On a kernel without 'bpf' in its LSM list it still runs:
+# it reports the guard Absent to the kernel module, which seals that answer
+# for the boot, and omniad observes without acting.
 [Unit]
 Description=Omnia self-preservation floor (BPF LSM guard)
-Documentation=file:///usr/share/doc/omnia-bpf/copyright
+Documentation=man:omnia-guard-populate(8)
 DefaultDependencies=no
-After=local-fs.target sys-fs-bpf.mount
+# The module must be loaded to take the report, and the slice must exist as a
+# cgroup for its id to be guarded.
+Wants=omnia.slice
+After=local-fs.target sys-fs-bpf.mount systemd-modules-load.service omnia.slice
 Before=omniad.service
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Service]
 Type=oneshot

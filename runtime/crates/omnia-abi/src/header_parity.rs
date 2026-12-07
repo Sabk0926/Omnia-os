@@ -409,6 +409,7 @@ fn every_ioctl_request_matches_the_header_macro() {
         ("OMNIA_IOC_GUARD", ioctl::IOC_GUARD),
         ("OMNIA_IOC_CLAIM", ioctl::IOC_CLAIM),
         ("OMNIA_IOC_HEARTBEAT", ioctl::IOC_HEARTBEAT),
+        ("OMNIA_IOC_SET_GUARD", ioctl::IOC_SET_GUARD),
     ] {
         assert_eq!(
             ioctl_from_header(name),

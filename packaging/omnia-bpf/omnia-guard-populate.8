@@ -1,0 +1,125 @@
+.TH OMNIA-GUARD-POPULATE 8 "December 2026" "Omnia OS" "System Administration"
+.SH NAME
+omnia\-guard\-populate \- fill the Omnia guard's maps and report it to the kernel
+.SH SYNOPSIS
+.B /usr/lib/omnia/omnia\-guard\-populate
+.br
+.B /usr/lib/omnia/omnia\-guard\-populate \-\-plan
+.br
+.B /usr/lib/omnia/omnia\-guard\-populate \-\-hooks
+.br
+.B /usr/lib/omnia/omnia\-guard\-populate \-\-report
+.RB { absent | degraded }
+.SH DESCRIPTION
+The guard is a set of BPF\-LSM programs that refuse processes in
+.B omnia.slice
+\(em
+.BR omniad (8)
+and everything it starts \(em the few actions an unattended machine cannot
+recover from. The programs only match; what they protect is data in their
+maps, and this program writes it. It runs once per boot from
+.BR omnia\-guard.service ,
+through
+.IR /usr/lib/omnia/omnia\-guard\-load ,
+after the programs are attached and before
+.B omniad
+starts.
+.PP
+It protects:
+.TP
+.B the boot disk
+The block devices behind
+.IR / ,
+.IR /boot ,
+.IR /boot/efi
+and a live image's medium, widened to the whole disk, every partition on it,
+and every device beneath a device\-mapper or md device. A guarded process may
+not open them for writing.
+.TP
+.B the ways back in
+.IR /etc/sudoers ,
+.IR /etc/sudoers.d ,
+.IR /etc/ssh ,
+.IR /etc/ssh/sshd_config.d ,
+.IR /etc/pam.d ,
+and each
+.I ~/.ssh
+of root and of every directory in
+.IR /home .
+The files are not written, truncated, re\-moded, re\-owned, removed or
+replaced, and the directories are sealed: nothing in them is removed and
+nothing new appears. A home with no
+.I .ssh
+is sealed itself, since creating one is how a key would get in; what is
+already in it stays writable.
+.TP
+.B the change ledger
+.I /var/lib/omnia/changes.jsonl
+may be appended to and nothing else. It is also made append\-only with the
+kernel's own attribute
+.RB ( "chattr +a" ),
+which binds every process, and the guard keeps a guarded process from
+clearing it.
+.TP
+.B the guard itself
+Its pins under
+.I /sys/fs/bpf/omnia
+are not removed, and
+.I /sys/fs/bpf
+is not unmounted: removing a link's last pin would detach it.
+.TP
+.B the root filesystem
+It is not unmounted.
+.PP
+Unmounts are refused in the host's mount namespace only. In a unit's private
+namespace an unmount changes that unit's view and nothing else, and systemd
+relies on it: hiding
+.I /sys/fs/bpf
+from a sandboxed service starts by unmounting it there.
+.PP
+Each directory above a protected path may not be removed or renamed either.
+Then it adds
+.BR omnia.slice 's
+cgroup to the guarded set \(em last, so the guard switches on whole \(em
+counts the attached hooks, and tells the
+.B omnia_kmod
+module the guard is Active, or Degraded if a hook or a map entry is missing.
+The module keeps the first report of the boot and refuses any other, and
+.B omniad
+acts on its own only while it says Active.
+.SH OPTIONS
+.TP
+.B \-\-plan
+Print, as JSON, what would be protected on this machine, with the inode and
+device numbers the kernel will see. Changes nothing.
+.TP
+.B \-\-hooks
+Count the guard's programs that are attached, asking the kernel about each
+pin under
+.IR /sys/fs/bpf/omnia/guard ,
+and say why any missing one is missing. Exits 0 when all are.
+.TP
+.BR "\-\-report absent" | degraded
+Report a guard that could not be established. The loader does this when the
+kernel has no BPF LSM, or when loading fails.
+.SH LIMITS
+The guard follows what a guarded process does itself. A request it makes to
+a process outside the slice \(em to systemd over D\-Bus, say \(em is that
+process's action, not its own;
+.BR omniad 's
+unit keeps it from starting arbitrary ones. Files and homes created after
+boot are covered at the next boot. Installing a package that writes to a
+protected path fails when the executor does it, which is the point: a person
+can.
+.SH ENVIRONMENT
+.TP
+.B BPFTOOL
+The bpftool binary to run, instead of the first
+.B bpftool
+on the path.
+.SH EXIT STATUS
+0 when the guard is Active, or the requested report was taken; 1 otherwise.
+.SH SEE ALSO
+.BR omniad (8),
+.BR bpftool (8),
+.BR chattr (1)

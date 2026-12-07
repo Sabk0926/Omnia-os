@@ -110,8 +110,13 @@ struct omnia_stats {
 #define OMNIA_IOC_EMIT		_IOW(OMNIA_IOC_MAGIC, 0x03, struct omnia_event)
 #define OMNIA_IOC_SUBSCRIBE	_IOW(OMNIA_IOC_MAGIC, 0x04, __u64)
 #define OMNIA_IOC_GUARD		_IOR(OMNIA_IOC_MAGIC, 0x05, struct omnia_guard_status)
+/* Refused (EACCES) unless the guard last reported Active. */
 #define OMNIA_IOC_CLAIM		_IO(OMNIA_IOC_MAGIC,  0x06)
 #define OMNIA_IOC_HEARTBEAT	_IO(OMNIA_IOC_MAGIC,  0x07)
+/* The guard loader reports what it established. Once per boot: the first
+ * report seals it, and so does the first executor claim, so the process the
+ * guard constrains can never be the one that says the guard is there. */
+#define OMNIA_IOC_SET_GUARD	_IOW(OMNIA_IOC_MAGIC, 0x08, struct omnia_guard_status)
 
 /* ---- in-kernel helpers -------------------------------------------------- */
 #ifdef __KERNEL__

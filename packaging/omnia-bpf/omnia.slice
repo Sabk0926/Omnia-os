@@ -1,0 +1,8 @@
+# Where omniad and everything it starts run. The guard (omnia-guard.service)
+# keys on this slice's cgroup: a process in it, or in any cgroup below it, is
+# refused the actions on the never-list. Anything a person starts outside it
+# is not affected.
+[Unit]
+Description=Omnia: the daemon and what it starts, under the guard
+Documentation=man:omnia-guard-populate(8) man:omniad(8)
+Before=slices.target

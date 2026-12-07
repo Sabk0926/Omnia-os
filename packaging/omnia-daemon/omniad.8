@@ -35,8 +35,12 @@ machine, and watches it with a heartbeat.
 .B omniad
 claims that role only while the guard reports that its BPF\-LSM programs are
 enforcing the never\-list, so the machine is never autonomous and unguarded at
-once. Otherwise it observes and records why. This version acts on nothing
-either way.
+once. Otherwise it observes and records why. It runs in
+.BR omnia.slice ,
+the cgroup the guard keys on, so the never\-list binds it and everything it
+starts; see
+.BR omnia\-guard\-populate (8)
+for what that covers. This version acts on nothing either way.
 .B autonomy = false
 under
 .B [daemon]
@@ -60,5 +64,6 @@ reports a daemon whose status is older than thirty seconds as stopped.
 The event journal.
 .SH SEE ALSO
 .BR omni (1),
+.BR omnia\-guard\-populate (8),
 .BR omnia\-modeld (8),
 .BR systemd.service (5)
