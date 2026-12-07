@@ -130,14 +130,38 @@ or
 or ending in
 .BR ? )
 is passed by the shell hook to
-.BR "omni intent" .
-A question is answered as by
+.BR "omni intent" ,
+which routes it. A question is answered as by
 .BR chat .
-A request is shown with the
+An action ("restart nginx") is shown as its exact command and run, through
+.BR act ,
+only on a yes typed at the terminal. A request to build something lasting is
+shown with the
 .B ask
-command that would build it, and built only on a yes typed at the terminal; one
-the parts cannot build is answered as a question. Anything else fails with
-"command not found" as before. Real commands never reach the hook.
+command that would build it, and built only on a yes; one the parts cannot
+build is answered as a question. Anything else fails with "command not found"
+as before. Real commands never reach the hook. Fixed rules decide the clear
+cases; the local model decides the rest, inside a grammar that allows only a
+question, a build, "unsure" (which asks you), or an action the line's verb can
+mean. With
+.B model = false
+under
+.BR [router] ,
+or no model running, an unclear line is answered as a question.
+.TP
+.B actions
+The actions a sentence can ask for, and the ones done on this machine, with
+how to take each back.
+.TP
+.BI "act " "action " \fR[\fIargument\fR]
+Run one action yourself. Needs root. The argument is checked against the
+machine, and things a session depends on are refused. It shows the command and
+asks first, unless given
+.BR \-\-yes .
+It is recorded in the change ledger before it runs and again with how it went.
+.TP
+.B "eval router"
+Score the router on its frozen set of typed lines, with the local model.
 .TP
 .BI "intent \-\- " words
 What the shell hook runs. Exits 127, having printed nothing, when the words are
@@ -194,7 +218,8 @@ script is refused.
 Close a proposal without changing anything.
 .TP
 .BI "undo " id
-Remove an applied change's package from this machine.
+Remove an applied change's package from this machine, or take back an action
+by running the command it was recorded with.
 .SH OPTIONS
 .TP
 .BR \-\-planner " model|stub"

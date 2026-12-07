@@ -136,9 +136,15 @@ Now ask the machine things, straight at the prompt:
 is my disk full                       # it reads df first, then answers and cites it
 what is listening on port 22
 how much memory is free
-back up my documents every night     # a request: shows the command, builds on a yes
+please install htop                   # an action: shows the command, runs on a yes
+set the timezone to Berlin
+back up my documents every night     # something to build: shows the command, builds on a yes
+omni actions                          # every action you can ask for, and what was done
 omni chat                             # a conversation, for follow-up questions
 ```
+
+An action is recorded, and `sudo omni undo <id>` takes it back; the id is printed when
+it runs, and `omni actions` lists them.
 
 A line only gets an answer when it reads like a sentence and isn't a command, so `ls`
 and typos behave as they always have. Leave out apostrophes at the prompt (`whats`, not
@@ -148,7 +154,7 @@ Without a model, a question still shows what the machine looked at.
 `omni ask` now plans with the model instead of the stub. Ask for the backup again and it
 says the machine already has one, rather than building a second.
 
-The second boot entry runs the same 39-check self-test that CI runs, and prints
+The second boot entry runs the same 40-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 

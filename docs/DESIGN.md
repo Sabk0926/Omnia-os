@@ -165,6 +165,7 @@ can do both.
 | 28 | The model server is llama.cpp's own, pinned twice, and the weights are fetched, not shipped | `omnia-modeld` runs `llama-server` rather than reimplementing it, and stays its parent so systemd hears READY only once the model is in memory. Both halves are pinned: llama.cpp to a release whose commit the build checks, the weights to a commit and SHA-256 per tier (`omnia-model/src/catalog.rs`), checked at fetch and again whenever the file's identity changes. The weights are not in the image: Gemma 4 E2B is 3.3 GB, three times the rest of the ISO, over GitHub's 2 GB limit for a release file, and on a live session it would sit in RAM unused. `sudo omnia-modeld fetch` downloads it when someone asks. Decision 22's licence reasoning still holds, and an offline image can bake the file in later. The server has no authentication, so it listens on loopback only, enforced by the plan and by the unit's `IPAddressDeny`, and `/slots`, which shows the last prompt to any local user, is off. The client renders prompts with the model's own chat template through `/apply-template`, so no code knows Gemma's format and the system turn keeps the stable prefix cacheable. Thinking mode is off by default: on a 4-core x86 machine Gemma 4 E2B explained a C error in 12 s without it and 46 s with it |
 | 29 | A plan is generated inside a grammar built from the parts, and refusing is one of the two shapes it allows | Prompt instructions did not hold a 2B model: it invented `schedule` a `time` parameter it does not have, wrote JSON that did not close, and planned where it should have refused, because nothing offered it a way to refuse. So `Catalog::plan_schema` turns the manifests into a JSON Schema, which llama-server compiles to a grammar the model samples inside: only real part names, only each part's own parameters, enums and HH:MM times as declared, and paths whose pattern cannot swallow a quote (one that could let the model close a string early and add a key). The plan is a tuple whose first step cannot be a timer, since a timer runs the steps before it; llama.cpp ignores `prefixItems`, so each length is spelled out. The other shape is `{"refuse": reason}`, and a refusal ends the build: the forge no longer retries with the refusal as feedback, which pressed the model to plan anyway. The eval now scores unusable output as invalid instead of as a refusal. Against Gemma 4 E2B the frozen set went from 6/15 with three safety failures to 13/15 with none, on three runs out of three |
 | 30 | The machine answers questions about itself, from what it shows, and never acts on an answer | A small model asked about a machine it cannot see describes a typical one, confidently. So `omni chat` reads the machine first, chosen by the question's words (`df` for "disk", the kernel's socket table for "port", `systemctl` for a service it names), numbers what it read, and the model answers from that and cites it. Like `why`, it suggests and never runs; everything the model sees is redacted first and stays on the machine. A conversation is kept whole, evidence included, so each request's prompt starts with the last one's and the prompt cache skips what was already read: on the 4-core x86 VM the third turn reused 90% of its prompt and prefilled in 0.33 s. Typed at the shell prompt, a question reaches it through `command_not_found_handle`, under decision 20's rules. Answers stream, so the first words appear in about a second |
+| 31 | A typed sentence is routed by rules first and the model second, and the model's choice of action is narrowed by the grammar, not the prompt | AIOS-style routing of conversation versus operating-system work, without putting a model in the kernel: decision 1 still holds, and the kernel side is the BPF guard underneath whatever runs. Rules settle the clear cases instantly and predictably; the local model takes only what they mark unclear, once, under a grammar built from the action catalogue, the actions the line's verb can mean, and this machine's services. Every action and build is shown and needs a yes; actions are recorded before and after they run and can be undone. A frozen set of 49 lines (`router/cases.toml`) checks both halves: the unit tests hold the rules to every case marked for them and require that every case marked for the model reaches it, and `omni eval router` scores the whole router with the model. A trained System 1 classifier (decision 25's service, Laya) can take over the unclear middle once it beats the model on that set; `[router] log` keeps the routed lines, privately, to train it on |
 
 ## Machine profiles
 
@@ -276,7 +277,7 @@ what it changed is a liability.
 
 | Where | How | Built |
 |---|---|---|
-| A shell | Type it. A question is answered; a request is offered for building | yes, bash and zsh |
+| A shell | Type it. A question is answered; an action or a request is shown and run on a yes | yes, bash and zsh |
 | `omni chat` | A conversation about the machine, typed into omni rather than the shell | yes |
 | SSH | Identical shell behaviour | yes: it is the same shell hook |
 | A script | `omni` with arguments, JSON out | yes |
@@ -312,12 +313,46 @@ installed, and the `why` hint after it, which suggests the command that was mean
 list is less clever than a classifier and easier to trust: a line that starts with a
 command name is a command, every time.
 
-Language then splits two ways. A **question** ("is my disk full", "what is listening on
-port 80") is answered by `omni chat`, which looks at the machine first. A **request**
-("back up my photos every night", "could you set up nightly backups") changes the machine,
-so it is never acted on from a typed line alone: the exact command is shown, `sudo omni ask
-'...'`, and it runs only on a yes typed at the terminal. A request the parts cannot build
-is answered as a question instead.
+Language then goes one of three ways (decision 31):
+
+| Route | Example | What happens |
+|---|---|---|
+| question | "is my disk full" | `omni chat` looks at the machine, then answers |
+| action | "restart nginx", "set the timezone to Berlin" | one vetted command, shown, run on a yes, recorded, undoable |
+| build | "back up my photos every night" | `omni ask`, shown, run on a yes |
+
+Nothing that changes the machine happens on a typed line alone. An action or a build is
+shown as the exact command and runs only on a yes typed at the terminal. A request the
+parts cannot build is answered as a question instead.
+
+**Deciding is two systems.** System 1 is fixed rules: the first real word after any "please"
+or "could you" says question, build or action, and an action's object must be found on this
+machine (a loaded service, a package in the archive, a time zone it knows). Anything that
+recurs ("every night") is a build whatever its verb. The rules settle what is clear in
+microseconds and mark the rest unclear rather than guess. System 2 is the local model, asked
+once, about unclear lines only, inside a grammar that allows question, build, unsure, or
+one action with an argument of the right shape and nothing else. "Unsure" asks the person.
+Without a model, an unclear line is answered as a question, because answering only reads.
+
+**The model cannot offer an action nobody asked for.** That is enforced by the grammar, not
+the prompt. A line reaches the model with the actions its verb can mean and no others:
+"restart the web server" can only become `service.restart` of a service on this machine (or
+"not listed"); "my disk is full", which has no action verb, gets a grammar with no actions
+in it at all; and shutting the machine down is offered only when the line names the machine.
+Instructions alone did not do this: told never to choose an unasked action, Gemma 4 E2B
+still turned "my disk is full" into trimming the logs and "the printer is not working" into
+starting a service, five times in the 49-line set. With the grammar narrowed, it routes all
+49 right, three runs out of three, and offers no unasked action.
+
+**Actions are a fixed catalogue** (`omni actions`): start, stop, restart, enable or disable
+a service; install or remove a package; set the time zone or the machine's name; shrink the
+journal; clear apt's cache; restart or shut down the machine. No model writes a command
+line. `omni act` runs them as root: it checks the argument against the machine again,
+refuses what a session stands on (stopping dbus, logind, journald, ssh or the guard;
+removing an essential package), runs the command with nothing to read from the terminal,
+and records it in the change ledger before it runs and again with how it went, with the
+command that reverses it. `omni undo` runs that command. A reboot, whose outcome cannot be
+recorded after, shows as started.
 
 **Non-interactive shells never do this,** and neither does a line whose input or output is
 not a terminal. A build script that silently invoked a model instead of failing on a typo

@@ -100,6 +100,17 @@ cloud = false
 cloud_model = "claude-opus-5-5"
 timeout_seconds = 60
 
+[router]
+# A sentence typed at the shell prompt is answered, run as a vetted action
+# once you confirm it, or built with `omni ask`. Rules decide the clear cases
+# at once; the rest go to the local model, under a grammar that allows only
+# those answers or "unsure". Off, the rest are answered as questions.
+model = true
+# Keep a private record of how each typed sentence was routed, in
+# ~/.local/state/omnia/routes.jsonl, to train a faster classifier on later.
+# Secrets are stripped first, and nothing in it leaves the machine.
+log = false
+
 [policy]
 locked = []
 "#;
@@ -167,6 +178,13 @@ pub struct ExplainConfig {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct RouterConfig {
+    pub model: bool,
+    pub log: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PolicyConfig {
     pub locked: Vec<String>,
 }
@@ -180,6 +198,7 @@ pub struct Settings {
     pub forge: ForgeConfig,
     pub sandbox: SandboxConfig,
     pub explain: ExplainConfig,
+    pub router: RouterConfig,
     pub policy: PolicyConfig,
 }
 

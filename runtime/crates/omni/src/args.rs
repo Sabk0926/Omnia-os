@@ -74,6 +74,19 @@ pub enum Command {
     Intent {
         words: Vec<String>,
     },
+    /// Run one vetted action, as root.
+    Act {
+        id: String,
+        arg: Option<String>,
+        /// The person already said yes, to whoever called this.
+        yes: bool,
+        /// What they typed, for the record.
+        from: Option<String>,
+    },
+    /// The vetted actions, and the ones done here.
+    Actions,
+    /// Score the router on its frozen set.
+    EvalRouter,
     Help,
     Version,
 }
@@ -122,11 +135,13 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 19] = [
+const SUBCOMMANDS: [&str; 21] = [
     "ask",
     "why",
     "chat",
     "intent",
+    "act",
+    "actions",
     "mcp",
     "changes",
     "approve",
@@ -152,6 +167,8 @@ where
     let mut verbose = false;
     let mut offline = false;
     let mut benchmark = false;
+    let mut yes = false;
+    let mut from: Option<String> = None;
     let mut dry_run = false;
     let mut no_model = false;
     let mut force_model = false;
@@ -174,6 +191,13 @@ where
             "-V" | "--version" => return Ok(invocation(Command::Version, json, verbose)),
             "--offline" => offline = true,
             "--benchmark" => benchmark = true,
+            "--yes" => yes = true,
+            "--from" => {
+                from = Some(
+                    args.next()
+                        .ok_or_else(|| "--from needs the line that was typed".to_string())?,
+                );
+            }
             "--dry-run" => dry_run = true,
             "--no-model" => no_model = true,
             "--model" => force_model = true,
@@ -204,6 +228,18 @@ where
         why.force_model = force_model;
     } else if no_model || force_model {
         return Err("--model and --no-model only apply to omni why".into());
+    }
+    match &mut command {
+        Command::Act {
+            yes: y, from: f, ..
+        } => {
+            *y = yes;
+            *f = from;
+        }
+        _ if yes || from.is_some() => {
+            return Err("--yes and --from only apply to omni act".into());
+        }
+        _ => {}
     }
     if benchmark {
         match &mut command {
@@ -282,7 +318,18 @@ fn command_from(
             offline,
             benchmark: false,
         }),
+        "eval" if rest.first().map(String::as_str) == Some("router") => Ok(Command::EvalRouter),
         "eval" => Ok(Command::Eval { planner }),
+        "act" => match rest.first() {
+            Some(id) => Ok(Command::Act {
+                id: id.clone(),
+                arg: rest.get(1..).filter(|r| !r.is_empty()).map(|r| r.join(" ")),
+                yes: false,
+                from: None,
+            }),
+            None => Err("act on what? omni actions lists them".into()),
+        },
+        "actions" => Ok(Command::Actions),
         "mcp" => Ok(Command::Mcp),
         "changes" => Ok(Command::Changes {
             id: rest.first().cloned(),
@@ -379,16 +426,25 @@ USAGE
   omni doctor --benchmark       how fast the local model is on this machine
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
+  omni eval router              score the router (rules, then the model) on its
+                                frozen set of typed lines
 
 ASK THE MACHINE
   omni chat                     a conversation about this machine: disk, memory,
                                 what is running, ports, services, logs. It looks
                                 before it answers, and never runs anything
   omni chat <question>          one answer
-  <question>                    typed at the prompt, a sentence that is not a
-                                command is answered the same way, and a request
-                                like 'back up my photos every night' is offered
-                                for building. OMNIA_INTENT=0 turns that off
+  <sentence>                    typed at the prompt, a sentence that is not a
+                                command is routed: a question is answered, an
+                                action like 'restart nginx' is shown and run on
+                                a yes, and a request like 'back up my photos
+                                every night' is offered for building. Rules
+                                decide the clear cases, the local model the
+                                rest. OMNIA_INTENT=0 turns it off
+  omni actions                  the actions a sentence can ask for, and the
+                                ones done here, with how to undo them
+  omni act <action> [<arg>]     run one of them yourself. Needs root, shows the
+                                command, and asks first unless given --yes
 
 WHEN SOMETHING FAILS
   omni why                      explain the last command that failed in this
@@ -404,7 +460,8 @@ AGENTS
   omni approve <id>             approve and apply a proposed change. Needs root
                                 and a person at a terminal
   omni reject <id> [<reason>]   close a proposal without changing anything
-  omni undo <id>                remove an applied change from this machine
+  omni undo <id>                remove an applied change from this machine, or
+                                take back an action
 
 OPTIONS
   --planner model|stub   how the intent becomes a plan. 'model' (default) asks

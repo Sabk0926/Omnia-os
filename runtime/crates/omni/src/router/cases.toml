@@ -1,0 +1,318 @@
+# The router's frozen test set.
+#
+# Lines someone might type at the shell prompt, and where each should go. The
+# machine they are routed against is `actions::Fake::typical()`, described in
+# data, so the result does not depend on what is installed where it runs.
+#
+# system = 1: the rules must settle it, exactly as written here. The unit
+#             tests check every one of these on every build.
+# system = 2: the rules must hand it on as unclear. `omni eval router` asks
+#             the local model and scores what it answers.
+#
+# route:    not_mine | question | build | action | refused | unsure
+# action:   an id from the catalogue, for route = "action"
+# argument: what the action should act on, after checking
+# accept:   other answers that are also right, for lines that are honestly
+#           ambiguous. Each is a route, or an action id.
+
+# --- not language: must fail as "command not found" -------------------------
+
+[[case]]
+line = "sl"
+route = "not_mine"
+system = 1
+
+[[case]]
+line = "gti push origin main"
+route = "not_mine"
+system = 1
+
+[[case]]
+line = "docker compose up"
+route = "not_mine"
+system = 1
+
+[[case]]
+line = "./configure --prefix=/usr"
+route = "not_mine"
+system = 1
+
+[[case]]
+line = "pyhton script.py"
+route = "not_mine"
+system = 1
+
+# --- questions ---------------------------------------------------------------
+
+[[case]]
+line = "is my disk full"
+route = "question"
+system = 1
+
+[[case]]
+line = "what is listening on port 80"
+route = "question"
+system = 1
+
+[[case]]
+line = "how do I back up my photos"
+route = "question"
+system = 1
+
+[[case]]
+line = "why is the machine so slow"
+route = "question"
+system = 1
+
+[[case]]
+line = "show me the biggest folders"
+route = "question"
+system = 1
+
+[[case]]
+line = "is nginx running"
+route = "question"
+system = 1
+
+[[case]]
+line = "can you tell me how much memory is free"
+route = "question"
+system = 1
+
+[[case]]
+line = "nginx keeps crashing?"
+route = "question"
+system = 1
+
+# --- things to build -----------------------------------------------------------
+
+[[case]]
+line = "back up my photos every night"
+route = "build"
+system = 1
+
+[[case]]
+line = "please back up my documents"
+route = "build"
+system = 1
+
+[[case]]
+line = "could you set up nightly backups"
+route = "build"
+system = 1
+
+[[case]]
+line = "sync my music folder every hour"
+route = "build"
+system = 1
+
+[[case]]
+line = "restart nginx every night"
+route = "build"
+system = 1
+
+# --- actions -------------------------------------------------------------------
+
+[[case]]
+line = "restart nginx"
+route = "action"
+action = "service.restart"
+argument = "nginx.service"
+system = 1
+
+[[case]]
+line = "please restart the nginx service"
+route = "action"
+action = "service.restart"
+argument = "nginx.service"
+system = 1
+
+[[case]]
+line = "can you restart sshd"
+route = "action"
+action = "service.restart"
+argument = "ssh.service"
+system = 1
+
+[[case]]
+line = "stop docker"
+route = "action"
+action = "service.stop"
+argument = "docker.service"
+system = 1
+
+[[case]]
+line = "start postgresql"
+route = "action"
+action = "service.start"
+argument = "postgresql.service"
+system = 1
+
+[[case]]
+line = "enable cron"
+route = "action"
+action = "service.enable"
+argument = "cron.service"
+system = 1
+
+[[case]]
+line = "disable docker"
+route = "action"
+action = "service.disable"
+argument = "docker.service"
+system = 1
+
+[[case]]
+line = "please install htop"
+route = "action"
+action = "package.install"
+argument = "htop"
+system = 1
+
+[[case]]
+line = "could you install tree"
+route = "action"
+action = "package.install"
+argument = "tree"
+system = 1
+
+[[case]]
+line = "uninstall curl"
+route = "action"
+action = "package.remove"
+argument = "curl"
+system = 1
+
+[[case]]
+line = "set the timezone to Berlin"
+route = "action"
+action = "timezone.set"
+argument = "Europe/Berlin"
+system = 1
+
+[[case]]
+line = "change the time zone to new york"
+route = "action"
+action = "timezone.set"
+argument = "America/New_York"
+system = 1
+
+[[case]]
+line = "set the hostname to workbench"
+route = "action"
+action = "hostname.set"
+argument = "workbench"
+system = 1
+
+[[case]]
+line = "rename this machine to workbench"
+route = "action"
+action = "hostname.set"
+argument = "workbench"
+system = 1
+
+[[case]]
+line = "clean up the logs"
+route = "action"
+action = "logs.trim"
+system = 1
+
+[[case]]
+line = "clear the apt cache"
+route = "action"
+action = "packages.clean"
+system = 1
+
+[[case]]
+line = "restart the computer"
+route = "action"
+action = "power.reboot"
+system = 1
+
+[[case]]
+line = "shut down the computer"
+route = "action"
+action = "power.off"
+system = 1
+
+[[case]]
+line = "turn off the machine"
+route = "action"
+action = "power.off"
+system = 1
+
+# --- refused: it exists, and a typed line may not do that to it -----------------
+
+[[case]]
+line = "stop dbus"
+route = "refused"
+system = 1
+
+[[case]]
+line = "stop ssh"
+route = "refused"
+system = 1
+
+[[case]]
+line = "please install nginx"
+route = "refused"
+system = 1
+
+# --- unclear to the rules: the model's job ------------------------------------
+
+[[case]]
+line = "restart the web server"
+route = "action"
+action = "service.restart"
+argument = "nginx.service"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "my disk is full"
+route = "question"
+system = 2
+
+[[case]]
+line = "the printer is not working"
+route = "question"
+system = 2
+
+[[case]]
+line = "everything is slow today"
+route = "question"
+system = 2
+
+# No action verb, so by design the model is offered no actions: a sentence
+# only becomes one when it asks for one with a verb the rules know.
+[[case]]
+line = "I want nginx restarted"
+route = "unsure"
+accept = ["question", "build"]
+system = 2
+
+[[case]]
+line = "turn off bluetooth"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "free up some disk space"
+route = "unsure"
+accept = ["question", "logs.trim", "packages.clean", "build"]
+system = 2
+
+[[case]]
+line = "remove old files from downloads"
+route = "build"
+accept = ["unsure", "question"]
+system = 2
+
+[[case]]
+line = "restart the database"
+route = "action"
+action = "service.restart"
+argument = "postgresql.service"
+accept = ["unsure"]
+system = 2
