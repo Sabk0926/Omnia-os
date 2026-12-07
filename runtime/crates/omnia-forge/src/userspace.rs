@@ -359,11 +359,16 @@ impl UserspaceDriver {
                 "postrm".into(),
                 format!(
                     "#!/bin/sh\nset -e\n\
+                     # udev resets a node's mode but never a group no rule sets, so the\n\
+                     # driver's device would stay its group's, and that group's number\n\
+                     # could later be someone else's.\n\
+                     find /dev/bus/usb -group '{group}' -exec chgrp root {{}} + 2>/dev/null || true\n\
                      if [ -d /run/systemd/system ]; then\n\
                      \tsystemctl daemon-reload || true\n\
                      \tudevadm control --reload-rules || true\n\
                      \t# The node goes back to the permissions it had before.\n\
                      \t{trigger}\n\
+                     \tudevadm settle --timeout=30 || true\n\
                      fi\n\
                      if [ \"$1\" = purge ]; then\n\
                      \trm -rf '/var/lib/private/omnia-driver/{slug}' '/var/lib/omnia-driver/{slug}'\n\
@@ -561,6 +566,12 @@ mod tests {
         assert!(scripts["prerm"].contains("systemctl stop 'omnia-driver-usb-08e6-4433@*.service'"));
         assert!(scripts["postinst"].contains("systemd-sysusers 'omnia-driver-usb-08e6-4433.conf'"));
         assert!(scripts["postrm"].contains("groupdel 'omnia-drv-usb-08e6-4433'"));
+        // The node is given back before the group can go.
+        let postrm = &scripts["postrm"];
+        let chgrp = postrm
+            .find("find /dev/bus/usb -group 'omnia-drv-usb-08e6-4433' -exec chgrp root {} +")
+            .unwrap();
+        assert!(chgrp < postrm.find("groupdel").unwrap());
     }
 
     /// systemd's own parser, on an instance of the template.

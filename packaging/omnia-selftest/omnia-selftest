@@ -1090,8 +1090,13 @@ driver_has_its_device_and_nothing_else() {
 	[ "${uid:-0}" -ge 61184 ] && [ "$uid" -le 65519 ] &&
 		[ "$cgroup" = "/omnia.slice/omnia-drivers.slice/$unit" ] ||
 		{ echo "uid '$uid', cgroup '$cgroup'"; return 1; }
-	seen=$(nsenter -t "$pid" -m -- find /dev/bus/usb -type c 2>/dev/null)
+	# Not -type c: the node is mounted over a placeholder file, and find reads
+	# the placeholder's type from the directory. stat follows the mount.
+	seen=$(nsenter -t "$pid" -m -- find /dev/bus/usb -mindepth 1 ! -type d 2>&1)
 	[ "$seen" = "$node" ] || { echo "it sees: $seen"; return 1; }
+	inside=$(nsenter -t "$pid" -m -- stat -c '%F %t:%T' "$node" 2>&1)
+	[ "$inside" = "$(stat -c '%F %t:%T' "$node")" ] ||
+		{ echo "inside it is: $inside"; return 1; }
 	[ "$(stat -c %G:%a "$node")" = "omnia-drv-usb-08e6-4433:660" ] || { ls -l "$node"; return 1; }
 	for _ in $(seq 10); do
 		grep -q 'e6 08 33 44' /var/lib/omnia-driver/usb-08e6-4433/descriptor 2>/dev/null && break
