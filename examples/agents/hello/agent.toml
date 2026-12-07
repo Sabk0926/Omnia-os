@@ -1,0 +1,18 @@
+# An example agent. Install it with:
+#   sudo omni agent install /usr/share/omnia/examples/agents/hello --start
+name = "hello"
+version = "0.1.0"
+description = "Asks the model for a sentence once a minute and keeps the last one"
+
+[run]
+exec = ["./hello.sh"]
+
+# Without this section it gets no model at all.
+[model]
+tokens_per_day = 5000
+max_tokens_per_request = 32
+
+[resources]
+memory_max = "64M"
+cpu_quota = "10%"
+tasks_max = 8

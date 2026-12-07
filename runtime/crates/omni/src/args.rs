@@ -15,9 +15,45 @@
 //! several words become an intent, a single unrecognised word is a mistyped
 //! subcommand and gets told so.
 
+/// `omni agent ...`: agents, managed like applications.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AgentCommand {
+    /// Build an agent's package from its directory and install it.
+    Install {
+        dir: String,
+        start: bool,
+    },
+    List,
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+    },
+    Pause {
+        name: String,
+    },
+    Resume {
+        name: String,
+    },
+    Remove {
+        name: String,
+    },
+    Logs {
+        name: String,
+    },
+    /// Show an agent's model budget, or set it.
+    Budget {
+        name: String,
+        tokens_per_day: Option<u64>,
+        max_tokens_per_request: Option<u32>,
+    },
+}
+
 /// What the user asked the binary to do.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Agent(AgentCommand),
     /// No arguments: what happened, what was built, what needs a decision.
     Inbox,
     Ask(Ask),
@@ -137,7 +173,8 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 22] = [
+const SUBCOMMANDS: [&str; 23] = [
+    "agent",
     "events",
     "ask",
     "why",
@@ -173,6 +210,7 @@ where
     let mut yes = false;
     let mut from: Option<String> = None;
     let mut dry_run = false;
+    let mut start = false;
     let mut no_model = false;
     let mut force_model = false;
     let mut planner = PlannerChoice::Model;
@@ -202,6 +240,7 @@ where
                 );
             }
             "--dry-run" => dry_run = true,
+            "--start" => start = true,
             "--no-model" => no_model = true,
             "--model" => force_model = true,
             "--install" => install = Install::Always,
@@ -223,6 +262,11 @@ where
     }
 
     let mut command = command_from(positional, planner, install, offline, dry_run)?;
+    match &mut command {
+        Command::Agent(AgentCommand::Install { start: s, .. }) => *s = start,
+        _ if start => return Err("--start only applies to omni agent install".into()),
+        _ => {}
+    }
     if let Command::Why(why) = &mut command {
         if no_model && force_model {
             return Err("--model and --no-model contradict each other".into());
@@ -333,6 +377,7 @@ fn command_from(
             None => Err("act on what? omni actions lists them".into()),
         },
         "actions" => Ok(Command::Actions),
+        "agent" | "agents" => agent_command(rest).map(Command::Agent),
         "events" => Ok(Command::Events),
         "mcp" => Ok(Command::Mcp),
         "changes" => Ok(Command::Changes {
@@ -382,6 +427,79 @@ fn command_from(
                 ),
             })
         }
+    }
+}
+
+fn agent_command(rest: &[String]) -> Result<AgentCommand, String> {
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let name = |verb: &str| -> Result<String, String> {
+        match words.get(1) {
+            Some(name) if words.len() == 2 => Ok((*name).to_string()),
+            Some(_) => Err(format!("omni agent {verb} takes one agent name")),
+            None => Err(format!(
+                "omni agent {verb} which agent? omni agent list shows them"
+            )),
+        }
+    };
+    match words.first().copied() {
+        None | Some("list") => Ok(AgentCommand::List),
+        Some("install") => match words.get(1..) {
+            Some([dir]) => Ok(AgentCommand::Install {
+                dir: (*dir).to_string(),
+                start: false,
+            }),
+            _ => Err("omni agent install <directory>: the directory holding agent.toml".into()),
+        },
+        Some("start") => Ok(AgentCommand::Start {
+            name: name("start")?,
+        }),
+        Some("stop") => Ok(AgentCommand::Stop {
+            name: name("stop")?,
+        }),
+        Some("pause") => Ok(AgentCommand::Pause {
+            name: name("pause")?,
+        }),
+        Some("resume") => Ok(AgentCommand::Resume {
+            name: name("resume")?,
+        }),
+        Some("remove") => Ok(AgentCommand::Remove {
+            name: name("remove")?,
+        }),
+        Some("logs") => Ok(AgentCommand::Logs {
+            name: name("logs")?,
+        }),
+        Some("budget") => {
+            let Some(agent) = words.get(1) else {
+                return Err("omni agent budget which agent?".into());
+            };
+            let number = |word: &str| -> Result<u64, String> {
+                word.parse::<u64>()
+                    .map_err(|_| format!("{word:?} is not a number of tokens"))
+            };
+            let tokens_per_day = words.get(2).map(|w| number(w)).transpose()?;
+            let max_tokens_per_request = words
+                .get(3)
+                .map(|w| {
+                    number(w).and_then(|n| {
+                        u32::try_from(n).map_err(|_| format!("{n} tokens a request is too many"))
+                    })
+                })
+                .transpose()?;
+            if words.len() > 4 {
+                return Err(
+                    "omni agent budget <name> [<tokens a day> [<tokens a request>]]".into(),
+                );
+            }
+            Ok(AgentCommand::Budget {
+                name: (*agent).to_string(),
+                tokens_per_day,
+                max_tokens_per_request,
+            })
+        }
+        Some(other) => Err(format!(
+            "no agent command '{other}': install, list, start, stop, pause, resume, logs, \
+             budget, remove"
+        )),
     }
 }
 
@@ -469,6 +587,21 @@ AGENTS
   omni undo <id>                remove an applied change from this machine, or
                                 take back an action
 
+  Agents are installed and run like applications, each as its own user, in
+  the guard's slice, within its manifest's memory, CPU and model budget:
+  omni agent install <dir>      build the agent in <dir> (its agent.toml and
+                                files) into a package and install it. Needs
+                                root. --start starts it too
+  omni agent list               installed agents: version, state, model today
+  omni agent start|stop <name>  run it (or its timer), or stop it
+  omni agent pause|resume <name>
+                                freeze it where it stands, and thaw it
+  omni agent logs <name>        what it wrote to the journal
+  omni agent budget <name> [<tokens a day> [<tokens a request>]]
+                                its model budget and today's use, or set it
+  omni agent remove <name>      uninstall it; its state is kept until purged
+  Every change is in the ledger: omni actions, and omni undo <id>.
+
 OPTIONS
   --planner model|stub   how the intent becomes a plan. 'model' (default) asks
                          the local model; 'stub' is deterministic and needs no
@@ -499,6 +632,43 @@ mod tests {
 
     fn parse_args(args: &[&str]) -> Result<Invocation, String> {
         parse(args.iter().map(|s| (*s).to_string()))
+    }
+
+    #[test]
+    fn agent_commands_parse() {
+        let agent = |args: &[&str]| match parse_args(args).map(|i| i.command) {
+            Ok(Command::Agent(command)) => Ok(command),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e),
+        };
+        assert_eq!(agent(&["agent"]).unwrap(), AgentCommand::List);
+        assert_eq!(agent(&["agents", "list"]).unwrap(), AgentCommand::List);
+        assert_eq!(
+            agent(&["agent", "install", "./hello", "--start"]).unwrap(),
+            AgentCommand::Install {
+                dir: "./hello".into(),
+                start: true
+            }
+        );
+        assert_eq!(
+            agent(&["agent", "pause", "hello"]).unwrap(),
+            AgentCommand::Pause {
+                name: "hello".into()
+            }
+        );
+        assert_eq!(
+            agent(&["agent", "budget", "hello", "9000", "64"]).unwrap(),
+            AgentCommand::Budget {
+                name: "hello".into(),
+                tokens_per_day: Some(9000),
+                max_tokens_per_request: Some(64)
+            }
+        );
+        assert!(agent(&["agent", "start"]).is_err());
+        assert!(agent(&["agent", "start", "a", "b"]).is_err());
+        assert!(agent(&["agent", "budget", "hello", "lots"]).is_err());
+        assert!(agent(&["agent", "fly", "hello"]).is_err());
+        assert!(parse_args(&["agent", "start", "hello", "--start"]).is_err());
     }
 
     #[test]

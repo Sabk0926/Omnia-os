@@ -143,6 +143,11 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `shell_answers_a_question` | **in a terminal's bash, a question typed at the prompt is answered, while a typo and a real command are left alone, and a script is never answered** |
 | `router_acts_and_undoes` | **a typed "stop omnia-modeld" is shown as the exact command, run on a yes, recorded in the ledger, and taken back by `omni undo`** |
 | `benchmark_runs` | `omni doctor --benchmark` completes every measurement through the unit, including a grammar-constrained plan, and can see the server's memory |
+| `agent_installs_like_a_package` | `omni agent install` builds the example agent into `omnia-agent-hello` and installs it with dpkg; it is listed, and stopped |
+| `agent_runs_as_itself_under_the_guard` | **started, it runs as a dynamic user in `/omnia.slice/omnia-agents.slice/`, asks the model through its socket, and the scheduler counts its tokens under its name** |
+| `agent_pauses_and_resumes` | `omni agent pause` freezes its cgroup and `resume` thaws it |
+| `agent_stop_is_taken_back_by_undo` | `omni agent stop` is recorded in the ledger, and `omni undo` starts it again |
+| `agent_removes_cleanly` | removed, its package, unit and process are gone; purged, so is its state |
 | `modeld_stops_cleanly` | stopping it leaves nothing listening and nothing failed |
 | `builds_and_installs` | `omni ask` builds a capability and dpkg installs it |
 | `reach_is_exact` | its unit names only the source (read-only) and the destination (read-write) |

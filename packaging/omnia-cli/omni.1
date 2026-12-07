@@ -31,6 +31,15 @@ omni \- ask the machine for what you want
 .RI [ reason ]
 .RB | undo
 .IR id }
+.br
+.B omni agent
+.RB { install
+.IR dir " [\fB\-\-start\fR]" | \fBlist\fR | \fBstart\fR | \fBstop\fR | \fBpause\fR | \fBresume\fR | \fBlogs\fR | \fBremove\fR
+.IR name }
+.br
+.B omni agent budget
+.I name
+.RI [ "tokens-a-day " [ tokens-a-request ]]
 .SH DESCRIPTION
 .B omni
 turns a request such as
@@ -228,6 +237,94 @@ Close a proposal without changing anything.
 .BI "undo " id
 Remove an applied change's package from this machine, or take back an action
 by running the command it was recorded with.
+.SH AGENTS AS APPLICATIONS
+An agent of your own is installed and run like an application. It is a
+directory holding an
+.B agent.toml
+manifest and the files it runs:
+.PP
+.RS 4
+.nf
+name = "hello"
+version = "0.1.0"
+description = "Asks the model for a sentence once a minute"
+
+[run]
+exec = ["./hello.sh"]          # or an absolute program
+schedule = "hourly"            # optional: a systemd calendar
+
+[model]                        # optional: without it, no model
+tokens_per_day = 5000
+max_tokens_per_request = 32
+
+[reach]                        # optional
+read = ["/var/lib/omnia/events.jsonl"]
+network = false
+
+[resources]                    # optional; defaults shown
+memory_max = "512M"
+cpu_quota = "50%"
+tasks_max = 64
+.fi
+.RE
+.PP
+.B omni agent install
+builds the directory into a package,
+.BI omnia\-agent\- name\fR,
+with a unit rendered from the manifest, and installs it. The agent then runs as
+its own systemd dynamic user,
+.BI omnia\-agent\- name\fR,
+which owns nothing but its state directory
+.RI ( /var/lib/omnia\-agent/ name ),
+in
+.BR omnia\-agents.slice ,
+which sits below
+.B omnia.slice
+so the guard's never-list binds it, with its manifest's memory, CPU and task
+limits, read-only access to what it declared, no devices, no privileges, and
+no IP to loopback: the model is reached only through
+.IR /run/omnia\-modeld/model.sock ,
+where the model server knows it by name and holds it to its budget (see
+.BR omnia\-modeld (8)).
+Without
+.B network = true
+it has no network at all. Agents together get a fifth of the CPU weight of
+people's work and at most half the memory.
+.PP
+Every step that changes the machine is an action in the ledger, recorded with
+the command that reverses it:
+.B omni actions
+lists them and
+.BI "omni undo " id
+takes one back.
+.TP
+.BI "agent install " dir " \fR[\fB\-\-start\fR]"
+Check the manifest, build the package and install it. Installing a newer
+version upgrades it, restarting it if it runs; the same version is left alone,
+an older one refused. Needs root.
+.TP
+.B agent list
+Installed agents, each with its version, its state (stopped, running,
+scheduled, paused, failed) and its model tokens today against its budget.
+.TP
+.BI "agent start " name "\fR, \fPagent stop " name
+Enable and start it, or its timer when it has a schedule; or disable and stop
+it.
+.TP
+.BI "agent pause " name "\fR, \fPagent resume " name
+Freeze its processes where they stand (the cgroup freezer), and thaw them.
+.TP
+.BI "agent logs " name
+Its last hundred lines in the journal.
+.TP
+.BI "agent budget " name " \fR[\fItokens-a-day \fR[\fItokens-a-request\fR]]"
+Its model use today and its budget; with numbers, set the budget in
+.IR /etc/omnia/agents/ name .toml ,
+which wins over the manifest.
+.TP
+.BI "agent remove " name
+Uninstall it. Its state stays until
+.BR "dpkg \-\-purge omnia\-agent\-" \fIname.
 .SH OPTIONS
 .TP
 .BR \-\-planner " model|stub"
@@ -319,6 +416,16 @@ the one before it, so an edited or deleted entry is detected.
 .I /lib/systemd/system/omnia\-cap\-*.service
 Capabilities this machine has built. Each unit's sandboxing is rendered from
 the permissions its parts declared.
+.TP
+.IR /usr/share/omnia/agents/ name /agent.toml ", " /usr/lib/omnia/agents/ name /
+An installed agent's manifest and files.
+.TP
+.I /var/cache/omnia/agents/
+The agent packages built here, kept so an upgrade or a removal can be taken
+back.
+.TP
+.I /usr/share/omnia/examples/agents/hello/
+An example agent.
 .TP
 .I /usr/share/omnia/shell/omnia.bash\fR, \fP/usr/share/omnia/shell/omnia.zsh
 The shell hook behind

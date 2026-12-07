@@ -583,42 +583,17 @@ pub fn act(id: &str, arg: Option<&str>, yes: bool, from: Option<&str>, json: boo
         }
     }
 
-    // Recorded before it runs: a process killed halfway, or a reboot, still
-    // leaves a record that it started.
-    let ledger = ledger();
-    let change = omnia_audit::new_change_id();
-    ledger
-        .record(
-            &change,
-            Event::Acting {
-                by: requester().name,
-                line: from.unwrap_or("").to_string(),
-                action: kind.id().to_string(),
-                argument: action.arg.clone(),
-                command: command.clone(),
-                undo: undo.clone(),
-            },
-        )
-        .map_err(ledger_error)?;
-
-    let status = noninteractive(&command)
-        .status()
-        .map_err(|e| Error::io(format!("running {}", command[0]), e))?;
-    let succeeded = status.success();
-    let detail = match status.code() {
-        Some(0) => String::new(),
-        Some(code) => format!("{} exited {code}", command[0]),
-        None => format!("{} was killed", command[0]),
-    };
-    ledger
-        .record(
-            &change,
-            Event::Acted {
-                succeeded,
-                detail: detail.clone(),
-            },
-        )
-        .map_err(ledger_error)?;
+    let Ran {
+        change,
+        succeeded,
+        detail,
+    } = record_and_run(
+        kind.id(),
+        action.arg.clone(),
+        from.unwrap_or(""),
+        &command,
+        undo.clone(),
+    )?;
 
     if json {
         println!(
@@ -643,12 +618,73 @@ pub fn act(id: &str, arg: Option<&str>, yes: bool, from: Option<&str>, json: boo
     Ok(if succeeded { 0 } else { 1 })
 }
 
+/// What running a recorded command came to.
+pub struct Ran {
+    pub change: String,
+    pub succeeded: bool,
+    pub detail: String,
+}
+
+/// Run a command that changes the machine, with the ledger told before and
+/// after: a process killed halfway, or a reboot, still leaves a record that
+/// it started. `undo` is what `omni undo` will run to take it back.
+pub fn record_and_run(
+    action: &str,
+    argument: Option<String>,
+    line: &str,
+    command: &[String],
+    undo: Option<Vec<String>>,
+) -> Result<Ran> {
+    let ledger = ledger();
+    let change = omnia_audit::new_change_id();
+    ledger
+        .record(
+            &change,
+            Event::Acting {
+                by: requester().name,
+                line: line.to_string(),
+                action: action.to_string(),
+                argument,
+                command: command.to_vec(),
+                undo,
+            },
+        )
+        .map_err(ledger_error)?;
+
+    let status = noninteractive(command)
+        .status()
+        .map_err(|e| Error::io(format!("running {}", command[0]), e))?;
+    let succeeded = status.success();
+    let detail = match status.code() {
+        Some(0) => String::new(),
+        Some(code) => format!("{} exited {code}", command[0]),
+        None => format!("{} was killed", command[0]),
+    };
+    ledger
+        .record(
+            &change,
+            Event::Acted {
+                succeeded,
+                detail: detail.clone(),
+            },
+        )
+        .map_err(ledger_error)?;
+    Ok(Ran {
+        change,
+        succeeded,
+        detail,
+    })
+}
+
 /// The command, with nothing to read from: the person already answered the
 /// only question there is, and a tool that stops to ask another one (dpkg
 /// about a configuration file, debconf about anything) would otherwise read
 /// whatever is typed next at the shell, or wait for ever.
 fn noninteractive(command: &[String]) -> Command {
     let mut process = Command::new(&command[0]);
+    if command[0] == "dpkg" {
+        process.env("DEBIAN_FRONTEND", "noninteractive");
+    }
     if command[0] == "apt-get" {
         process
             .args(&command[1..2])

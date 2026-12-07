@@ -154,7 +154,23 @@ Without a model, a question still shows what the machine looked at.
 `omni ask` now plans with the model instead of the stub. Ask for the backup again and it
 says the machine already has one, rather than building a second.
 
-The second boot entry runs the same 42-check self-test that CI runs, and prints
+**Run an agent.** Agents are installed like applications. One ships as an example: with
+the model fetched, it asks for a sentence once a minute.
+
+```bash
+sudo omni agent install /usr/share/omnia/examples/agents/hello --start
+omni agent list                       # version, state, model tokens today
+sudo omni agent pause hello           # frozen where it stands; resume thaws it
+omni agent logs hello
+sudo omni agent remove hello
+```
+
+It runs as its own user with no privileges, inside the guard, within the memory, CPU and
+model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of the model,
+and you are always served before it. Copy the example's directory to write your own
+(`man omni`, AGENTS AS APPLICATIONS).
+
+The second boot entry runs the same 55-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
@@ -242,4 +258,6 @@ remove them.
 | `omniad status` says the guard is not loaded | The kernel has no `bpf` in its LSM list. See "Turn on the guard" under [section 5](#5-install-the-packages-on-an-existing-ubuntu-2404) |
 | `omniad status` says the guard is degraded | `journalctl -b -u omnia-guard` says what failed. It loads once per boot, so fix it and reboot |
 | Deleting `/var/lib/omnia/changes.jsonl` says "Operation not permitted", even as root | The ledger is append-only (`chattr +a`), so the history can grow and not be erased. `sudo chattr -a` it first if you really mean to |
+| An agent's requests get HTTP 429 | It has used its model tokens for the day; they start again at 00:00 UTC. `omni agent budget <name>` shows them, and `sudo omni agent budget <name> <tokens a day>` raises them |
+| `omni agent install` says the version is already installed | Raise `version` in its `agent.toml`: a new version is an upgrade, the same one is left alone |
 | `omni doctor --benchmark` says the context is too small | Raise `context` under `[modeld]` in `/etc/omnia/config.toml` to 2048 or more, then `sudo systemctl restart omnia-modeld` |

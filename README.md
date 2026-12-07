@@ -255,12 +255,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 15 implemented, 562 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; the autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 17 crates | 15 implemented, 577 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); the autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 50-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 55-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real
@@ -277,7 +277,9 @@ event ring. The guard loads, fills its maps and reports itself active, the daemo
 the executor claim behind it, and from inside the daemon's slice sudoers, PAM, the change
 ledger, the guard's own pins and the boot medium are all refused. A process running as an
 agent's user is capped by the model server to its manifest's tokens, and refused once its
-day's budget is spent. See
+day's budget is spent. And an agent goes through its whole life: installed as a package,
+run as its own user under the guard, paused, stopped and started again by `omni undo`, and
+removed. See
 [images/BUILDING.md](images/BUILDING.md).
 
 **The local model is one command away.** No weights ship in the image (3.3 GB would

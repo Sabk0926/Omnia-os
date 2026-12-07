@@ -100,6 +100,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 name = "omni"
 version = "0.1.0"
 dependencies = [
+ "omnia-agent",
  "omnia-audit",
  "omnia-core",
  "omnia-forge",
@@ -107,6 +108,7 @@ dependencies = [
  "omnia-model",
  "omnia-parts",
  "omnia-registry",
+ "omnia-sandbox",
  "regex-lite",
  "serde",
  "serde_json",
