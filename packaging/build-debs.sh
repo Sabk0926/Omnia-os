@@ -324,11 +324,16 @@ copyright omnia-modeld GPL-3.0+ "$root"
 depends=$(shlib_depends "$root" "$root/usr/sbin/omnia-modeld")
 [ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for omnia-modeld"
 
+# libnss-systemd is how an agent is known. Agents run as systemd dynamic
+# users, which exist only while they run and have names only through systemd's
+# NSS module; without it the scheduler sees a bare uid in the dynamic range and
+# refuses it rather than take it for a person. Ubuntu's desktop and server
+# installs have it; a minimal one does not.
 finish omnia-modeld "$root" "Package: omnia-modeld
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
-Depends: $depends, omnia-llama (= $VERSION), curl
+Depends: $depends, omnia-llama (= $VERSION), curl, libnss-systemd
 Section: admin
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os

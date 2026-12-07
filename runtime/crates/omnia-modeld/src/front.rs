@@ -131,7 +131,8 @@ pub fn identify(uid: u32, name: Option<&str>) -> Who {
             None => Who::Person,
         },
         None if DYNAMIC_UIDS.contains(&uid) => Who::Refused(format!(
-            "uid {uid} is a dynamic user whose name could not be found"
+            "uid {uid} is a dynamic user whose name could not be found; systemd's \
+             dynamic users are named through libnss-systemd, which must be installed"
         )),
         None => Who::Person,
     }
