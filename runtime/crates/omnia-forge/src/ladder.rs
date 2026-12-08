@@ -447,10 +447,12 @@ impl Ladder<'_> {
         // Never unattended, whatever the ceiling: a coding agent writes it,
         // a person approves it, and it is kept only if its test passes on the
         // device. So this rung is a hand-off, not an action.
-        let on_usb = device.subsystem.as_deref() == Some("usb");
+        // USB and SPI devices can be driven from userspace: a usbfs node, or
+        // spidev. An I2C node is the whole bus, so I2C is not offered.
+        let drivable = matches!(device.subsystem.as_deref(), Some("usb" | "spi"));
         climb.attempts.push(Attempt {
             rung: Rung::Userspace,
-            step: if on_usb {
+            step: if drivable {
                 Step::NeedsApproval(format!(
                     "no driver for {} exists in this kernel. A coding agent can write a \
                      userspace driver confined to it (omni mcp, tool propose_driver); a person \
@@ -460,11 +462,12 @@ impl Ladder<'_> {
                 ))
             } else {
                 Step::NotImplemented(
-                    "userspace drivers are written for USB devices so far".to_string(),
+                    "userspace drivers are written for USB, SPI and serial devices so far"
+                        .to_string(),
                 )
             },
         });
-        if !on_usb {
+        if !drivable {
             climb.attempts.push(Attempt {
                 rung: Rung::KernelModule,
                 step: Step::NotImplemented(Rung::KernelModule.label().to_string()),

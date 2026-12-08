@@ -18,6 +18,8 @@ pub mod device;
 pub mod modalias;
 pub mod modules;
 pub mod omnia_dev;
+pub mod serial;
+pub mod spi;
 pub mod uevent;
 pub mod usb;
 
@@ -25,5 +27,7 @@ pub use device::{enumerate, unclaimed, Device};
 pub use modalias::{Expectation, Modalias};
 pub use modules::{IdCandidate, Lookup, ModuleIndex};
 pub use omnia_dev::OmniaDevice;
+pub use serial::SerialPort;
+pub use spi::SpiDevice;
 pub use uevent::{Action, Uevent};
 pub use usb::UsbDevice;

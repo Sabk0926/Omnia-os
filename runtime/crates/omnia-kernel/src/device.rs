@@ -178,14 +178,14 @@ pub fn parse_uevent_file(text: &str) -> BTreeMap<String, String> {
 /// Read rather than resolved. Resolving would touch the target, which for a
 /// device that is being removed underneath us turns a missing driver into an
 /// I/O error at exactly the wrong moment.
-fn link_target_name(link: &Path) -> Option<String> {
+pub(crate) fn link_target_name(link: &Path) -> Option<String> {
     let target = fs::read_link(link).ok()?;
     target
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-fn read_trimmed(path: &Path) -> Option<String> {
+pub(crate) fn read_trimmed(path: &Path) -> Option<String> {
     let text = fs::read_to_string(path).ok()?;
     let trimmed = text.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
