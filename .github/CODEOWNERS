@@ -132,6 +132,12 @@
 /runtime/crates/omnia-forge/src/userspace.rs     @Sabk0926
 /runtime/crates/omni/src/drivers.rs              @Sabk0926
 /packaging/omnia-cli/omnia-drivers.slice         @Sabk0926
+# What every machine trusts for updates, and what decides whether an update is
+# kept. A key added here is trusted by every image built after it; a relaxed
+# signature check or health check installs, or keeps, what should be refused.
+/packaging/omnia-archive-keyring/                @Sabk0926
+/packaging/repo/                                 @Sabk0926
+/runtime/crates/omni/src/update.rs               @Sabk0926
 
 # ---------------------------------------------------------------------------
 # When the daemon may act on its own, and what a typed sentence may do.

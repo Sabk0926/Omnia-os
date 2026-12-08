@@ -1,0 +1,7 @@
+# Omnia's own packages, from its newest GitHub release. Signed by the key in
+# omnia-archive-keyring; apt refuses anything that key did not sign.
+# Updated with: sudo omni update
+Types: deb
+URIs: @URI@
+Suites: ./
+Signed-By: /usr/share/keyrings/omnia-archive-keyring.gpg

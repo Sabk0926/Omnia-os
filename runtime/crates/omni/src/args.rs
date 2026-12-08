@@ -125,6 +125,17 @@ pub enum Command {
     EvalRouter,
     /// What the daemon has seen.
     Events,
+    /// Ubuntu's updates and Omnia's own, with Omnia's part taken back if the
+    /// machine is worse after.
+    Update {
+        /// Only say what would change.
+        check: bool,
+        /// The person already said yes.
+        yes: bool,
+        /// Put Omnia's packages back as a snapshot recorded them: the undo of
+        /// an update, which the ledger runs.
+        restore: Option<String>,
+    },
     Help,
     Version,
 }
@@ -209,6 +220,8 @@ where
     let mut benchmark = false;
     let mut yes = false;
     let mut from: Option<String> = None;
+    let mut check = false;
+    let mut restore: Option<String> = None;
     let mut dry_run = false;
     let mut start = false;
     let mut no_model = false;
@@ -237,6 +250,13 @@ where
                 from = Some(
                     args.next()
                         .ok_or_else(|| "--from needs the line that was typed".to_string())?,
+                );
+            }
+            "--check" => check = true,
+            "--restore" => {
+                restore = Some(
+                    args.next()
+                        .ok_or_else(|| "--restore needs an update's snapshot".to_string())?,
                 );
             }
             "--dry-run" => dry_run = true,
@@ -283,8 +303,23 @@ where
             *y = yes;
             *f = from;
         }
+        Command::Update {
+            check: c,
+            yes: y,
+            restore: r,
+        } if from.is_none() => {
+            if check && (yes || restore.is_some()) {
+                return Err("--check only looks; it cannot be given --yes or --restore".into());
+            }
+            *c = check;
+            *y = yes;
+            *r = restore;
+        }
         _ if yes || from.is_some() => {
-            return Err("--yes and --from only apply to omni act".into());
+            return Err("--yes applies to omni act and omni update; --from to omni act".into());
+        }
+        _ if check || restore.is_some() => {
+            return Err("--check and --restore only apply to omni update".into());
         }
         _ => {}
     }
@@ -379,6 +414,11 @@ fn command_from(
         "actions" => Ok(Command::Actions),
         "agent" | "agents" => agent_command(rest).map(Command::Agent),
         "events" => Ok(Command::Events),
+        "update" | "upgrade" => Ok(Command::Update {
+            check: false,
+            yes: false,
+            restore: None,
+        }),
         "mcp" => Ok(Command::Mcp),
         "changes" => Ok(Command::Changes {
             id: rest.first().cloned(),
@@ -552,6 +592,11 @@ USAGE
                                 capability set. Run it after changing the model
   omni eval router              score the router (rules, then the model) on its
                                 frozen set of typed lines
+  omni update                   install Ubuntu's updates and Omnia's own, then
+                                check Omnia's services, the guard and the
+                                daemon; Omnia's part is taken back if any is
+                                worse. Needs root; asks first unless --yes
+  omni update --check           what would be updated, changing nothing
 
 ASK THE MACHINE
   omni chat                     a conversation about this machine: disk, memory,
@@ -854,6 +899,48 @@ mod tests {
         assert!(err.contains("offline"), "{err}");
         let err = parse_args(&["ask", "back up photos", "--benchmark"]).unwrap_err();
         assert!(err.contains("doctor"), "{err}");
+    }
+
+    #[test]
+    fn update_takes_check_yes_and_restore_and_nothing_else_does() {
+        let update = |args: &[&str]| parse_args(args).map(|i| i.command);
+        assert_eq!(
+            update(&["update"]),
+            Ok(Command::Update {
+                check: false,
+                yes: false,
+                restore: None
+            })
+        );
+        assert_eq!(
+            update(&["update", "--check"]),
+            Ok(Command::Update {
+                check: true,
+                yes: false,
+                restore: None
+            })
+        );
+        assert_eq!(
+            update(&["upgrade", "--yes"]),
+            Ok(Command::Update {
+                check: false,
+                yes: true,
+                restore: None
+            })
+        );
+        assert_eq!(
+            update(&["update", "--restore", "/var/lib/omnia/updates/1.json"]),
+            Ok(Command::Update {
+                check: false,
+                yes: false,
+                restore: Some("/var/lib/omnia/updates/1.json".into())
+            })
+        );
+        assert!(update(&["update", "--check", "--yes"]).is_err());
+        assert!(update(&["update", "--restore"]).is_err());
+        assert!(update(&["update", "--from", "x"]).is_err());
+        assert!(update(&["doctor", "--check"]).is_err());
+        assert!(update(&["devices", "--yes"]).is_err());
     }
 
     #[test]

@@ -151,11 +151,18 @@ log "selftest: kernel command line: $cmdline"
 # device on ttyS2 and has the agent write a driver for it on ttyS1.
 WIRE_A=${WIRE_A:-47911}
 WIRE_B=${WIRE_B:-47912}
+#
+# And signed update repositories for omni update to take from (update-repos.sh),
+# on a read-only FAT disk QEMU makes from a directory.
+UPDATE_DEBS=${UPDATE_DEBS:-$DISTRO/packaging/out}
+sh "$HERE/update-repos.sh" "$UPDATE_DEBS" "$WORK/updates" ||
+	die "could not make the update repositories from $UPDATE_DEBS"
 rc=0
 boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
 	-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
 	-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
 	-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
+	-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" \
 	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
 # Give it a moment to power off on its own, then make sure it is gone.
 sleep 5

@@ -105,6 +105,23 @@ is answering, 2 if its context is too small to run the benchmark.
 .B eval
 Score this machine's planner against the frozen capability set. Run it after
 changing the model or the prompt.
+.TP
+.B update
+Install Ubuntu's updates and Omnia's own. Omnia's come from a signed apt
+repository on Omnia's newest GitHub release; if any repository fails its
+signature check, nothing is changed. Shows what would change and asks first
+unless given
+.BR \-\-yes .
+Needs root. Afterwards it compares Omnia's services, failed units, the guard
+and the daemon's heartbeat with how they were before, and if any is worse it
+puts Omnia's packages back as they were. Ubuntu's updates are never taken
+back.
+.B omni undo
+takes an update's Omnia part back later, from the copies kept in
+.IR /var/cache/omnia/packages .
+.TP
+.B "update \-\-check"
+What would be updated, changing nothing. As root it refreshes the lists first.
 .SH ASKING THE MACHINE
 .TP
 .B chat
@@ -379,6 +396,18 @@ doctor only: measure the model instead of running the tests.
 .B \-\-dry\-run
 fix only: say what would be tried, change nothing.
 .TP
+.B \-\-yes
+act and update only: the person already said yes.
+.TP
+.B \-\-check
+update only: say what would change, change nothing.
+.TP
+.BI \-\-restore " snapshot"
+update only: put Omnia's packages back as an update's snapshot recorded them.
+This is what
+.B omni undo
+runs for an update.
+.TP
 .B \-\-no\-model
 why only: evidence and rules; ask no model.
 .TP
@@ -452,6 +481,19 @@ An installed agent's manifest and files.
 .I /var/cache/omnia/agents/
 The agent packages built here, kept so an upgrade or a removal can be taken
 back.
+.TP
+.I /var/cache/omnia/packages/
+Every Omnia package this machine has had: the ones its image shipped, and the
+ones each update brought. An update is refused if the version it would replace
+is not here, because it could not be taken back.
+.TP
+.I /var/lib/omnia/updates/
+What each update replaced and added, which
+.B omni update \-\-restore
+puts back.
+.TP
+.I /etc/apt/sources.list.d/omnia.sources ", " /usr/share/keyrings/omnia\-archive\-keyring.gpg
+Omnia's repository, and the keys apt trusts for it (omnia-archive-keyring).
 .TP
 .I /usr/share/omnia/examples/agents/hello/
 An example agent.

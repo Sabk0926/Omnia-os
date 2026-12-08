@@ -38,6 +38,7 @@ mod list;
 mod mcp;
 mod render;
 mod router;
+mod update;
 mod why;
 
 use args::{Command, Invocation};
@@ -143,6 +144,11 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         Command::Approve { ref id } => changes::approve(id, &mut context, json),
         Command::Reject { ref id, ref reason } => changes::reject(id, reason, json),
         Command::Undo { ref id } => changes::undo(id, &mut context, json),
+        Command::Update {
+            check,
+            yes,
+            ref restore,
+        } => update::run(check, yes, restore.as_deref(), json),
         // Handled in `run`, before the context is loaded.
         Command::Help
         | Command::Version
