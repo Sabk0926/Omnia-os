@@ -847,6 +847,10 @@ W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble-updates/InReleas
             verdict.worse[0].contains("restarted by itself 3 times"),
             "{verdict:?}"
         );
+        after
+            .services
+            .insert("omniad.service".into(), ("activating".into(), 1));
+        assert!(compare(&before, &after).worse[0].contains("restarted by itself 1 time since"));
 
         let mut after = healthy();
         after
