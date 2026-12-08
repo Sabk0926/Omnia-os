@@ -258,8 +258,13 @@ pub fn compare(before: &Health, after: &Health) -> Verdict {
             .unwrap_or_else(|| ("inactive".into(), 0));
         if restarts > *restarts_before {
             verdict.worse.push(format!(
-                "{unit} has restarted by itself {} times since the update",
-                restarts - restarts_before
+                "{unit} has restarted by itself {} time{} since the update",
+                restarts - restarts_before,
+                if restarts - restarts_before == 1 {
+                    ""
+                } else {
+                    "s"
+                }
             ));
         } else if matches!(now.as_str(), "failed" | "inactive") {
             verdict
