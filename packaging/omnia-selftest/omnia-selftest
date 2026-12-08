@@ -1257,6 +1257,116 @@ check port_driver_has_its_port_and_nothing_else port_driver_has_its_port_and_not
 check undo_gives_the_port_back undo_gives_the_port_back
 stop_the_device
 
+# --- updates -----------------------------------------------------------------
+#
+# QEMU gives this machine a read-only disk of signed update repositories
+# (tests/iso-boot/update-repos.sh): this build's packages again under later
+# versions. While these checks run, apt's only source is one of them, so the
+# updates are deterministic and nothing is fetched from Ubuntu.
+
+UPDATES=/run/omnia-selftest/updates
+APT_ASIDE=/run/omnia-selftest/apt-aside
+UPDATE_SOURCE=/etc/apt/sources.list.d/omnia-selftest.sources
+UPDATE_CHANGE_FILE=/run/omnia-selftest.update-change
+OMNIA_PACKAGES="omnia omnia-cli omnia-daemon omnia-modeld omnia-llama omnia-bpf omnia-kmod-dkms omnia-selftest"
+BASE_VERSION=$(dpkg-query -W -f '${Version}' omnia-cli 2>/dev/null)
+
+set_up_updates() {
+	mkdir -p "$UPDATES" "$APT_ASIDE/d"
+	mount -o ro /dev/vda1 "$UPDATES" || return 1
+	[ -f "$UPDATES/good/InRelease" ] || return 1
+	[ -f /etc/apt/sources.list ] && mv /etc/apt/sources.list "$APT_ASIDE/"
+	for f in /etc/apt/sources.list.d/*; do
+		[ -e "$f" ] && mv "$f" "$APT_ASIDE/d/"
+	done
+	return 0
+}
+tear_down_updates() {
+	rm -f "$UPDATE_SOURCE"
+	[ -f "$APT_ASIDE/sources.list" ] && mv "$APT_ASIDE/sources.list" /etc/apt/
+	for f in "$APT_ASIDE"/d/*; do
+		[ -e "$f" ] && mv "$f" /etc/apt/sources.list.d/
+	done
+	umount "$UPDATES" 2>/dev/null
+}
+use_repository() {
+	printf 'Types: deb\nURIs: file:%s/%s/\nSuites: ./\nSigned-By: %s/test-key.gpg\n' \
+		"$UPDATES" "$1" "$UPDATES" > "$UPDATE_SOURCE"
+}
+# Every Omnia package at this version, or the first that is not.
+all_at() {
+	for p in $OMNIA_PACKAGES; do
+		v=$(dpkg-query -W -f '${Version}' "$p" 2>/dev/null)
+		[ "$v" = "$1" ] || { echo "$p is at '$v', not $1"; return 1; }
+	done
+}
+omniad_runs() {
+	for _ in $(seq 30); do
+		systemctl is-active --quiet omniad.service && return 0
+		sleep 1
+	done
+	systemctl status omniad.service --no-pager 2>&1 | tail -5
+	return 1
+}
+
+update_takes_a_signed_release() {
+	[ -s "$UPDATES/test-key.gpg" ] || { echo "the update disk is not mounted"; return 1; }
+	use_repository good
+	out=$(omni update --yes 2>&1) || { printf '%s\n' "$out" | tail -10; return 1; }
+	all_at "$BASE_VERSION+update1" || return 1
+	omniad_runs || return 1
+	id=$(printf '%s' "$out" | grep -o 'omni undo [a-z0-9-]*' | head -1 | cut -d' ' -f3)
+	[ -n "$id" ] || { printf '%s\n' "$out" | tail -4; echo "no undo was offered"; return 1; }
+	echo "$id" > "$UPDATE_CHANGE_FILE"
+	[ -f "/var/cache/omnia/packages/omnia-cli_${BASE_VERSION}+update1_amd64.deb" ] ||
+		{ ls /var/cache/omnia/packages; echo "the new packages were not kept"; return 1; }
+	echo "all of Omnia $BASE_VERSION -> $BASE_VERSION+update1 from a signed repository; omniad runs; undo is $id"
+}
+
+an_update_that_breaks_omniad_is_taken_back() {
+	use_repository broken
+	if out=$(omni update --yes 2>&1); then
+		printf '%s\n' "$out" | tail -6
+		echo "it reported success"
+		return 1
+	fi
+	printf '%s' "$out" | grep -q "Taking Omnia's part back" || { printf '%s\n' "$out" | tail -8; return 1; }
+	all_at "$BASE_VERSION+update1" || return 1
+	omniad_runs || return 1
+	why=$(printf '%s' "$out" | grep -o 'omniad.service [^;]*' | head -1)
+	echo "$why; Omnia went back to $BASE_VERSION+update1 and omniad runs again"
+}
+
+an_update_signed_by_anyone_else_is_refused() {
+	use_repository forged
+	if out=$(omni update --yes 2>&1); then
+		printf '%s\n' "$out" | tail -6
+		echo "it reported success"
+		return 1
+	fi
+	printf '%s' "$out" | grep -q 'failed its signature check, so nothing was changed' ||
+		{ printf '%s\n' "$out" | tail -8; return 1; }
+	all_at "$BASE_VERSION+update1" || return 1
+	echo "apt refused the repository and nothing changed"
+}
+
+undo_takes_the_update_back() {
+	id=$(cat "$UPDATE_CHANGE_FILE" 2>/dev/null)
+	[ -n "$id" ] || { echo "no update to take back"; return 1; }
+	omni undo "$id" >/dev/null 2>&1 || { omni undo "$id" 2>&1 | tail -6; return 1; }
+	all_at "$BASE_VERSION" || return 1
+	omniad_runs || return 1
+	echo "omni undo $id put every Omnia package back to $BASE_VERSION"
+}
+
+# A disk that did not mount leaves no test key, and the first check says so.
+set_up_updates || true
+check update_takes_a_signed_release update_takes_a_signed_release
+check an_update_that_breaks_omniad_is_taken_back an_update_that_breaks_omniad_is_taken_back
+check an_update_signed_by_anyone_else_is_refused an_update_signed_by_anyone_else_is_refused
+check undo_takes_the_update_back undo_takes_the_update_back
+tear_down_updates
+
 if [ "$FAILED" -eq 0 ]; then
 	say "RESULT PASS passed=$PASSED failed=0"
 else

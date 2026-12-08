@@ -179,6 +179,10 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `person_approves_the_port_driver` | approved, its test talks to the device on the other end of the wire and gets the device's answer before the driver is kept |
 | `port_driver_has_its_port_and_nothing_else` | **the driver runs as a dynamic user in `omnia-drivers.slice`, its `/dev` holds ttyS1 and no other port, the port is its group's and no longer `dialout`'s, and the device answered it** |
 | `undo_gives_the_port_back` | `omni undo` removes it, and ttyS1 is `dialout`'s again |
+| `update_takes_a_signed_release` | **from a signed repository on a disk QEMU attaches, `omni update` moves every Omnia package to `+update1` together, `omniad` runs after, the new packages are kept for the next undo, and an undo is offered** |
+| `an_update_that_breaks_omniad_is_taken_back` | **an update whose `omniad` crash-loops is noticed by its restart count and taken back by `omni update` itself: every package is at `+update1` again and `omniad` runs** |
+| `an_update_signed_by_anyone_else_is_refused` | a repository signed by a key the machine does not trust is refused while the lists refresh, and nothing changes |
+| `undo_takes_the_update_back` | `omni undo` on the first update puts every Omnia package back to the version the image shipped, from the image's own cache |
 
 ### What it found
 

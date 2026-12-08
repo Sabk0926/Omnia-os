@@ -528,6 +528,50 @@ Description: Omnia boot self-test
  capability is built, installed, run by systemd, deduplicated and removed
  cleanly. Runs only when 'omnia.selftest' is on the kernel command line."
 
+# --- omnia-archive-keyring ---------------------------------------------------
+#
+# The keys every machine trusts for Omnia's repository, and the apt source
+# that names it. Built only once a key exists (omnia-archive-keyring/keys/
+# README.md): with none there is nothing to trust, and an image that pointed
+# apt at the repository anyway would fail every refresh.
+
+UPDATES_URI=${OMNIA_UPDATES_URI:-https://github.com/Sabk0926/Omnia-os/releases/latest/download/}
+keyring_dep=
+if ls "$HERE"/omnia-archive-keyring/keys/*.asc >/dev/null 2>&1; then
+	command -v gpg >/dev/null || die "no gpg; apt install gnupg"
+	root=$WORK/omnia-archive-keyring
+	mkdir -p "$root/usr/share/keyrings" "$root/etc/apt/sources.list.d"
+	# Each key dearmored on its own: concatenated binary keys are a keyring
+	# apt reads, where one dearmor of several armored blocks keeps the first.
+	for key in "$HERE"/omnia-archive-keyring/keys/*.asc; do
+		gpg --batch --dearmor < "$key"
+	done > "$root/usr/share/keyrings/omnia-archive-keyring.gpg"
+	chmod 0644 "$root/usr/share/keyrings/omnia-archive-keyring.gpg"
+	sed "s|@URI@|$UPDATES_URI|" "$HERE/omnia-archive-keyring/omnia.sources" \
+		> "$root/etc/apt/sources.list.d/omnia.sources"
+	# Debian's archive packages must not add apt sources. Naming Omnia's own
+	# repository is this package's whole purpose, as it is for any
+	# distribution's or vendor's repository package.
+	install -d "$root/usr/share/lintian/overrides"
+	echo "omnia-archive-keyring: package-installs-apt-sources [etc/apt/sources.list.d/omnia.sources]" \
+		> "$root/usr/share/lintian/overrides/omnia-archive-keyring"
+	copyright omnia-archive-keyring GPL-3.0+ "$root"
+	finish omnia-archive-keyring "$root" "Package: omnia-archive-keyring
+Version: $VERSION
+Architecture: all
+Maintainer: $MAINTAINER
+Section: misc
+Priority: optional
+Homepage: https://github.com/Sabk0926/omnia-os
+Description: keys and apt source for Omnia's package repository
+ The keys every Omnia machine trusts for updates from Omnia's repository,
+ and the apt source that names it. apt refuses any update from it that these
+ keys did not sign. Updates are installed with: sudo omni update"
+	keyring_dep=", omnia-archive-keyring"
+else
+	log "no archive signing key in omnia-archive-keyring/keys: building without Omnia's repository"
+fi
+
 # --- omnia (metapackage) ---------------------------------------------------
 
 root=$WORK/omnia
@@ -538,7 +582,7 @@ finish omnia "$root" "Package: omnia
 Version: $VERSION
 Architecture: all
 Maintainer: $MAINTAINER
-Depends: omnia-cli (>= $VERSION), omnia-modeld (>= $VERSION), omnia-daemon (= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)
+Depends: omnia-cli (>= $VERSION), omnia-modeld (>= $VERSION), omnia-daemon (= $VERSION), omnia-kmod-dkms (= $VERSION), omnia-bpf (>= $VERSION)$keyring_dep
 Section: metapackages
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os

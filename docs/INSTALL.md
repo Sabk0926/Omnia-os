@@ -170,7 +170,7 @@ model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of 
 and you are always served before it. Copy the example's directory to write your own
 (`man omni`, AGENTS AS APPLICATIONS).
 
-The second boot entry runs the same 66-check self-test that CI runs, and prints
+The second boot entry runs the same 70-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
@@ -233,6 +233,21 @@ Only `omniad` and what it starts are held to it; you and your own `sudo` are not
 
 Then continue with [First steps](#4-first-steps). On an installed system, the model and
 everything `omni ask` builds stay where they are after a reboot.
+
+**Keep it up to date:**
+
+```bash
+omni update --check      # what would change
+sudo omni update         # Ubuntu's updates and Omnia's own, then a health check
+```
+
+Omnia's packages come from its newest GitHub release, signed with a key the
+`omnia-archive-keyring` package pins; apt refuses anything else. After installing,
+`omni update` checks that Omnia's services, the guard and the daemon are as healthy as
+before, and puts Omnia's packages back as they were if not. `sudo omni undo <id>` takes
+an update's Omnia part back later. Ubuntu's part stays either way. Packages you built
+yourself rather than took from a release have no `omnia-archive-keyring` until the
+repository has a signing key, so on those machines only Ubuntu's updates apply.
 
 **Remove it:**
 

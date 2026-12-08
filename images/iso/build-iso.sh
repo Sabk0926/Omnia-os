@@ -98,6 +98,9 @@ if [ -n "${APT_CACHE:-}" ]; then
 		--customize-hook="sync-out /var/cache/apt/archives $APT_CACHE"
 fi
 
+# Omnia's own .debs are installed from /tmp/omnia-debs and then kept in
+# /var/cache/omnia/packages: omni update refuses to replace a package it has
+# no copy of, because it could not take the update back (DESIGN.md, 39).
 log "bootstrapping $SUITE into $ROOTFS"
 # shellcheck disable=SC2086
 mmdebstrap "$@" \
@@ -107,6 +110,8 @@ mmdebstrap "$@" \
 	--customize-hook='mkdir -p "$1/tmp/omnia-debs"' \
 	--customize-hook="copy-in $(ls "$DEBS"/*_"$VERSION"_*.deb | tr '\n' ' ') /tmp/omnia-debs" \
 	--customize-hook='chroot "$1" sh -c "apt-get install -y --no-install-recommends /tmp/omnia-debs/*.deb"' \
+	--customize-hook='mkdir -p "$1/var/cache/omnia/packages"' \
+	--customize-hook='mv "$1"/tmp/omnia-debs/*.deb "$1/var/cache/omnia/packages/"' \
 	--customize-hook='rm -rf "$1/tmp/omnia-debs"' \
 	"$SUITE" "$ROOTFS" \
 	"deb $MIRROR $SUITE main restricted universe" \
