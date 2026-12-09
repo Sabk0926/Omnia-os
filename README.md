@@ -16,7 +16,7 @@ a sandboxed userspace driver, keeping it only if the device returns sane data.
 This isn't Ubuntu with a chatbot in the dock.
 
 **Try it:** download the live ISO from the
-[0.1.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.1.0), then
+[0.2.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.2.0), then
 follow [docs/INSTALL.md](docs/INSTALL.md) to run it in a VM or from USB, or to install
 the packages on an Ubuntu 24.04 you already have.
 [images/BUILDING.md](images/BUILDING.md) covers building the ISO.
