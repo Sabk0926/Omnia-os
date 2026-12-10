@@ -100,7 +100,10 @@ pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
                 ),
             });
         }
-        Second::Decisions(&decisions, settings.router.min_confidence)
+        Second::Decisions(
+            &decisions,
+            super::decisions::Bars::from_config(&settings.router),
+        )
     } else {
         if !client.reachable() {
             return Err(Error::BackendUnavailable {

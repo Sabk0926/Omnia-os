@@ -152,7 +152,7 @@ of memory:
 ```bash
 sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
 omni doctor --benchmark               # how fast the model is on this machine
-sudo omnia-modeld fetch decisions     # optional: Laya (0.4 GB), the decision model
+sudo omnia-modeld fetch decisions     # Laya (0.4 GB): routes what you type, fast
 omni eval router --decider decisions  # how it routes typed lines, against the set
 ```
 

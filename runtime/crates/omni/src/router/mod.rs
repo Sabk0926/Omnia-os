@@ -62,8 +62,8 @@ pub enum Route {
 pub enum Second<'a> {
     /// The local language model, under a grammar.
     Model(&'a ModelClient),
-    /// The decision model, and the confidence below which it is unsure.
-    Decisions(&'a DecisionClient, f64),
+    /// The decision model, and how sure it must be.
+    Decisions(&'a DecisionClient, decisions::Bars),
 }
 
 impl Second<'_> {
@@ -75,9 +75,7 @@ impl Second<'_> {
     ) -> std::result::Result<Route, String> {
         match self {
             Second::Model(client) => model::ask(line, may_be, machine, client),
-            Second::Decisions(client, min_confidence) => {
-                decisions::ask(line, may_be, machine, client, *min_confidence)
-            }
+            Second::Decisions(client, bars) => decisions::ask(line, may_be, machine, client, *bars),
         }
     }
 
@@ -158,12 +156,18 @@ pub fn run(words: &[String]) -> Result<i32> {
     let settings = &config.settings;
     let client = ModelClient::from_config(&settings.model);
     let decider = decision_client(settings);
-    let second = match settings.router.decider.as_str() {
-        _ if !settings.router.model => None,
-        "decisions" => decider
-            .reachable()
-            .then_some(Second::Decisions(&decider, settings.router.min_confidence)),
-        _ => client.reachable().then_some(Second::Model(&client)),
+    let second = match choose(
+        settings.router.model,
+        &settings.router.decider,
+        decider.reachable(),
+        client.reachable(),
+    ) {
+        Some(By::Decisions) => Some(Second::Decisions(
+            &decider,
+            decisions::Bars::from_config(&settings.router),
+        )),
+        Some(_) => Some(Second::Model(&client)),
+        None => None,
     };
     let Some((route, by)) = decide(words, &Live, second.as_ref()) else {
         return Ok(NOT_LANGUAGE);
@@ -189,6 +193,22 @@ pub fn run(words: &[String]) -> Result<i32> {
             Ok(0)
         }
         Route::Unsure => unsure(&line),
+    }
+}
+
+/// Which second system to ask: the configured one first, and the other when
+/// it is not running, so a machine that has fetched only one model still has
+/// a second system. `None`: neither, or `[router] model` is off.
+fn choose(enabled: bool, decider: &str, decisions_up: bool, model_up: bool) -> Option<By> {
+    if !enabled {
+        return None;
+    }
+    let decisions = decisions_up.then_some(By::Decisions);
+    let model = model_up.then_some(By::Model);
+    if decider == "decisions" {
+        decisions.or(model)
+    } else {
+        model.or(decisions)
     }
 }
 
@@ -359,6 +379,20 @@ mod tests {
         assert_eq!(quote("back up my photos"), "'back up my photos'");
         assert_eq!(quote("back up Sam's photos"), "\"back up Sam's photos\"");
         assert_eq!(quote("it's $HOME"), "\"it's HOME\"");
+    }
+
+    #[test]
+    fn the_configured_decider_first_and_the_other_when_it_is_down() {
+        assert_eq!(choose(true, "decisions", true, true), Some(By::Decisions));
+        assert_eq!(choose(true, "decisions", false, true), Some(By::Model));
+        assert_eq!(choose(true, "model", true, true), Some(By::Model));
+        assert_eq!(choose(true, "model", true, false), Some(By::Decisions));
+        assert_eq!(choose(true, "decisions", false, false), None);
+        assert_eq!(
+            choose(false, "decisions", true, true),
+            None,
+            "[router] model = false"
+        );
     }
 
     #[test]

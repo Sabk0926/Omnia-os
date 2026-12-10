@@ -139,15 +139,20 @@ autonomy = true
 # at once; the rest go to the local model, under a grammar that allows only
 # those answers or "unsure". Off, the rest are answered as questions.
 model = true
-# What decides the rest: "model", the local language model above, or
-# "decisions", the decision model from [decisions], which picks from the same
-# answers and asks you when it is less sure than min_confidence. Measure both
-# on this machine with `omni eval router --decider decisions` before changing
-# it: Laya as shipped has not been fitted to these lines.
-decider = "model"
-# With the decision model: below this confidence (0 = no idea, 1 = certain),
-# you are asked instead.
-min_confidence = 0.5
+# What decides the rest first: "decisions", the decision model from
+# [decisions], which picks from the same answers and says how sure it is, or
+# "model", the local language model. When the one named is not running, the
+# other is asked. On the router's frozen set the decision model routes more
+# lines right, offers no unasked action, and answers six times faster; measure
+# both on this machine with `omni eval router --decider decisions|model`.
+decider = "decisions"
+# With the decision model: how sure it must be, from 0 (no idea) to 1, for an
+# action or a build to stand; below it, you are asked. A question needs no
+# confidence: answering only reads, and it is what an unclear line gets with
+# no model at all. Chosen on the router's frozen set, never its held-out part.
+min_confidence = 0.3
+# And how sure of which service an action is on.
+min_service_confidence = 0.5
 # Keep a private record of how each typed sentence was routed, in
 # ~/.local/state/omnia/routes.jsonl, to train a faster classifier on later.
 # Secrets are stripped first, and nothing in it leaves the machine.
@@ -242,6 +247,7 @@ pub struct RouterConfig {
     pub model: bool,
     pub decider: String,
     pub min_confidence: f64,
+    pub min_service_confidence: f64,
     pub log: bool,
 }
 
@@ -363,8 +369,13 @@ impl Config {
                 "valid deciders: model, decisions",
             ));
         }
-        if !(0.0..=1.0).contains(&router.min_confidence) {
-            return Err(Error::config("router.min_confidence must be from 0 to 1"));
+        for (name, value) in [
+            ("min_confidence", router.min_confidence),
+            ("min_service_confidence", router.min_service_confidence),
+        ] {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(Error::config(format!("router.{name} must be from 0 to 1")));
+            }
         }
 
         if self.settings.forge.max_attempts == 0 {
@@ -649,10 +660,7 @@ mod tests {
     #[test]
     fn the_router_decides_with_something_that_exists() {
         let config = Config::builtin();
-        assert_eq!(
-            config.settings.router.decider, "model",
-            "no change by default"
-        );
+        assert_eq!(config.settings.router.decider, "decisions");
         let mut config = Config::builtin();
         config.settings.router.decider = "laya".into();
         let text = config.validate().unwrap_err().to_string();

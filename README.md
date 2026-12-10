@@ -147,14 +147,12 @@ with no mail server asks you rather than restarting something else. On a frozen 
 lines, `omni eval router` routes 103 to 108 right, 50 of them by the rules alone, and
 offers no action nobody asked for.
 
-A decision model, Laya, can take the model's place: a 0.4 GB classifier that picks among
-the same answers and says how sure it is, served by the same llama.cpp on a unix socket
-(`sudo omnia-modeld fetch decisions`). It answers in a quarter of a second rather than over
-one, and offers no unasked action. Held to its confidence threshold it asks you about 27
-lines it should have answered ("the fan is really loud" is a question, and it is not sure
-enough to say so); without it, it routes about as well as the language model but reads
-"stop nginx" as disabling it. Until it is fitted the language model keeps the job;
-`omni eval router --decider decisions` measures it on your machine.
+The second system is a decision model, Laya: a 0.4 GB classifier that picks among the same
+answers and says how sure it is, served by the same llama.cpp on a unix socket (`sudo
+omnia-modeld fetch decisions`). It routes 63 of the 64 lines the rules leave to it, all 27
+of the held-out ones, in under a fifth of a second each; the language model, which takes
+over when Laya is not running, routes 53 to 58 in over a second. `omni eval router
+--decider decisions|model` measures both on your machine.
 
 `omni chat` opens a conversation instead, for follow-up questions and for sentences the
 shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`

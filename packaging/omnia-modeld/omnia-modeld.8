@@ -153,11 +153,13 @@ Gemma 4 E4B, quantization-aware q4_0, 5.2 GB.
 Both are Apache-2.0 and need no account or token to download.
 .SH THE DECISION MODEL
 Laya, a ModernBERT-large classifier converted to GGUF by ggml-org, Q8_0,
-0.4 GB, Apache-2.0. Not a tier: it writes nothing, it chooses. As shipped it
-has not been fitted to Omnia's questions, so the router uses it only when
+0.4 GB, Apache-2.0. Not a tier: it writes nothing, it chooses. The router asks
+it first about the lines its rules cannot settle, and the language model when
+it is not running;
 .B "[router] decider"
-says so; score it first with
-.BR "omni eval router \-\-decider decisions" .
+changes the order, and
+.B "omni eval router \-\-decider decisions|model"
+scores either on this machine.
 .SH CONFIGURATION
 In
 .I /etc/omnia/config.toml
