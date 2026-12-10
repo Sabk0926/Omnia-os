@@ -1439,6 +1439,21 @@ decisions_run_unprivileged_on_a_socket() {
 	echo "uid $uid, no network, $DECISIONS_SOCKET open to local users"
 }
 
+# What a person or a script gets: one answer, among the options given, and
+# one per line of stdin. As nobody, since the model is for every user.
+decide_answers_from_the_command_line() {
+	# HOME too: setpriv keeps root's, and /root is closed to nobody.
+	out=$(HOME=/nonexistent setpriv --reuid=nobody --regid=nogroup --clear-groups \
+		omni decide "the package never arrived" --choose billing,shipping --json 2>&1) ||
+		{ echo "omni decide failed: $out"; return 1; }
+	printf '%s' "$out" | grep -q '"choice":"\(billing\|shipping\)"' || { echo "$out"; return 1; }
+	lines=$(printf 'disk full\nno network\n' |
+		HOME=/nonexistent setpriv --reuid=nobody --regid=nogroup --clear-groups \
+			omni decide --each-line --choose disk,network 2>&1) || { echo "$lines"; return 1; }
+	[ "$(printf '%s\n' "$lines" | grep -c '^\(disk\|network\)	')" = 2 ] || { echo "$lines"; return 1; }
+	echo "one answer, and one per line, as nobody"
+}
+
 router_eval_runs_with_the_decision_model() {
 	rc=0
 	out=$(omni eval router --decider decisions --json 2>&1) || rc=$?
@@ -1470,6 +1485,7 @@ check undo_takes_the_update_back undo_takes_the_update_back
 prepare_decisions
 check decisions_serve_through_their_unit decisions_serve_through_their_unit
 check decisions_run_unprivileged_on_a_socket decisions_run_unprivileged_on_a_socket
+check decide_answers_from_the_command_line decide_answers_from_the_command_line
 check router_eval_runs_with_the_decision_model router_eval_runs_with_the_decision_model
 check decisions_stop_cleanly decisions_stop_cleanly
 tear_down_updates
