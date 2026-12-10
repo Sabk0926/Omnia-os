@@ -14,16 +14,16 @@ What none has yet: a desktop, Secure Boot, Wi-Fi, and an arm64 image for boards.
 ## 1. Get the ISO
 
 **Download it** from the release:
-[Omnia OS 0.3.0](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.3.0).
+[Omnia OS 0.4.0](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.4.0).
 Download both files: the ISO (about 1.1 GB) and its `.sha256` checksum.
 
 ```bash
-curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.3.0/omnia-0.3.0-amd64.iso
-curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.3.0/omnia-0.3.0-amd64.iso.sha256
-sha256sum -c omnia-0.3.0-amd64.iso.sha256    # prints "omnia-0.3.0-amd64.iso: OK"
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.4.0/omnia-0.4.0-amd64.iso
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.4.0/omnia-0.4.0-amd64.iso.sha256
+sha256sum -c omnia-0.4.0-amd64.iso.sha256    # prints "omnia-0.4.0-amd64.iso: OK"
 ```
 
-On Windows, `certutil -hashfile omnia-0.3.0-amd64.iso SHA256` prints the hash to
+On Windows, `certutil -hashfile omnia-0.4.0-amd64.iso SHA256` prints the hash to
 compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
 `sha256sum -c`.
 
@@ -35,7 +35,7 @@ To run something newer than the latest release, get an image another way:
 
 - **Build it yourself** on Ubuntu 24.04, as root. It takes three commands; see
   [images/BUILDING.md](../images/BUILDING.md). It produces
-  `images/iso/out/omnia-0.3.0-amd64.iso`.
+  `images/iso/out/omnia-0.4.0-amd64.iso`.
 - **Have GitHub build it.** In the repository, open Actions → Omnia ISO → Run workflow.
   That needs write access to the repository. When the run finishes, download the
   `omnia-iso` artifact from the run's page. You have to be signed in to GitHub to
@@ -59,7 +59,7 @@ This is the easiest way to try it. Any x86-64 hypervisor works.
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G \
-    -cdrom omnia-0.3.0-amd64.iso -boot d \
+    -cdrom omnia-0.4.0-amd64.iso -boot d \
     -nic user,model=virtio-net-pci
 ```
 
@@ -70,7 +70,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G -machine q35 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file=vars.fd \
-    -cdrom omnia-0.3.0-amd64.iso \
+    -cdrom omnia-0.4.0-amd64.iso \
     -nic user,model=virtio-net-pci
 ```
 
@@ -90,7 +90,7 @@ but slowly, and the model is too slow to be useful. An arm64 image isn't built y
 ## 3. Or boot a PC from USB
 
 1. Write the ISO to a USB stick of at least 2 GB. This erases the stick.
-   - **Linux:** `sudo dd if=omnia-0.3.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
+   - **Linux:** `sudo dd if=omnia-0.4.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
      Check `/dev/sdX` with `lsblk` first: `dd` overwrites whatever device you name.
    - **Windows:** use Rufus and choose DD image mode when it asks.
    - **macOS, Windows or Linux:** balenaEtcher also works.
@@ -217,8 +217,8 @@ repository. Installing `omnia-archive-keyring` trusts Omnia's key and adds the r
 and `sudo omni update` then keeps the machine current:
 
 ```bash
-wget https://github.com/Sabk0926/Omnia-os/releases/latest/download/omnia-archive-keyring_0.3.0_all.deb
-sudo apt install ./omnia-archive-keyring_0.3.0_all.deb
+wget https://github.com/Sabk0926/Omnia-os/releases/latest/download/omnia-archive-keyring_0.4.0_all.deb
+sudo apt install ./omnia-archive-keyring_0.4.0_all.deb
 sudo apt update
 sudo apt install linux-headers-generic omnia
 ```
