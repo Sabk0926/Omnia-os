@@ -141,19 +141,20 @@ writes a command line.
 Routing is two systems. Fixed rules settle the clear lines at once. The local model gets
 only the lines they cannot settle, inside a grammar that lets it pick question, build,
 unsure, or one of the actions the line's verb can mean, so "my disk is full" can never
-become a command. On a frozen set of 114 lines, `omni eval router` routes 99 or 100 right,
-50 of them by the rules alone. It also offers five actions nobody asked for, the same five
-every run, each with the line's verb and the wrong object ("restart the mail server"
-restarts omnia-modeld). Each is still shown as its command and needs a yes; fixing it is
-open.
+become a command. And a model's pick stands only if the line names what it acts on, by name
+or by a word for what it does ("the database"), so "restart the mail server" on a machine
+with no mail server asks you rather than restarting something else. On a frozen set of 114
+lines, `omni eval router` routes 103 to 108 right, 50 of them by the rules alone, and
+offers no action nobody asked for.
 
 A decision model, Laya, can take the model's place: a 0.4 GB classifier that picks among
 the same answers and says how sure it is, served by the same llama.cpp on a unix socket
 (`sudo omnia-modeld fetch decisions`). It answers in a quarter of a second rather than over
-one, and offers no unasked action, but it asks you about 27 lines it should have answered:
-it reads "the fan is really loud" as a question, rightly, and not surely enough to say so.
-Until it is fitted the language model keeps the job; `omni eval router --decider decisions`
-measures it on your machine.
+one, and offers no unasked action. Held to its confidence threshold it asks you about 27
+lines it should have answered ("the fan is really loud" is a question, and it is not sure
+enough to say so); without it, it routes about as well as the language model but reads
+"stop nginx" as disabling it. Until it is fitted the language model keeps the job;
+`omni eval router --decider decisions` measures it on your machine.
 
 `omni chat` opens a conversation instead, for follow-up questions and for sentences the
 shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`

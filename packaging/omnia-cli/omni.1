@@ -173,7 +173,8 @@ build is answered as a question. Anything else fails with "command not found"
 as before. Real commands never reach the hook. Fixed rules decide the clear
 cases; the local model decides the rest, inside a grammar that allows only a
 question, a build, "unsure" (which asks you), or an action the line's verb can
-mean. With
+mean. An action it picks stands only if the line names what it acts on, by name or
+by a word for what it does ("the database"); otherwise you are asked. With
 .B decider = \(dqdecisions\(dq
 under
 .BR [router] ,

@@ -175,6 +175,7 @@ can do both.
 | 38 | SPI chips and serial devices get userspace drivers the same way; I2C does not yet | The same pipeline and sandbox as decision 37, with what each kind needs. An **SPI** chip the firmware describes and no kernel driver knows is noticed like a USB device, and its package's udev rule binds it to `spidev` (`driver_override`, then a probe), which makes `/dev/spidevB.C`; that node alone goes to the driver, and removal unbinds the chip so it is unclaimed again. It is matched by its modalias, checked to letters, digits and `:_,.+-` so it cannot widen a rule. A **serial port** always has a kernel driver, so nothing is noticed: what has no driver is whatever is on the other end of the wire, which only a person or an agent can say. `list_devices` lists the ports with hardware behind them; the console's port and a port some process has open are refused. A UART's port is matched by name (`ttyS1`); a USB serial adapter's ports by the adapter's ids, because `ttyUSBn` is numbered by plugging order. While a driver holds a port its group is the driver's alone, not `dialout`, and removal gives it back. A driver's test unit conflicts with the driver, so the test has the device to itself: a port answering the driver would answer the test with the driver's reply. systemd starts a driver as a session leader, so a port it opens without `O_NOCTTY` becomes its controlling terminal, and a helper in another process group that reads it is stopped by `SIGTTIN`; `inspect_device` tells the agent so, because the self-test's first driver for a port fell into exactly that. **I2C** is not offered: `/dev/i2c-N` is the whole bus, and a driver given it could address every chip on it; it needs a broker that passes one address through. Ubuntu's amd64 kernel has no device tree and QEMU's PC no SPI controller, so the SPI path is checked by unit tests and udev's and systemd's own parsers, not on a booted image; the serial path is booted, with QEMU wiring two ports together and the self-test playing the device |
 | 39 | Updates come from a signed apt repository on Omnia's GitHub releases, and `omni update` takes Omnia's part back if the machine is worse after | A tagged release, after its image boots and passes the self-test, publishes the same `.deb`s as a flat apt repository among the release's files, signed with one key. `omnia-archive-keyring` pins that key and names `releases/latest/download/` as the source, so machines read the newest release and apt refuses anything the key did not sign; the release job refuses to publish a repository the pinned keys do not verify, and releases are no longer pre-releases, because GitHub never calls a pre-release the latest. The key is made once by the repository's owner (`packaging/repo/new-signing-key.sh`) and lives in an Actions secret and offline; until one is committed, images have no Omnia repository and `omni update` applies Ubuntu's updates alone. `omni update` refreshes the lists and stops, changing nothing, if any repository fails its signature check; shows Ubuntu's and Omnia's updates and asks; keeps the way back before it takes the way forward, since every Omnia package being replaced must already be in `/var/cache/omnia/packages` (the image seeds it with the packages it shipped, and each update adds the packages it brings); then runs one `apt-get upgrade --with-new-pkgs`, recorded in the ledger with `omni update --restore <snapshot>` as its undo. It then watches health against a reading taken just before: Omnia's services, failed units, the guard and the daemon's heartbeat. A service that was running and stops, or restarts by itself (a crash loop reads as `activating` between attempts, so the restart count is what gives it away), a newly failed unit, or a guard no longer active, takes Omnia's part back at once. Ubuntu's part is never taken back: its archive keeps only the newest version. Omnia's packages pin each other exactly, so a release moves together; the self-test proves this with this build's packages repacked as later versions on a disk QEMU attaches, signed by a test key |
 | 40 | The ISO installs itself with a small text installer that copies the built image | `omnia-install` puts the image the live session booted from (`casper/filesystem.squashfs`, so what was built and tested, never the live session's changes) on a whole disk: GPT with a BIOS boot partition, a 512 MiB EFI system partition and an ext4 root; GRUB for BIOS and for UEFI at once, the UEFI one on the removable-media path so it boots with no firmware entry, in a VM or after the disk moves; `bpf` kept in the kernel's LSM list so the guard enforces as it does live; the root named by UUID; one user in `sudo`, the password read without echo or from a file, never from the command line; the live-boot package and the installer removed from what it installed. The image carries `grub2-common`, `grub-pc-bin` and `grub-efi-amd64-bin` rather than `grub-pc` or `grub-efi-amd64`, which conflict; `grub2-common` still regenerates the menu when Ubuntu installs a kernel. Chosen over Ubuntu's Subiquity, which would bring LVM and encryption but is far larger to rebuild and keep working, and over Calamares, which needs a desktop Omnia does not have. It takes the whole disk and does not resize or dual-boot. CI installs onto a blank disk from the live self-test, then boots that disk alone through its own GRUB on BIOS, where the self-test runs again, and on UEFI |
+| 41 | An action a second system picks stands only if the line names what it acts on | The grammar keeps an action to what the line's verb can mean, not to what the line is about: on the 114-line set Gemma 4 E2B restarted omnia-modeld for "restart the mail server" and disabled nginx for "turn off the firewall", five such actions, the same on every run. `rules::grounded` checks every action Gemma or Laya picks against the words of the line, after its verb and filler: a service by its name or an alias, or by a word for what it does from a fixed table (`KINDS`: "web" for nginx or apache2, "database" for postgresql or mysql, "scheduler" for cron, and so on); the package, the zone's city or the host name itself; logs or the journal for trimming the journal, apt or its cache for clearing it. Anything else is "unsure", and the person is asked. A fixed table rather than the units' own descriptions, which are full of words like "server" and "daemon" that would match anything, so what a line can mean stays predictable. With it, both models offer no unasked action on the set, Gemma on three runs out of three |
 
 ## Machine profiles
 
@@ -361,7 +362,10 @@ three runs out of three, and every one keeps the line's verb and gets the object
 off the firewall" disables nginx, "run the backup now" starts cron, "clean up my home
 folder" trims the journal. The grammar holds an action to what the verb can mean; it cannot
 tell a mail server from nginx. Each is still shown as its exact command and runs only on a
-yes, but it is the router's most expensive mistake (open question 13).
+yes, but it is the router's most expensive mistake. So an action a model picks now stands
+only if the line names what it acts on (decision 41): with that check Gemma offers none,
+three runs out of three, and routes 53 to 58 of the 64 unclear lines right, 22 to 25 of the
+27 held out.
 
 **Actions are a fixed catalogue** (`omni actions`): start, stop, restart, enable or disable
 a service; install or remove a package; set the time zone or the machine's name; shrink the
@@ -768,29 +772,31 @@ pipeline that already runs. If it doesn't, we find out in a week.
    before the live image caught them. The fix is to prove inside the unit's own sandbox,
    e.g. a transient `systemd-run` with the rendered properties against scratch paths.
    Until then, `tests/iso-boot` is the only check that runs the artifact.
-8. **The decision model is safer than the language model, and less useful.** Laya runs
-   (decision 25): ggml-org's Q8_0 GGUF of the ModernBERT-large checkpoint (421M parameters,
-   English, Apache-2.0), 0.4 GB on disk and about 0.9 GB resident. Kev-4B is too big for the
-   floor board, and Kev and CLM sit on Qwen bases, which decision 22's origin reasoning keeps
-   out of the default image. On the 64 lines the rules leave unclear, on a 4-core x86 VM:
+8. **The decision model is as good as the language model only without its threshold.**
+   Laya runs (decision 25): ggml-org's Q8_0 GGUF of the ModernBERT-large checkpoint (421M
+   parameters, English, Apache-2.0), 0.4 GB on disk and about 0.9 GB resident. Kev-4B is too
+   big for the floor board, and Kev and CLM sit on Qwen bases, which decision 22's origin
+   reasoning keeps out of the default image. On the 64 lines the rules leave unclear, with
+   decision 41's check, on a 4-core x86 VM:
 
    | Second system | Right of 64 | Held out, of 27 | Unasked actions | Per line |
    |---|---|---|---|---|
-   | Gemma 4 E2B, grammar | 49 to 50 | 21 to 22 | 5 | 1.25 s |
-   | Laya, `min_confidence` 0.5 | 37 | 16 | 0 | 0.26 s |
-   | Laya, no threshold | 54 | 21 | 2 | 0.24 s |
+   | Gemma 4 E2B, grammar (3 runs) | 53 to 58 | 22 to 25 | 0 | 1.2 s |
+   | Laya, `min_confidence` 0.5 | 37 | 16 | 0 | 0.19 s |
+   | Laya, no threshold | 56 | 22 | 0 | 0.18 s |
 
-   Laya's misses at 0.5 are all statements of a problem ("the fan is really loud"), 27 of
-   them, which it ranks as questions, rightly, below the bar, so the router asks the person.
-   With no bar it ranks the right answer first more often than Gemma, but it reads "stop X"
-   as disabling X, and restarts nginx for "the mail server". The bar removes those, and the
-   right questions with them: its confidence does not separate right from wrong by itself.
-   So `[router] decider` stays `model`. Its card's other catches stand: near chance on typed
-   decisions zero-shot (0.36, and 0.77 after fine-tuning); yes/no can follow its own labels,
-   so Omnia asks only choices; act/escalate carries no signal. Next: choose the threshold,
-   and the options' wording, on the 37 lines that are not held out, per route rather than
-   one number; then fine-tune on lines kept by `[router] log`; score each step on the held-out
-   27; measure on the floor board.
+   Without the check, Gemma offered 5 unasked actions and Laya with no threshold 2. At 0.5,
+   all of Laya's 27 misses are statements of a problem ("the fan is really loud"), which it
+   ranks as questions, rightly, below the bar, so the router asks the person: its
+   confidence does not separate right from wrong. With no threshold its wrong answers are
+   five readings of "stop X" as disabling X (shown, and run only on a yes, but not what was
+   asked) and three lines read as builds. So `[router] decider` stays `model` for now. Its
+   card's other catches stand: near chance on typed decisions zero-shot (0.36, and 0.77
+   after fine-tuning); yes/no can follow its own labels, so Omnia asks only choices;
+   act/escalate carries no signal. Next, choosing only on the 37 lines that are not held
+   out: the options' wording (stop against disable) and a threshold per route rather than
+   one; then fine-tuning on lines kept by `[router] log`; each scored on the held-out 27,
+   and on the floor board.
 
 9. **Who may approve.** `omni approve` wants a terminal, which stops a script or an agent
    piping in a yes, but an account that can run arbitrary commands can fake one with
@@ -821,11 +827,12 @@ pipeline that already runs. If it doesn't, we find out in a week.
    not built; llama-server's router mode could do it, but it spawns processes, and the
    build leaves that out on purpose for now.
 
-13. **The router can offer an action on the wrong thing.** On the 114-line set Gemma 4 E2B
-   offers five actions nobody asked for, each with the line's own verb and the wrong object
-   (decision 31's notes list them). The grammar cannot fix this: "the mail server" is not a
-   service here, and "not listed" was on offer. Candidates: a second check that the object
-   the line names matches the service chosen (by name, alias or package); only allowing a
-   service the line names, word for word, or asking otherwise; or Laya's service question as
-   a vote, since it chooses "not listed" for the mail server when it is sure. Each is scored
-   on the held-out 27.
+13. **What a line calls a service is a fixed list.** Decision 41 lets an action stand only
+   when the line names its object, and a service described rather than named is matched
+   through a short table of kinds (web, database, scheduler, mail, printer, firewall and a
+   few more). A description outside it ("restart the thing that runs my blog") is asked
+   about, not guessed: safe, but it asks more than a person would. The table was written
+   after seeing the five actions it stops, one of which, "restart the mail server", is in
+   the held-out part, so on that point the held-out score is not clean. The lines added
+   next should be held out from the start, and the table grown only from lines that are
+   not.

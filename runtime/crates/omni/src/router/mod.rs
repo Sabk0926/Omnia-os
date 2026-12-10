@@ -121,6 +121,19 @@ pub fn decide(
         Rule::Unclear { may_be } => {
             let line = words.join(" ");
             match second.map(|s| (s.ask(&line, &may_be, machine), s.by())) {
+                // An action on something the line does not name is asked
+                // about, not offered (`rules::grounded`).
+                Some((Ok(Route::Action(action)), by))
+                    if !rules::grounded(&action, words, machine) =>
+                {
+                    omnia_core::debug!(
+                        "router",
+                        "{} {:?} is not what {line:?} names; asking",
+                        action.kind.id(),
+                        action.arg
+                    );
+                    Some((Route::Unsure, by))
+                }
                 Some((Ok(route), by)) => Some((route, by)),
                 Some((Err(why), _)) => {
                     omnia_core::debug!("router", "the second system could not be asked: {why}");
