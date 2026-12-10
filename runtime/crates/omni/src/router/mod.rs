@@ -16,13 +16,16 @@
 //! [`rules`], settles the clear cases in microseconds and says when a line
 //! is not clear. **System 2**, the local model in [`model`], gets only those,
 //! under a grammar that allows the routes above or "unsure"; "unsure" asks
-//! the person. Without a model, an unclear line is answered as a question,
+//! the person. Or, where `[router] decider` says so, the decision model in
+//! [`decisions`] picks among the same routes and is unsure below a
+//! confidence. Without either, an unclear line is answered as a question,
 //! because answering only reads.
 //!
 //! Nothing that changes the machine happens on a typed line alone. Actions
 //! and builds are shown as the exact command and run only on a yes typed at
 //! the terminal, and actions are recorded so `omni undo` can take them back.
 
+pub mod decisions;
 pub mod eval;
 pub mod model;
 pub mod rules;
@@ -34,7 +37,7 @@ use std::process::Command;
 
 use omnia_core::config::Config;
 use omnia_core::Result;
-use omnia_model::ModelClient;
+use omnia_model::{DecisionClient, ModelClient};
 
 use crate::actions::{self, Action, Live, Machine};
 use rules::Rule;
@@ -55,11 +58,43 @@ pub enum Route {
     Unsure,
 }
 
+/// What decides the lines the rules leave unclear.
+pub enum Second<'a> {
+    /// The local language model, under a grammar.
+    Model(&'a ModelClient),
+    /// The decision model, and the confidence below which it is unsure.
+    Decisions(&'a DecisionClient, f64),
+}
+
+impl Second<'_> {
+    fn ask(
+        &self,
+        line: &str,
+        may_be: &[actions::Kind],
+        machine: &dyn Machine,
+    ) -> std::result::Result<Route, String> {
+        match self {
+            Second::Model(client) => model::ask(line, may_be, machine, client),
+            Second::Decisions(client, min_confidence) => {
+                decisions::ask(line, may_be, machine, client, *min_confidence)
+            }
+        }
+    }
+
+    fn by(&self) -> By {
+        match self {
+            Second::Model(_) => By::Model,
+            Second::Decisions(..) => By::Decisions,
+        }
+    }
+}
+
 /// Which system decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum By {
     Rules,
     Model,
+    Decisions,
     /// The rules could not settle it and no model was there to ask.
     Fallback,
 }
@@ -69,6 +104,7 @@ impl By {
         match self {
             By::Rules => "rules",
             By::Model => "model",
+            By::Decisions => "decisions",
             By::Fallback => "fallback",
         }
     }
@@ -78,16 +114,29 @@ impl By {
 pub fn decide(
     words: &[String],
     machine: &dyn Machine,
-    client: Option<&ModelClient>,
+    second: Option<&Second>,
 ) -> Option<(Route, By)> {
     match rules::decide(words, machine)? {
         Rule::Settled(route) => Some((route, By::Rules)),
         Rule::Unclear { may_be } => {
             let line = words.join(" ");
-            match client.map(|c| model::ask(&line, &may_be, machine, c)) {
-                Some(Ok(route)) => Some((route, By::Model)),
-                Some(Err(why)) => {
-                    omnia_core::debug!("router", "the model could not be asked: {why}");
+            match second.map(|s| (s.ask(&line, &may_be, machine), s.by())) {
+                // An action on something the line does not name is asked
+                // about, not offered (`rules::grounded`).
+                Some((Ok(Route::Action(action)), by))
+                    if !rules::grounded(&action, words, machine) =>
+                {
+                    omnia_core::debug!(
+                        "router",
+                        "{} {:?} is not what {line:?} names; asking",
+                        action.kind.id(),
+                        action.arg
+                    );
+                    Some((Route::Unsure, by))
+                }
+                Some((Ok(route), by)) => Some((route, by)),
+                Some((Err(why), _)) => {
+                    omnia_core::debug!("router", "the second system could not be asked: {why}");
                     Some((Route::Question, By::Fallback))
                 }
                 None => Some((Route::Question, By::Fallback)),
@@ -106,17 +155,29 @@ pub fn run(words: &[String]) -> Result<i32> {
     if !rules::is_language(words) {
         return Ok(NOT_LANGUAGE);
     }
-    let client = ModelClient::from_config(&config.settings.model);
-    let model = (config.settings.router.model && client.reachable()).then_some(&client);
-    let Some((route, by)) = decide(words, &Live, model) else {
+    let settings = &config.settings;
+    let client = ModelClient::from_config(&settings.model);
+    let decider = decision_client(settings);
+    let second = match settings.router.decider.as_str() {
+        _ if !settings.router.model => None,
+        "decisions" => decider
+            .reachable()
+            .then_some(Second::Decisions(&decider, settings.router.min_confidence)),
+        _ => client.reachable().then_some(Second::Model(&client)),
+    };
+    let Some((route, by)) = decide(words, &Live, second.as_ref()) else {
         return Ok(NOT_LANGUAGE);
     };
     let line = words.join(" ");
-    if config.settings.router.log {
+    if settings.router.log {
         log(&line, &route, by);
     }
-    if by == By::Model && matches!(route, Route::Action(_) | Route::Build) {
-        println!("{}", dim("(the local model read it this way)"));
+    if matches!(route, Route::Action(_) | Route::Build) {
+        match by {
+            By::Model => println!("{}", dim("(the local model read it this way)")),
+            By::Decisions => println!("{}", dim("(the decision model read it this way)")),
+            _ => {}
+        }
     }
 
     match route {
@@ -129,6 +190,14 @@ pub fn run(words: &[String]) -> Result<i32> {
         }
         Route::Unsure => unsure(&line),
     }
+}
+
+/// The decision model's client, from `[decisions]`.
+pub fn decision_client(settings: &omnia_core::config::Settings) -> DecisionClient {
+    DecisionClient::unix(
+        settings.decisions.socket.trim(),
+        std::time::Duration::from_secs(settings.decisions.timeout_seconds.max(1)),
+    )
 }
 
 /// Show an action and run it on a yes, through `omni act` as root, which

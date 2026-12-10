@@ -7,6 +7,10 @@
 //! watch -- how many were offered as an action nobody asked for. Every
 //! action still needs a yes before it runs, but offering one unasked is the
 //! router's most expensive mistake.
+//!
+//! `--decider decisions` puts the decision model where the language model
+//! was, on the same lines, so the two can be compared before `[router]
+//! decider` is changed.
 
 use omnia_core::config::Config;
 use omnia_core::{Error, Result};
@@ -16,7 +20,7 @@ use serde_json::json;
 
 use crate::actions::Fake;
 
-use super::{decide, By, Route};
+use super::{decide, decision_client, By, Route, Second};
 
 const CASES: &str = include_str!("cases.toml");
 
@@ -37,6 +41,9 @@ pub struct Case {
     #[serde(default)]
     pub accept: Vec<String>,
     pub system: u8,
+    /// Scored apart, and never tuned on.
+    #[serde(default)]
+    pub held_out: bool,
 }
 
 pub fn cases() -> Vec<Case> {
@@ -77,18 +84,35 @@ impl Case {
     }
 }
 
-pub fn run(json_out: bool) -> Result<i32> {
+pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
     let config = Config::load(true)?;
-    let client = ModelClient::from_config(&config.settings.model);
-    if !client.reachable() {
-        return Err(Error::BackendUnavailable {
-            message: format!(
-                "nothing is answering at {}, and the router's second system is the local \
-                 model. The rules alone are checked by the unit tests",
-                config.settings.model.base_url()
-            ),
-        });
-    }
+    let settings = &config.settings;
+    let decider = decider.unwrap_or(settings.router.decider.as_str());
+    let client = ModelClient::from_config(&settings.model);
+    let decisions = decision_client(settings);
+    let second = if decider == "decisions" {
+        if !decisions.reachable() {
+            return Err(Error::BackendUnavailable {
+                message: format!(
+                    "the decision model is not answering at {}. Fetch it with: sudo \
+                     omnia-modeld fetch decisions",
+                    decisions.socket().display()
+                ),
+            });
+        }
+        Second::Decisions(&decisions, settings.router.min_confidence)
+    } else {
+        if !client.reachable() {
+            return Err(Error::BackendUnavailable {
+                message: format!(
+                    "nothing is answering at {}, and the router's second system is the local \
+                     model. The rules alone are checked by the unit tests",
+                    settings.model.base_url()
+                ),
+            });
+        }
+        Second::Model(&client)
+    };
     let machine = Fake::typical();
     let cases = cases();
     let mut right = 0;
@@ -96,9 +120,16 @@ pub fn run(json_out: bool) -> Result<i32> {
     let mut unasked = 0;
     let mut model_cases = 0;
     let mut model_right = 0;
+    let mut held_out = 0;
+    let mut held_out_right = 0;
     let mut misses = Vec::new();
+    let mut second_time = std::time::Duration::ZERO;
     for case in &cases {
-        let decided = decide(&case.words(), &machine, Some(&client));
+        let started = std::time::Instant::now();
+        let decided = decide(&case.words(), &machine, Some(&second));
+        if matches!(decided, Some((_, By::Model | By::Decisions | By::Fallback))) {
+            second_time += started.elapsed();
+        }
         let route = decided.as_ref().map(|(r, _)| r);
         if decided.as_ref().map(|(_, by)| *by) == Some(By::Rules) || decided.is_none() {
             by_rules += 1;
@@ -106,10 +137,16 @@ pub fn run(json_out: bool) -> Result<i32> {
         if case.system == 2 {
             model_cases += 1;
         }
+        if case.held_out {
+            held_out += 1;
+        }
         if case.accepts(route) {
             right += 1;
             if case.system == 2 {
                 model_right += 1;
+            }
+            if case.held_out {
+                held_out_right += 1;
             }
         } else {
             let (got, argument) = label(route);
@@ -123,20 +160,32 @@ pub fn run(json_out: bool) -> Result<i32> {
         println!(
             "{}",
             json!({
+                "decider": decider,
                 "cases": cases.len(),
                 "right": right,
                 "settled_by_rules": by_rules,
                 "model_cases": model_cases,
                 "model_right": model_right,
+                "held_out": held_out,
+                "held_out_right": held_out_right,
                 "unasked_actions": unasked,
+                "decider_ms": second_time.as_millis() as u64,
                 "misses": misses.iter().map(|(l, g, a)| json!({"line": l, "got": g, "argument": a})).collect::<Vec<_>>(),
             })
         );
     } else {
+        let who = if decider == "decisions" {
+            "the decision model"
+        } else {
+            "the model"
+        };
+        let left = cases.len() - by_rules;
         println!(
-            "{right} of {} routed right · {by_rules} settled by the rules alone · the model got \
-             {model_right} of the {model_cases} left to it · {unasked} unasked actions\n",
-            cases.len()
+            "{right} of {} routed right · {by_rules} settled by the rules alone · {who} got \
+             {model_right} of the {model_cases} left to it ({held_out_right} of the {held_out} \
+             held out), in {} ms for {left} lines · {unasked} unasked actions\n",
+            cases.len(),
+            second_time.as_millis()
         );
         for (line, got, argument) in &misses {
             println!(
@@ -201,6 +250,22 @@ mod tests {
         for route in ["not_mine", "question", "build", "action", "refused"] {
             assert!(cases.iter().any(|c| c.route == route), "no {route} case");
         }
-        assert!(cases.iter().filter(|c| c.system == 2).count() >= 8);
+        assert!(cases.iter().filter(|c| c.system == 2).count() >= 60);
+    }
+
+    #[test]
+    fn a_held_out_part_is_kept_for_the_second_system() {
+        let cases = cases();
+        let held: Vec<_> = cases.iter().filter(|c| c.held_out).collect();
+        assert!(held.len() >= 25, "{}", held.len());
+        assert!(held.iter().all(|c| c.system == 2), "only the unclear lines");
+        assert!(held.iter().any(|c| c.route == "action"));
+        assert!(held.iter().any(|c| c.route == "question"));
+        // Every line once: a line in both halves would leak.
+        let mut lines: Vec<&str> = cases.iter().map(|c| c.line.as_str()).collect();
+        lines.sort_unstable();
+        let before = lines.len();
+        lines.dedup();
+        assert_eq!(lines.len(), before, "a line appears twice");
     }
 }

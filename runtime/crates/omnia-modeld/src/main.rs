@@ -16,7 +16,11 @@
 //! omnia-modeld [serve]       run the server (what the unit does)
 //! omnia-modeld fetch [tier]  download the pinned model and verify it
 //! omnia-modeld check         say what serve would do, and change nothing
+//! omnia-modeld decisions     run the decision model's server (its own unit)
 //! ```
+//!
+//! `fetch decisions` and `check decisions` do the same for the decision
+//! model, which `omnia-decisions.service` serves (see `decisions.rs`).
 //!
 //! # Exit codes
 //!
@@ -28,6 +32,7 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod decisions;
 mod fetch;
 mod front;
 mod plan;
@@ -54,10 +59,17 @@ USAGE
                              --quiet prints only problems
   omnia-modeld queue         who has the model, who is waiting, and what each
                              agent has used today
+  omnia-modeld decisions     run the decision model's server, on its own unix
+                             socket. This is what omnia-decisions.service runs
+  omnia-modeld fetch decisions
+  omnia-modeld check decisions
+                             the same as fetch and check, for the decision model
 
 TIERS
   orchestrator   Gemma 4 E2B, 3.3 GB. The default, and the floor
   desktop        Gemma 4 E4B, 5.2 GB
+  decisions      Laya, 0.4 GB: not a tier, a classifier that picks among
+                 answers and says how sure it is
 
 Configured under [model] and [modeld] in /etc/omnia/config.toml.
 ";
@@ -110,8 +122,18 @@ fn run() -> i32 {
     match words.as_slice() {
         [] | ["serve"] => serve(settings),
         ["check"] => check(settings, quiet),
+        ["check", "decisions"] => check_decisions(settings, quiet),
+        ["decisions"] => serve_decisions(settings),
         ["queue"] => queue(settings),
         ["fetch"] => fetch(settings, &settings.model.tier),
+        ["fetch", "decisions"] => {
+            let headroom = settings.modeld.memory_headroom_mb.saturating_mul(1 << 20);
+            fetch::run(
+                &fetch::Wanted::decisions(),
+                &omnia_core::paths::models_dir(),
+                headroom,
+            )
+        }
         ["fetch", tier] => fetch(settings, tier),
         _ => {
             eprintln!(
@@ -241,6 +263,85 @@ fn fetch(settings: &Settings, tier: &str) -> i32 {
             return 2;
         }
     };
+    let Some(wanted) = fetch::Wanted::tier(tier) else {
+        eprintln!("omnia-modeld: the {tier} tier has no model to fetch");
+        return 2;
+    };
     let headroom = settings.modeld.memory_headroom_mb.saturating_mul(1 << 20);
-    fetch::run(tier, &omnia_core::paths::models_dir(), headroom)
+    fetch::run(&wanted, &omnia_core::paths::models_dir(), headroom)
+}
+
+fn serve_decisions(settings: &Settings) -> i32 {
+    let plan = match decisions::resolve(settings, &Machine::this_one()) {
+        Ok(plan) => plan,
+        Err(refusal) => {
+            omnia_core::error!("modeld", "{refusal}");
+            return EX_CONFIG;
+        }
+    };
+    match plan.pinned {
+        Some(pin) if !verify::stamped(&plan.model, pin) => {
+            omnia_core::info!(
+                "modeld",
+                "checking {} against its pin before serving it",
+                pin.file
+            );
+            if let Err(why) = verify::check(&plan.model, pin, &mut |_| {}) {
+                omnia_core::error!(
+                    "modeld",
+                    "{why}. Fetch it again: sudo omnia-modeld fetch decisions"
+                );
+                return EX_CONFIG;
+            }
+            let _ = verify::stamp(&plan.model, pin);
+        }
+        Some(_) => {}
+        None => omnia_core::warn!(
+            "modeld",
+            "serving {} from [decisions] model_file, which is not checked against any pin",
+            plan.model.display()
+        ),
+    }
+    serve::run_decisions(&plan)
+}
+
+/// `check decisions`: the decision unit's ExecCondition, with check's codes.
+fn check_decisions(settings: &Settings, quiet: bool) -> i32 {
+    match decisions::resolve(settings, &Machine::this_one()) {
+        Ok(plan) => {
+            if !quiet {
+                let size = std::fs::metadata(&plan.model).map(|m| m.len()).unwrap_or(0);
+                let provenance = match plan.pinned {
+                    Some(pin) if verify::stamped(&plan.model, pin) => {
+                        format!("pinned to {}@{}, verified", pin.repo, &pin.revision[..12])
+                    }
+                    Some(pin) => format!(
+                        "pinned to {}@{}, checked again when the server starts",
+                        pin.repo,
+                        &pin.revision[..12]
+                    ),
+                    None => "named in [decisions] model_file, not pinned".into(),
+                };
+                println!(
+                    "    model       {} ({})",
+                    plan.model.display(),
+                    plan::human_size(size)
+                );
+                println!("                {provenance}");
+                println!("    listens on  {}", plan.socket.display());
+                println!("    command     {}", plan.command_line());
+            }
+            0
+        }
+        Err(refusal @ Refusal::NotFetched { .. }) => {
+            if !quiet {
+                println!("{refusal}");
+            }
+            1
+        }
+        Err(refusal) => {
+            eprintln!("omnia-modeld: {refusal}");
+            255
+        }
+    }
 }

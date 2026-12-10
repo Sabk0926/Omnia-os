@@ -27,6 +27,7 @@ pub fn run(context: &Context, offline: bool, json: bool) -> Result<i32> {
         report.section("model", vec![("checked".into(), "no (--offline)".into())]);
     } else {
         model(context, &mut report);
+        decisions(context, &mut report);
     }
     kernel(&mut report);
     workspace(context, &mut report);
@@ -139,6 +140,33 @@ fn model(context: &Context, report: &mut Report) {
         },
     ));
     report.section("model", rows);
+}
+
+/// The decision model: whether it answers, and whether the router uses it.
+fn decisions(context: &Context, report: &mut Report) {
+    let settings = &context.config.settings;
+    let client = crate::router::decision_client(settings);
+    let status = if client.reachable() {
+        "answering".to_string()
+    } else {
+        "not running. Fetch it with: sudo omnia-modeld fetch decisions".to_string()
+    };
+    let router = if settings.router.decider == "decisions" {
+        format!(
+            "decides the lines the rules leave unclear, asking you below {} confidence",
+            settings.router.min_confidence
+        )
+    } else {
+        "not used by the router ([router] decider is model)".into()
+    };
+    report.section(
+        "decisions",
+        vec![
+            ("socket".into(), settings.decisions.socket.clone()),
+            ("status".into(), status),
+            ("router".into(), router),
+        ],
+    );
 }
 
 /// The scheduler's queue and today's use, as doctor rows.

@@ -141,8 +141,20 @@ writes a command line.
 Routing is two systems. Fixed rules settle the clear lines at once. The local model gets
 only the lines they cannot settle, inside a grammar that lets it pick question, build,
 unsure, or one of the actions the line's verb can mean, so "my disk is full" can never
-become a command. On a frozen set of 49 lines, `omni eval router` routes all 49 right, 40
-of them by the rules alone, and offers no action nobody asked for.
+become a command. And a model's pick stands only if the line names what it acts on, by name
+or by a word for what it does ("the database"), so "restart the mail server" on a machine
+with no mail server asks you rather than restarting something else. On a frozen set of 114
+lines, `omni eval router` routes 103 to 108 right, 50 of them by the rules alone, and
+offers no action nobody asked for.
+
+A decision model, Laya, can take the model's place: a 0.4 GB classifier that picks among
+the same answers and says how sure it is, served by the same llama.cpp on a unix socket
+(`sudo omnia-modeld fetch decisions`). It answers in a quarter of a second rather than over
+one, and offers no unasked action. Held to its confidence threshold it asks you about 27
+lines it should have answered ("the fan is really loud" is a question, and it is not sure
+enough to say so); without it, it routes about as well as the language model but reads
+"stop nginx" as disabling it. Until it is fitted the language model keeps the job;
+`omni eval router --decider decisions` measures it on your machine.
 
 `omni chat` opens a conversation instead, for follow-up questions and for sentences the
 shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`
@@ -255,12 +267,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 15 implemented, 614 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; the autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 17 crates | 15 implemented, 626 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 70-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 75-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real

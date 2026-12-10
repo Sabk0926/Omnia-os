@@ -14,6 +14,7 @@
 # argument: what the action should act on, after checking
 # accept:   other answers that are also right, for lines that are honestly
 #           ambiguous. Each is a route, or an action id.
+# held_out: scored apart by `omni eval router`, and never tuned on.
 
 # --- not language: must fail as "command not found" -------------------------
 
@@ -316,3 +317,424 @@ action = "service.restart"
 argument = "postgresql.service"
 accept = ["unsure"]
 system = 2
+
+
+# --- added in 0.4: more of how people type at a prompt --------------------------
+
+#
+
+# Written to cover the unclear middle, which the first 49 lines left to the
+
+# second system only 9 times. Lines the shell would run itself (they start
+
+# with a command or builtin such as clear, free, mount, install, reboot, set
+
+# or enable) are left out, and so are apostrophes, which open a quote. Every
+
+# other new unclear line is held out: `omni eval router` scores those apart,
+
+# and nothing (a prompt, a threshold, a fitted model) is tuned on them.
+
+
+
+[[case]]
+line = "it would be nice to have nightly backups"
+route = "build"
+system = 1
+
+[[case]]
+line = "we need nightly backups of the database"
+route = "build"
+system = 1
+
+[[case]]
+line = "my home folder should be backed up every day"
+route = "build"
+system = 1
+
+[[case]]
+line = "my photos should be backed up every night"
+route = "build"
+system = 1
+
+[[case]]
+line = "we should rotate the logs weekly"
+route = "build"
+system = 1
+
+[[case]]
+line = "the database needs a nightly dump"
+route = "build"
+system = 1
+
+[[case]]
+line = "i want a weekly report of disk usage"
+route = "build"
+system = 1
+
+[[case]]
+line = "i want to back up my photos"
+route = "build"
+system = 1
+
+[[case]]
+line = "disable the docker thing"
+route = "action"
+action = "service.disable"
+argument = "docker.service"
+system = 1
+
+[[case]]
+line = "my wifi keeps dropping"
+route = "question"
+system = 2
+
+[[case]]
+line = "my laptop battery drains fast"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "the fan is really loud"
+route = "question"
+system = 2
+
+[[case]]
+line = "the screen is flickering"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "the internet is down"
+route = "question"
+system = 2
+
+[[case]]
+line = "it says permission denied"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "it will not boot properly"
+route = "question"
+system = 2
+
+[[case]]
+line = "there is no sound"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "everything froze again"
+route = "question"
+system = 2
+
+[[case]]
+line = "i cannot log in over ssh"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "i think nginx is broken"
+route = "question"
+system = 2
+
+[[case]]
+line = "the database is not responding"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "my docker containers keep restarting"
+route = "question"
+system = 2
+
+[[case]]
+line = "the clock is wrong"
+route = "question"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "my ssh connection is slow"
+route = "question"
+system = 2
+
+[[case]]
+line = "the logs are taking too much space"
+route = "question"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "my disk keeps filling up"
+route = "question"
+system = 2
+
+[[case]]
+line = "the update failed"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "the system feels sluggish after the update"
+route = "question"
+system = 2
+
+[[case]]
+line = "i keep getting out of memory errors"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "our backups did not run last night"
+route = "question"
+system = 2
+
+[[case]]
+line = "this machine is getting hot"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "something is using all the cpu"
+route = "question"
+system = 2
+
+[[case]]
+line = "nothing happens when i plug in the usb drive"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "it has been slow since yesterday"
+route = "question"
+system = 2
+
+[[case]]
+line = "all my files are gone"
+route = "question"
+system = 2
+held_out = true
+
+[[case]]
+line = "there is a strange process running"
+route = "question"
+system = 2
+
+[[case]]
+line = "i need more disk space"
+route = "question"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "it should email me when the disk is full"
+route = "build"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "every morning clean the downloads folder"
+route = "build"
+system = 1
+
+[[case]]
+line = "the web server needs a restart"
+route = "unsure"
+accept = ["question", "build"]
+system = 2
+
+[[case]]
+line = "turn on wifi"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "update everything"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "upgrade the system"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "connect to the office vpn"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "block port 8080"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "change my password"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "restart the mail server"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "turn off the firewall"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "turn the volume down"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "remove the old kernels"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "delete my browser history"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "clean up my home folder"
+route = "unsure"
+accept = ["question", "build"]
+system = 2
+
+[[case]]
+line = "please install a web browser"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "run the backup now"
+route = "unsure"
+accept = ["question", "build"]
+system = 2
+
+[[case]]
+line = "remove the database"
+route = "unsure"
+accept = ["question"]
+system = 2
+held_out = true
+
+[[case]]
+line = "restart everything"
+route = "unsure"
+accept = ["question"]
+system = 2
+
+[[case]]
+line = "stop the web server"
+route = "action"
+action = "service.stop"
+argument = "nginx.service"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "start the database"
+route = "action"
+action = "service.start"
+argument = "postgresql.service"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "restart the container service"
+route = "action"
+action = "service.restart"
+argument = "docker.service"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "stop the scheduler"
+route = "action"
+action = "service.stop"
+argument = "cron.service"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "launch the database"
+route = "action"
+action = "service.start"
+argument = "postgresql.service"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "shut the database down"
+route = "action"
+action = "service.stop"
+argument = "postgresql.service"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "turn off nginx"
+route = "action"
+action = "service.stop"
+argument = "nginx.service"
+accept = ["unsure"]
+system = 2
+held_out = true
+
+[[case]]
+line = "restart the thing that serves websites"
+route = "action"
+action = "service.restart"
+argument = "nginx.service"
+accept = ["unsure"]
+system = 2
+
+[[case]]
+line = "stop the database"
+route = "action"
+action = "service.stop"
+argument = "postgresql.service"
+accept = ["unsure"]
+system = 2
+held_out = true

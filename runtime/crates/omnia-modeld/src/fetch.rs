@@ -17,20 +17,48 @@ use omnia_model::{PinnedModel, Tier};
 use crate::plan::human_size;
 use crate::verify;
 
-/// Download, check and install the pinned model for `tier`. Returns the
-/// process exit code.
-pub fn run(tier: Tier, models_dir: &Path, headroom: u64) -> i32 {
-    let Some(pin) = omnia_model::pinned(tier) else {
-        eprintln!("omnia-modeld: the {tier} tier has no model to fetch");
-        return 2;
-    };
+/// What is being fetched, and the service that serves it.
+pub struct Wanted {
+    pub pin: &'static PinnedModel,
+    /// For messages: "the orchestrator model", "the decision model".
+    pub what: String,
+    pub service: &'static str,
+    /// Said once the service is serving it.
+    pub serving: &'static str,
+}
+
+impl Wanted {
+    pub fn tier(tier: Tier) -> Option<Wanted> {
+        Some(Wanted {
+            pin: omnia_model::pinned(tier)?,
+            what: format!("the {tier} model"),
+            service: "omnia-modeld.service",
+            serving: "omnia-modeld is serving it on this machine. `omni why` now asks it first.",
+        })
+    }
+
+    pub fn decisions() -> Wanted {
+        Wanted {
+            pin: &omnia_model::DECISIONS,
+            what: "the decision model".into(),
+            service: "omnia-decisions.service",
+            serving: "omnia-decisions is serving it on this machine. Score it against the \
+                      router with: omni eval router --decider decisions",
+        }
+    }
+}
+
+/// Download, check and install a pinned model. Returns the process exit code.
+pub fn run(wanted: &Wanted, models_dir: &Path, headroom: u64) -> i32 {
+    let pin = wanted.pin;
+    let what = &wanted.what;
     let target = models_dir.join(pin.file);
     let part = models_dir.join(format!("{}.part", pin.file));
 
     if target.is_file() {
         if verify::stamped(&target, pin) {
             println!("{} is already here and verified.", pin.file);
-            return restart_service();
+            return restart_service(wanted);
         }
         println!(
             "{} is already here; checking it against its pin...",
@@ -41,7 +69,7 @@ pub fn run(tier: Tier, models_dir: &Path, headroom: u64) -> i32 {
                 finish_progress();
                 let _ = verify::stamp(&target, pin);
                 println!("It matches.");
-                return restart_service();
+                return restart_service(wanted);
             }
             Err(why) => {
                 finish_progress();
@@ -55,7 +83,7 @@ pub fn run(tier: Tier, models_dir: &Path, headroom: u64) -> i32 {
         let needed = pin.size.saturating_add(headroom);
         if memory < needed {
             eprintln!(
-                "omnia-modeld: this machine has {} of memory; the {tier} model needs {} \
+                "omnia-modeld: this machine has {} of memory; {what} needs {} \
                  including headroom. Not downloading something it could not run.",
                 human_size(memory),
                 human_size(needed)
@@ -93,7 +121,7 @@ pub fn run(tier: Tier, models_dir: &Path, headroom: u64) -> i32 {
         );
     }
     println!(
-        "Fetching the {tier} model: {} ({}, {})\n  from {} at commit {}",
+        "Fetching {what}: {} ({}, {})\n  from {} at commit {}",
         pin.file,
         pin.size_gb(),
         pin.licence,
@@ -129,7 +157,7 @@ pub fn run(tier: Tier, models_dir: &Path, headroom: u64) -> i32 {
         omnia_core::warn!("modeld", "could not record the verification: {e}");
     }
     println!("{} is verified and in place.", pin.file);
-    restart_service()
+    restart_service(wanted)
 }
 
 fn download(pin: &PinnedModel, part: &Path) -> Result<(), String> {
@@ -156,23 +184,23 @@ fn download(pin: &PinnedModel, part: &Path) -> Result<(), String> {
 }
 
 /// Start the server on the model just fetched, where systemd runs things.
-fn restart_service() -> i32 {
+fn restart_service(wanted: &Wanted) -> i32 {
     if !Path::new("/run/systemd/system").is_dir() {
-        println!("Start the server with: omnia-modeld serve");
+        println!("Start the server with: systemctl start {}", wanted.service);
         return 0;
     }
     let restarted = Command::new("systemctl")
-        .args(["restart", "omnia-modeld.service"])
+        .args(["restart", wanted.service])
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
     if restarted {
-        println!("omnia-modeld is serving it on this machine. `omni why` now asks it first.");
+        println!("{}", wanted.serving);
         0
     } else {
         eprintln!(
-            "The model is in place, but the service did not start. See: \
-             journalctl -u omnia-modeld"
+            "The model is in place, but the service did not start. See: journalctl -u {}",
+            wanted.service
         );
         1
     }

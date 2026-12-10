@@ -36,7 +36,8 @@ pub enum Refusal {
     /// has not been downloaded. Not an error, and the unit is skipped rather
     /// than failed.
     NotFetched {
-        tier: Tier,
+        /// `None` for the decision model.
+        tier: Option<Tier>,
         model: &'static PinnedModel,
         path: PathBuf,
     },
@@ -47,10 +48,26 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Refusal::NotFetched { tier, model, path } => write!(
+            Refusal::NotFetched {
+                tier: Some(tier),
+                model,
+                path,
+            } => write!(
                 f,
                 "no model to serve: the {tier} tier runs {} ({}), which is not at {} yet. \
                  Fetch it with: sudo omnia-modeld fetch",
+                model.file,
+                model.size_gb(),
+                path.display()
+            ),
+            Refusal::NotFetched {
+                tier: None,
+                model,
+                path,
+            } => write!(
+                f,
+                "no decision model to serve: {} ({}) is not at {} yet. \
+                 Fetch it with: sudo omnia-modeld fetch decisions",
                 model.file,
                 model.size_gb(),
                 path.display()
@@ -149,7 +166,7 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         let path = machine.models_dir.join(pin.file);
         if !path.is_file() {
             return Err(Refusal::NotFetched {
-                tier,
+                tier: Some(tier),
                 model: pin,
                 path,
             });
@@ -272,7 +289,7 @@ fn is_loopback(host: &str) -> bool {
     }
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path)
         .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
@@ -352,7 +369,7 @@ mod tests {
         assert!(matches!(
             refusal,
             Refusal::NotFetched {
-                tier: Tier::Orchestrator,
+                tier: Some(Tier::Orchestrator),
                 ..
             }
         ));

@@ -82,6 +82,24 @@ upstream = "/run/omnia-modeld/llama/llama.sock"
 # so a machine that is too small says so instead of swapping itself to a halt.
 memory_headroom_mb = 1024
 
+[decisions]
+# The decision model: a classifier that picks among answers it is given and
+# says how sure it is, served by omnia-decisions.service with [modeld] server,
+# on this unix socket and nowhere else. It runs beside the language model, not
+# instead of it, and holds about 0.9 GB of memory while it runs.
+socket = "/run/omnia-decisions/decisions.sock"
+# Empty: serve the pinned file, Laya (0.4 GB, Apache-2.0), fetched and
+# verified by `sudo omnia-modeld fetch decisions`. A path here is served as it
+# is, unverified.
+model_file = ""
+# Tokens. The whole of a request is read in one batch, so this is also the
+# longest request it takes.
+context = 4096
+# CPU threads. 0 lets llama.cpp choose.
+threads = 0
+# Seconds one request may take before it is given up on.
+timeout_seconds = 30
+
 [forge]
 # A capability is never installed until its generated test passes.
 require_passing_test = true
@@ -121,6 +139,15 @@ autonomy = true
 # at once; the rest go to the local model, under a grammar that allows only
 # those answers or "unsure". Off, the rest are answered as questions.
 model = true
+# What decides the rest: "model", the local language model above, or
+# "decisions", the decision model from [decisions], which picks from the same
+# answers and asks you when it is less sure than min_confidence. Measure both
+# on this machine with `omni eval router --decider decisions` before changing
+# it: Laya as shipped has not been fitted to these lines.
+decider = "model"
+# With the decision model: below this confidence (0 = no idea, 1 = certain),
+# you are asked instead.
+min_confidence = 0.5
 # Keep a private record of how each typed sentence was routed, in
 # ~/.local/state/omnia/routes.jsonl, to train a faster classifier on later.
 # Secrets are stripped first, and nothing in it leaves the machine.
@@ -170,6 +197,16 @@ pub struct ModeldConfig {
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct DecisionsConfig {
+    pub socket: String,
+    pub model_file: String,
+    pub context: u32,
+    pub threads: u32,
+    pub timeout_seconds: u64,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ForgeConfig {
     pub require_passing_test: bool,
     pub max_attempts: u32,
@@ -203,6 +240,8 @@ pub struct DaemonConfig {
 #[serde(deny_unknown_fields)]
 pub struct RouterConfig {
     pub model: bool,
+    pub decider: String,
+    pub min_confidence: f64,
     pub log: bool,
 }
 
@@ -218,6 +257,7 @@ pub struct Settings {
     pub general: General,
     pub model: ModelConfig,
     pub modeld: ModeldConfig,
+    pub decisions: DecisionsConfig,
     pub forge: ForgeConfig,
     pub sandbox: SandboxConfig,
     pub explain: ExplainConfig,
@@ -314,6 +354,17 @@ impl Config {
 
         if self.settings.model.port == 0 {
             return Err(Error::config("model.port must not be 0"));
+        }
+
+        let router = &self.settings.router;
+        if !["model", "decisions"].contains(&router.decider.as_str()) {
+            return Err(Error::config_detail(
+                format!("unknown router.decider '{}'", router.decider),
+                "valid deciders: model, decisions",
+            ));
+        }
+        if !(0.0..=1.0).contains(&router.min_confidence) {
+            return Err(Error::config("router.min_confidence must be from 0 to 1"));
         }
 
         if self.settings.forge.max_attempts == 0 {
@@ -593,5 +644,24 @@ mod tests {
         let mut config = Config::builtin();
         config.settings.forge.require_passing_test = false;
         assert!(config.validate().is_err(), "the proof gate is not optional");
+    }
+
+    #[test]
+    fn the_router_decides_with_something_that_exists() {
+        let config = Config::builtin();
+        assert_eq!(
+            config.settings.router.decider, "model",
+            "no change by default"
+        );
+        let mut config = Config::builtin();
+        config.settings.router.decider = "laya".into();
+        let text = config.validate().unwrap_err().to_string();
+        assert!(
+            text.contains("laya") && text.contains("decisions"),
+            "{text}"
+        );
+        let mut config = Config::builtin();
+        config.settings.router.min_confidence = 1.5;
+        assert!(config.validate().is_err());
     }
 }

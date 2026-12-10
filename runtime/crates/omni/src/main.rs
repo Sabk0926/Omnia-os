@@ -97,7 +97,9 @@ fn run() -> i32 {
             invocation.json,
         )),
         Command::Actions => Some(actions::list(invocation.json)),
-        Command::EvalRouter => Some(router::eval::run(invocation.json)),
+        Command::EvalRouter { ref decider } => {
+            Some(router::eval::run(invocation.json, decider.as_deref()))
+        }
         Command::Events => Some(events::run(invocation.json)),
         _ => None,
     };
@@ -157,7 +159,7 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         | Command::Intent { .. }
         | Command::Act { .. }
         | Command::Actions
-        | Command::EvalRouter
+        | Command::EvalRouter { .. }
         | Command::Events => {
             unreachable!("handled before dispatch")
         }

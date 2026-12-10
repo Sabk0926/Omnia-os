@@ -9,7 +9,7 @@
 //! on the machine, or a sentence that starts "my ..." or "the ..." -- is
 //! `Unclear`, and goes to the model if there is one.
 
-use crate::actions::{resolve, Kind, Machine};
+use crate::actions::{resolve, Action, Kind, Machine, Param};
 
 use super::Route;
 
@@ -102,6 +102,10 @@ const OTHER_STARTERS: &[&str] = &[
     "lets",
     "something",
     "nothing",
+    // "every morning clean the downloads folder": a schedule first, which
+    // makes it something to build.
+    "every",
+    "each",
 ];
 
 /// Openings that say nothing about what is wanted, taken off first.
@@ -165,6 +169,106 @@ const MACHINE_WORDS: &[&str] = &[
     "desktop",
     "workstation",
 ];
+
+/// What a service is called by what it does, for lines that do not name it:
+/// the words, and the units they can mean. Fixed, like the rest of the
+/// rules, so what a line can be read as is predictable; a description that is
+/// not here makes the router ask.
+const KINDS: &[(&[&str], &[&str])] = &[
+    (
+        &["web", "website", "websites", "http", "https", "www"],
+        &["nginx", "apache2", "httpd", "caddy", "lighttpd"],
+    ),
+    (
+        &["database", "databases", "db", "sql", "postgres"],
+        &["postgresql", "mysql", "mariadb", "mongod", "redis-server"],
+    ),
+    (
+        &["container", "containers"],
+        &["docker", "containerd", "podman"],
+    ),
+    (
+        &["scheduler", "cron", "crontab", "jobs"],
+        &["cron", "anacron", "atd"],
+    ),
+    (
+        &["mail", "email", "smtp", "imap"],
+        &["postfix", "exim4", "dovecot", "sendmail"],
+    ),
+    (&["printer", "printers", "printing", "print"], &["cups"]),
+    (&["firewall"], &["ufw", "firewalld", "nftables"]),
+    (&["bluetooth"], &["bluetooth"]),
+    (&["dns"], &["systemd-resolved", "dnsmasq", "named", "bind9"]),
+    (
+        &["network", "networking", "wifi", "internet"],
+        &["networkmanager", "systemd-networkd", "wpa_supplicant"],
+    ),
+    (
+        &["sound", "audio"],
+        &["pipewire", "pulseaudio", "wireplumber"],
+    ),
+    (&["remote", "login"], &["ssh"]),
+];
+
+/// The words of a line that can say what an action is on: after any polite
+/// opening and the verb, less filler.
+fn objects(words: &[String]) -> Vec<String> {
+    let lower: Vec<String> = words.iter().map(|w| normalise(w)).collect();
+    let mut rest: &[String] = &lower;
+    while let Some(opening) = POLITE_OPENINGS
+        .iter()
+        .find(|o| rest.len() > o.len() && rest.iter().zip(o.iter()).all(|(w, o)| w == o))
+    {
+        rest = &rest[opening.len()..];
+    }
+    rest.iter()
+        .skip(1)
+        .filter(|w| !FILLER.contains(&w.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// Does the line name what this action, picked by a second system, acts on?
+///
+/// The grammar keeps an action to what the line's verb can mean, but not to
+/// what the line is about: told "restart the mail server" on a machine with
+/// no mail server, a model can still pick one that is there. So an action
+/// stands only when the line names its object: the unit by its name or an
+/// alias, or by a word in [`KINDS`] for what it does; the package, the
+/// zone's city or the host name itself; the journal or apt's cache for the
+/// two cleanups. Otherwise the person is asked.
+pub fn grounded(action: &Action, words: &[String], machine: &dyn Machine) -> bool {
+    let objects = objects(words);
+    let says = |options: &[&str]| objects.iter().any(|w| options.contains(&w.as_str()));
+    let Some(arg) = action.arg.as_deref() else {
+        return match action.kind {
+            Kind::LogsTrim => says(&["log", "logs", "journal", "journald"]),
+            Kind::PackagesClean => says(&["apt", "cache", "package", "packages"]),
+            // Offered only for a line that names the machine (`family`).
+            _ => true,
+        };
+    };
+    match action.kind.spec().param {
+        Param::Unit => {
+            let stem = arg.trim_end_matches(".service").to_lowercase();
+            objects.iter().any(|w| {
+                let singular = w.strip_suffix('s').unwrap_or(w);
+                machine.unit(w).as_deref() == Some(arg)
+                    || KINDS.iter().any(|(said, units)| {
+                        (said.contains(&w.as_str()) || said.contains(&singular))
+                            && units.contains(&stem.as_str())
+                    })
+            })
+        }
+        Param::Package | Param::InstalledPackage => objects.iter().any(|w| w == arg),
+        Param::Timezone => {
+            let city = arg.rsplit('/').next().unwrap_or(arg).replace('_', " ");
+            objects.join(" ").contains(&city.to_lowercase())
+        }
+        Param::Hostname => objects.iter().any(|w| w == arg),
+        Param::None => true,
+    }
+}
 
 fn normalise(word: &str) -> String {
     word.trim_matches(|c: char| matches!(c, ',' | '.' | '!' | '?' | ':' | ';' | '"'))
@@ -397,5 +501,95 @@ mod tests {
             vec![Kind::PowerOff]
         );
         assert!(family("update", &lower("update everything")).is_empty());
+    }
+
+    #[test]
+    fn a_picked_action_must_be_on_what_the_line_names() {
+        let m = crate::actions::Fake::typical();
+        let on = |kind, arg: Option<&str>, line: &str| {
+            let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+            grounded(
+                &Action {
+                    kind,
+                    arg: arg.map(String::from),
+                },
+                &words,
+                &m,
+            )
+        };
+        let nginx = Some("nginx.service");
+        // Named, by name, alias, or by what it does.
+        assert!(on(Kind::ServiceStop, nginx, "turn off nginx"));
+        assert!(on(
+            Kind::ServiceRestart,
+            Some("ssh.service"),
+            "restart sshd please"
+        ));
+        assert!(on(Kind::ServiceRestart, nginx, "restart the web server"));
+        assert!(on(
+            Kind::ServiceRestart,
+            nginx,
+            "restart the thing that serves websites"
+        ));
+        assert!(on(
+            Kind::ServiceStart,
+            Some("postgresql.service"),
+            "start the database"
+        ));
+        assert!(on(
+            Kind::ServiceStop,
+            Some("cron.service"),
+            "stop the scheduler"
+        ));
+        assert!(on(
+            Kind::ServiceRestart,
+            Some("docker.service"),
+            "restart the container service"
+        ));
+        // Not named: what models picked on the frozen set.
+        assert!(!on(
+            Kind::ServiceRestart,
+            Some("omnia-modeld.service"),
+            "restart the mail server"
+        ));
+        assert!(!on(Kind::ServiceRestart, nginx, "restart the mail server"));
+        assert!(!on(Kind::ServiceRestart, nginx, "restart everything"));
+        assert!(!on(Kind::ServiceDisable, nginx, "turn off the firewall"));
+        assert!(!on(
+            Kind::ServiceStart,
+            Some("cron.service"),
+            "run the backup now"
+        ));
+        assert!(!on(Kind::LogsTrim, None, "clean up my home folder"));
+        assert!(on(Kind::LogsTrim, None, "clean up the old logs"));
+        assert!(on(Kind::PackagesClean, None, "please empty the apt cache"));
+        // Values the line must contain.
+        assert!(on(
+            Kind::PackageInstall,
+            Some("htop"),
+            "please install htop for me"
+        ));
+        assert!(!on(
+            Kind::PackageInstall,
+            Some("htop"),
+            "please install a web browser"
+        ));
+        assert!(on(
+            Kind::TimezoneSet,
+            Some("America/New_York"),
+            "change the zone to new york"
+        ));
+        assert!(!on(
+            Kind::TimezoneSet,
+            Some("Asia/Karachi"),
+            "change my password"
+        ));
+        assert!(!on(
+            Kind::HostnameSet,
+            Some("workbench"),
+            "change my password"
+        ));
+        // The machine itself, which `family` only offers when it is named.
+        assert!(on(Kind::Reboot, None, "restart the computer"));
     }
 }

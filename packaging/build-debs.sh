@@ -329,6 +329,8 @@ root=$WORK/omnia-modeld
 install -D -m 0755 "$DISTRO/runtime/target/release/omnia-modeld" "$root/usr/sbin/omnia-modeld"
 install -D -m 0644 "$HERE/omnia-modeld/omnia-modeld.service" \
 	"$root/usr/lib/systemd/system/omnia-modeld.service"
+install -D -m 0644 "$HERE/omnia-modeld/omnia-decisions.service" \
+	"$root/usr/lib/systemd/system/omnia-decisions.service"
 mkdir -p "$root/usr/share/man/man8"
 gzip -9n < "$HERE/omnia-modeld/omnia-modeld.8" > "$root/usr/share/man/man8/omnia-modeld.8.gz"
 copyright omnia-modeld GPL-3.0+ "$root"
@@ -354,7 +356,11 @@ Description: Omnia's shared model server
  loopback only, so omni can plan with it and explain failures with it. The
  model is not included: 'sudo omnia-modeld fetch' downloads Gemma 4 E2B
  (3.3 GB, Apache-2.0) from its pinned commit and checks its SHA-256. Until
- then the service is skipped at boot, not failed."
+ then the service is skipped at boot, not failed.
+ .
+ It also runs the decision model, Laya (0.4 GB, Apache-2.0), as a second
+ service on a unix socket: a classifier that picks among given answers and
+ says how sure it is. 'sudo omnia-modeld fetch decisions' downloads it."
 
 # --- omnia-daemon ----------------------------------------------------------
 

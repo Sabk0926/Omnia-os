@@ -314,6 +314,18 @@ modeld_skipped_without_a_model() {
 	echo "nothing fetched: the unit was skipped at boot, not failed"
 }
 
+decisions_skipped_without_a_model() {
+	rc=0
+	omnia-modeld check decisions >/dev/null 2>&1 || rc=$?
+	[ "$rc" -eq 1 ] || { echo "check decisions exited $rc, expected 1"; omnia-modeld check decisions; return 1; }
+	if systemctl is-failed --quiet omnia-decisions.service ||
+		systemctl is-active --quiet omnia-decisions.service; then
+		systemctl status --no-pager omnia-decisions.service
+		return 1
+	fi
+	echo "nothing fetched: the decision unit was skipped at boot, not failed"
+}
+
 prepare_model() {
 	mkdir -p /etc/omnia/config.d
 	cat > "$MODEL_DROPIN" <<'EOF'
@@ -965,6 +977,7 @@ check guard_keeps_its_pins guard_keeps_its_pins
 check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
 check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
+check decisions_skipped_without_a_model decisions_skipped_without_a_model
 check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence
 prepare_model
 check modeld_serves_through_its_unit modeld_serves_through_its_unit
@@ -1372,12 +1385,93 @@ undo_takes_the_update_back() {
 	echo "omni undo $id put every Omnia package back to $BASE_VERSION"
 }
 
+# --- the decision model ----------------------------------------------------
+#
+# run.sh puts tinylaya on the update disk: an untrained Laya made for
+# llama.cpp's tests, which answers with no confidence at all. That is enough
+# to prove the unit, its socket, the request and the router's eval, which is
+# what these check. How well Laya routes is `omni eval router --decider
+# decisions` against the real model, on a real machine.
+
+DECISIONS_DROPIN=/etc/omnia/config.d/90-selftest-decisions.toml
+DECISION_MODEL=/var/lib/omnia/models/selftest-tinylaya.gguf
+DECISIONS_SOCKET=/run/omnia-decisions/decisions.sock
+
+prepare_decisions() {
+	[ -f "$UPDATES/tinylaya.gguf" ] && install -m 0644 "$UPDATES/tinylaya.gguf" "$DECISION_MODEL"
+	printf '[decisions]\nmodel_file = "%s"\ncontext = 1024\n' "$DECISION_MODEL" > "$DECISIONS_DROPIN"
+}
+
+decide_as() {
+	setpriv --reuid="$1" --regid=nogroup --clear-groups curl -s --unix-socket "$DECISIONS_SOCKET" \
+		http://x/v1/systemone -d '{"state": "restart the web server", "questions": {"route": {"type": "choice", "instructions": "What do they want?", "criteria": {"question": "to know something", "service.restart": "restart a service"}}}}' 2>&1
+}
+
+# Type=notify: start returns once llama-server has loaded the model and the
+# socket has been opened to local users.
+decisions_serve_through_their_unit() {
+	[ -f "$DECISION_MODEL" ] || { echo "no tinylaya on the update disk"; return 1; }
+	systemctl start omnia-decisions.service ||
+		{ journalctl -u omnia-decisions.service --no-pager -n 30; return 1; }
+	out=$(decide_as nobody)
+	printf '%s' "$out" | grep -q '"choice":"\(question\|service.restart\)"' || {
+		echo "a person's request was not answered: $out"
+		journalctl -u omnia-decisions.service --no-pager -n 20
+		return 1
+	}
+	systemctl show -p StatusText --value omnia-decisions.service
+}
+
+# Its own dynamic user, a unix socket and no network at all: the unit gives it
+# a network namespace of its own and allows no address family but AF_UNIX.
+decisions_run_unprivileged_on_a_socket() {
+	pid=$(running_pid omnia-decisions.service)
+	child=$(cat /proc/"$pid"/task/*/children 2>/dev/null | tr ' ' '\n' | grep . | head -1)
+	[ -n "$child" ] || { echo "omnia-modeld decisions ($pid) has no llama-server child"; return 1; }
+	uid=$(uid_of "$pid")
+	[ -n "$uid" ] && [ "$uid" != 0 ] && [ "$(uid_of "$child")" = "$uid" ] ||
+		{ echo "running as uid '$uid', llama-server as '$(uid_of "$child")'"; return 1; }
+	# PrivateNetwork: a network namespace of its own, with only a loopback
+	# that nothing else shares.
+	[ "$(readlink /proc/"$child"/ns/net)" != "$(readlink /proc/1/ns/net)" ] ||
+		{ echo "llama-server shares the machine's network"; return 1; }
+	[ "$(stat -c %a "$DECISIONS_SOCKET")" = 666 ] || { ls -la /run/omnia-decisions; return 1; }
+	echo "uid $uid, no network, $DECISIONS_SOCKET open to local users"
+}
+
+router_eval_runs_with_the_decision_model() {
+	rc=0
+	out=$(omni eval router --decider decisions --json 2>&1) || rc=$?
+	# 1 is "an unasked action", which an untrained model may make; anything
+	# else is the eval not running.
+	[ "$rc" -le 1 ] || { printf '%s\n' "$out" | tail -5; return 1; }
+	printf '%s' "$out" | grep -q '"decider":"decisions"' &&
+		printf '%s' "$out" | grep -q '"cases":114' || { printf '%s\n' "$out" | tail -5; return 1; }
+	echo "$(printf '%s' "$out" | grep -o '"model_right":[0-9]*') of 64, from an untrained model"
+}
+
+decisions_stop_cleanly() {
+	systemctl stop omnia-decisions.service
+	rm -f "$DECISIONS_DROPIN" "$DECISION_MODEL"
+	if systemctl is-failed --quiet omnia-decisions.service; then
+		journalctl -u omnia-decisions.service --no-pager -n 20
+		return 1
+	fi
+	[ ! -S "$DECISIONS_SOCKET" ] || { echo "the socket outlived the service"; return 1; }
+	echo "stopped; its socket went with it"
+}
+
 # A disk that did not mount leaves no test key, and the first check says so.
 set_up_updates || true
 check update_takes_a_signed_release update_takes_a_signed_release
 check an_update_that_breaks_omniad_is_taken_back an_update_that_breaks_omniad_is_taken_back
 check an_update_signed_by_anyone_else_is_refused an_update_signed_by_anyone_else_is_refused
 check undo_takes_the_update_back undo_takes_the_update_back
+prepare_decisions
+check decisions_serve_through_their_unit decisions_serve_through_their_unit
+check decisions_run_unprivileged_on_a_socket decisions_run_unprivileged_on_a_socket
+check router_eval_runs_with_the_decision_model router_eval_runs_with_the_decision_model
+check decisions_stop_cleanly decisions_stop_cleanly
 tear_down_updates
 
 # --- installing to a disk --------------------------------------------------
