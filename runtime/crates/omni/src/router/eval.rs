@@ -41,6 +41,9 @@ pub struct Case {
     #[serde(default)]
     pub accept: Vec<String>,
     pub system: u8,
+    /// Scored apart, and never tuned on.
+    #[serde(default)]
+    pub held_out: bool,
 }
 
 pub fn cases() -> Vec<Case> {
@@ -117,6 +120,8 @@ pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
     let mut unasked = 0;
     let mut model_cases = 0;
     let mut model_right = 0;
+    let mut held_out = 0;
+    let mut held_out_right = 0;
     let mut misses = Vec::new();
     let mut second_time = std::time::Duration::ZERO;
     for case in &cases {
@@ -132,10 +137,16 @@ pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
         if case.system == 2 {
             model_cases += 1;
         }
+        if case.held_out {
+            held_out += 1;
+        }
         if case.accepts(route) {
             right += 1;
             if case.system == 2 {
                 model_right += 1;
+            }
+            if case.held_out {
+                held_out_right += 1;
             }
         } else {
             let (got, argument) = label(route);
@@ -155,6 +166,8 @@ pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
                 "settled_by_rules": by_rules,
                 "model_cases": model_cases,
                 "model_right": model_right,
+                "held_out": held_out,
+                "held_out_right": held_out_right,
                 "unasked_actions": unasked,
                 "decider_ms": second_time.as_millis() as u64,
                 "misses": misses.iter().map(|(l, g, a)| json!({"line": l, "got": g, "argument": a})).collect::<Vec<_>>(),
@@ -169,8 +182,8 @@ pub fn run(json_out: bool, decider: Option<&str>) -> Result<i32> {
         let left = cases.len() - by_rules;
         println!(
             "{right} of {} routed right · {by_rules} settled by the rules alone · {who} got \
-             {model_right} of the {model_cases} left to it, in {} ms for {left} lines · \
-             {unasked} unasked actions\n",
+             {model_right} of the {model_cases} left to it ({held_out_right} of the {held_out} \
+             held out), in {} ms for {left} lines · {unasked} unasked actions\n",
             cases.len(),
             second_time.as_millis()
         );
@@ -237,6 +250,22 @@ mod tests {
         for route in ["not_mine", "question", "build", "action", "refused"] {
             assert!(cases.iter().any(|c| c.route == route), "no {route} case");
         }
-        assert!(cases.iter().filter(|c| c.system == 2).count() >= 8);
+        assert!(cases.iter().filter(|c| c.system == 2).count() >= 60);
+    }
+
+    #[test]
+    fn a_held_out_part_is_kept_for_the_second_system() {
+        let cases = cases();
+        let held: Vec<_> = cases.iter().filter(|c| c.held_out).collect();
+        assert!(held.len() >= 25, "{}", held.len());
+        assert!(held.iter().all(|c| c.system == 2), "only the unclear lines");
+        assert!(held.iter().any(|c| c.route == "action"));
+        assert!(held.iter().any(|c| c.route == "question"));
+        // Every line once: a line in both halves would leak.
+        let mut lines: Vec<&str> = cases.iter().map(|c| c.line.as_str()).collect();
+        lines.sort_unstable();
+        let before = lines.len();
+        lines.dedup();
+        assert_eq!(lines.len(), before, "a line appears twice");
     }
 }

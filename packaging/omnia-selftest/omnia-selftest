@@ -1446,8 +1446,8 @@ router_eval_runs_with_the_decision_model() {
 	# else is the eval not running.
 	[ "$rc" -le 1 ] || { printf '%s\n' "$out" | tail -5; return 1; }
 	printf '%s' "$out" | grep -q '"decider":"decisions"' &&
-		printf '%s' "$out" | grep -q '"cases":49' || { printf '%s\n' "$out" | tail -5; return 1; }
-	echo "$(printf '%s' "$out" | grep -o '"model_right":[0-9]*') of 9, from an untrained model"
+		printf '%s' "$out" | grep -q '"cases":114' || { printf '%s\n' "$out" | tail -5; return 1; }
+	echo "$(printf '%s' "$out" | grep -o '"model_right":[0-9]*') of 64, from an untrained model"
 }
 
 decisions_stop_cleanly() {

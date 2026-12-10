@@ -102,6 +102,10 @@ const OTHER_STARTERS: &[&str] = &[
     "lets",
     "something",
     "nothing",
+    // "every morning clean the downloads folder": a schedule first, which
+    // makes it something to build.
+    "every",
+    "each",
 ];
 
 /// Openings that say nothing about what is wanted, taken off first.

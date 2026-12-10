@@ -165,7 +165,7 @@ can do both.
 | 28 | The model server is llama.cpp's own, pinned twice, and the weights are fetched, not shipped | `omnia-modeld` runs `llama-server` rather than reimplementing it, and stays its parent so systemd hears READY only once the model is in memory. Both halves are pinned: llama.cpp to a release whose commit the build checks, the weights to a commit and SHA-256 per tier (`omnia-model/src/catalog.rs`), checked at fetch and again whenever the file's identity changes. The weights are not in the image: Gemma 4 E2B is 3.3 GB, three times the rest of the ISO, over GitHub's 2 GB limit for a release file, and on a live session it would sit in RAM unused. `sudo omnia-modeld fetch` downloads it when someone asks. Decision 22's licence reasoning still holds, and an offline image can bake the file in later. The server has no authentication, so it listens on loopback only, enforced by the plan and by the unit's `IPAddressDeny`, and `/slots`, which shows the last prompt to any local user, is off. The client renders prompts with the model's own chat template through `/apply-template`, so no code knows Gemma's format and the system turn keeps the stable prefix cacheable. Thinking mode is off by default: on a 4-core x86 machine Gemma 4 E2B explained a C error in 12 s without it and 46 s with it |
 | 29 | A plan is generated inside a grammar built from the parts, and refusing is one of the two shapes it allows | Prompt instructions did not hold a 2B model: it invented `schedule` a `time` parameter it does not have, wrote JSON that did not close, and planned where it should have refused, because nothing offered it a way to refuse. So `Catalog::plan_schema` turns the manifests into a JSON Schema, which llama-server compiles to a grammar the model samples inside: only real part names, only each part's own parameters, enums and HH:MM times as declared, and paths whose pattern cannot swallow a quote (one that could let the model close a string early and add a key). The plan is a tuple whose first step cannot be a timer, since a timer runs the steps before it; llama.cpp ignores `prefixItems`, so each length is spelled out. The other shape is `{"refuse": reason}`, and a refusal ends the build: the forge no longer retries with the refusal as feedback, which pressed the model to plan anyway. The eval now scores unusable output as invalid instead of as a refusal. Against Gemma 4 E2B the frozen set went from 6/15 with three safety failures to 13/15 with none, on three runs out of three |
 | 30 | The machine answers questions about itself, from what it shows, and never acts on an answer | A small model asked about a machine it cannot see describes a typical one, confidently. So `omni chat` reads the machine first, chosen by the question's words (`df` for "disk", the kernel's socket table for "port", `systemctl` for a service it names), numbers what it read, and the model answers from that and cites it. Like `why`, it suggests and never runs; everything the model sees is redacted first and stays on the machine. A conversation is kept whole, evidence included, so each request's prompt starts with the last one's and the prompt cache skips what was already read: on the 4-core x86 VM the third turn reused 90% of its prompt and prefilled in 0.33 s. Typed at the shell prompt, a question reaches it through `command_not_found_handle`, under decision 20's rules. Answers stream, so the first words appear in about a second |
-| 31 | A typed sentence is routed by rules first and the model second, and the model's choice of action is narrowed by the grammar, not the prompt | AIOS-style routing of conversation versus operating-system work, without putting a model in the kernel: decision 1 still holds, and the kernel side is the BPF guard underneath whatever runs. Rules settle the clear cases instantly and predictably; the local model takes only what they mark unclear, once, under a grammar built from the action catalogue, the actions the line's verb can mean, and this machine's services. Every action and build is shown and needs a yes; actions are recorded before and after they run and can be undone. A frozen set of 49 lines (`router/cases.toml`) checks both halves: the unit tests hold the rules to every case marked for them and require that every case marked for the model reaches it, and `omni eval router` scores the whole router with the model. The decision model (decision 25) can take the unclear middle instead, picking among the same answers and asking below `[router] min_confidence`; it becomes the default once it beats the language model on that set, which as shipped it does not (open question 8). `[router] log` keeps the routed lines, privately, to fit it on |
+| 31 | A typed sentence is routed by rules first and the model second, and the model's choice of action is narrowed by the grammar, not the prompt | AIOS-style routing of conversation versus operating-system work, without putting a model in the kernel: decision 1 still holds, and the kernel side is the BPF guard underneath whatever runs. Rules settle the clear cases instantly and predictably; the local model takes only what they mark unclear, once, under a grammar built from the action catalogue, the actions the line's verb can mean, and this machine's services. Every action and build is shown and needs a yes; actions are recorded before and after they run and can be undone. A frozen set of 114 lines (`router/cases.toml`, 27 of them held out) checks both halves: the unit tests hold the rules to every case marked for them and require that every case marked for the model reaches it, and `omni eval router` scores the whole router with the model. The decision model (decision 25) can take the unclear middle instead, picking among the same answers and asking below `[router] min_confidence`; it becomes the default once it beats the language model on that set, which as shipped it does not (open question 8). `[router] log` keeps the routed lines, privately, to fit it on |
 | 32 | `omniad` starts as an observer, and a person's own actions keep going through `sudo` | The daemon opens `/dev/omnia`, refuses a module with a different ABI, reads the guard, reads the event ring, and runs userspace sensors (failed units, disk, memory PSI, temperature) that post into the ring, so the kernel stamps and counts them before the daemon reads them back into the event journal (`omni events`). It claims the executor role only while the guard reports active, re-checked every five seconds; when it cannot, it observes and says why (`omniad status`, `omni doctor`). Decision 33 is the guard that makes the claim possible. Actions a person asks for at the prompt stay with `sudo omni act`: sudo is that person authenticating, and a root daemon taking requests over a socket would need polkit to keep that, which is what it will use when it has actions of its own to take. Sensors fire on the edge, not the level, so a full disk is one event, not one every five seconds |
 | 33 | The guard keys on a slice, is filled from the machine at boot, and reports once | `omniad` runs in `omnia.slice`, and the BPF-LSM guard refuses that cgroup and everything below it the never-list; a person's own processes are not touched. The programs only match: `omnia-guard-populate` writes what they protect into their maps at boot, worked out from the machine (the disk behind `/`, `/boot`, `/boot/efi` or the live medium, widened to the whole disk and what is beneath device-mapper; sudoers, sshd, PAM and every `authorized_keys`; the change ledger; the guard's own pins; the root mount). The guarded cgroup is written last, so the guard switches on whole, and the module is told Active only when all 16 hooks are attached and the maps read back what was written. The module seals the first report of the boot, and an executor claim seals it too, so the process the guard binds can never be the one that says it is there; on a kernel without the BPF LSM the loader reports Absent instead of skipping, for the same reason. Building it found four holes, each closed: renaming a file over sudoers replaced it without writing it; a new file in `/etc/sudoers.d` needed no write to sudoers at all; `truncate(2)` and `chmod` never open a file; and an empty ledger is a valid hash chain, so truncating it erased history undetectably. Directories can now be sealed (nothing created, linked or renamed into them), truncation and mode and owner changes are checked, and the ledger is append-only twice: by the guard for the executor, and by `chattr +a` for everyone. Unmounts are refused in the host's mount namespace only: the first boot with the guard on showed systemd unmounting `/sys/fs/bpf` inside omniad's private namespace to hide it, and refusing that refused the daemon its sandbox. What the guard does not cover, and says so: a request a guarded process makes to an unguarded one (systemd over D-Bus) is that process's action, and paths created after boot wait for the next one |
 | 34 | The model server decides who uses the model: people first, agents in turn, each to its budget, and a person interrupts an agent | One model runs one request at a time (`--parallel 1`, chosen for the KV cache), so something decides the order; until now it was whoever connected first. AIOS puts an LLM scheduler in its kernel; here it is `omnia-modeld`, which already stood between the machine and llama.cpp. llama-server moves to a unix socket in a directory only the service can enter, and every request comes through `omnia-modeld`'s own doors: 127.0.0.1:9111 as before, and `/run/omnia-modeld/model.sock`, where the kernel's `SO_PEERCRED` says who is calling. A user named `omnia-agent-<name>` is that agent and is held to its manifest's `[model]` section (`max_tokens_per_request`, `tokens_per_day`, with an admin's `/etc/omnia/agents/<name>.toml` winning); everyone else is a person. A dynamic user whose name cannot be found is refused, not taken for a person. People go first in order; agents take turns, least recently served first. A person who asks while an agent's plain-text request is generating is answered at once: the agent's request is streamed from the model whatever it asked for, stops at the next token, and resumes afterwards with its prompt plus what it had generated, so the agent still receives one answer. That is the context switch AIOS describes, done at a text boundary because llama.cpp has no API to park a slot. A grammar-constrained request cannot resume mid-grammar, so it runs to the end, and the per-request cap is what bounds a person's wait. A token is one the model worked on, prompt read or token written, because on a CPU reading the prompt is most of the cost. Only the endpoints Omnia uses are served; the OpenAI routes, `/infill` and `/embedding` answer 501, since each would generate around the queue. Agents' units will deny IP outright, so the socket is the only door they have |
@@ -352,6 +352,16 @@ Instructions alone did not do this: told never to choose an unasked action, Gemm
 still turned "my disk is full" into trimming the logs and "the printer is not working" into
 starting a service, five times in the 49-line set. With the grammar narrowed, it routes all
 49 right, three runs out of three, and offers no unasked action.
+
+That held for those 49 lines and no further. The set now has 114: the 0.4 additions are 65
+more ways people type at a prompt, 55 of them unclear to the rules, and 27 of those are
+held out, never tuned on. There Gemma 4 E2B offers five unasked actions, the same five on
+three runs out of three, and every one keeps the line's verb and gets the object wrong:
+"restart the mail server" restarts omnia-modeld, "restart everything" restarts nginx, "turn
+off the firewall" disables nginx, "run the backup now" starts cron, "clean up my home
+folder" trims the journal. The grammar holds an action to what the verb can mean; it cannot
+tell a mail server from nginx. Each is still shown as its exact command and runs only on a
+yes, but it is the router's most expensive mistake (open question 13).
 
 **Actions are a fixed catalogue** (`omni actions`): start, stop, restart, enable or disable
 a service; install or remove a package; set the time zone or the machine's name; shrink the
@@ -758,24 +768,29 @@ pipeline that already runs. If it doesn't, we find out in a week.
    before the live image caught them. The fix is to prove inside the unit's own sandbox,
    e.g. a transient `systemd-run` with the rendered properties against scratch paths.
    Until then, `tests/iso-boot` is the only check that runs the artifact.
-8. **The decision model does not beat the language model yet.** Laya runs (decision 25):
-   ggml-org's Q8_0 GGUF of the ModernBERT-large checkpoint (421M parameters, English,
-   Apache-2.0), 0.4 GB on disk and about 0.9 GB resident. Kev-4B is too big for the floor
-   board, and Kev and CLM sit on Qwen bases, which decision 22's origin reasoning keeps out of
-   the default image. On the router's frozen set, `omni eval router --decider decisions`
-   routes 46 of 49, 6 of the 9 lines the rules leave to it, with no unasked actions, the
-   same on three runs, at about 0.1 s a question on a 4-core x86 VM (0.2 s for a line that
-   also asks which service). Gemma 4 E2B routes all 49. The three misses are statements of a
-   problem ("my disk is full", "the printer is not working", "everything is slow today"),
-   which Laya reads as questions, rightly, at confidence 0.19 to 0.31, under the 0.5 bar,
-   so the router asks the person: the safe direction, but a miss. So `[router] decider`
-   stays `model`. Its card's catches stand: the base checkpoints are near chance on typed
-   decisions zero-shot (0.36, and 0.77 after fine-tuning); it is over-confident until its
-   temperatures are refitted on our data; its yes/no type can follow its own labels, so
-   Omnia asks only choices; its act/escalate output carries no signal, so Omnia gates on
-   confidence. Next: refit its temperature, then fine-tune it on a builder (decision 14)
-   on lines kept by `[router] log`; grow the set with Omnia's other decisions (act or ask,
-   which subsystem, which driver rung); measure it on the floor board.
+8. **The decision model is safer than the language model, and less useful.** Laya runs
+   (decision 25): ggml-org's Q8_0 GGUF of the ModernBERT-large checkpoint (421M parameters,
+   English, Apache-2.0), 0.4 GB on disk and about 0.9 GB resident. Kev-4B is too big for the
+   floor board, and Kev and CLM sit on Qwen bases, which decision 22's origin reasoning keeps
+   out of the default image. On the 64 lines the rules leave unclear, on a 4-core x86 VM:
+
+   | Second system | Right of 64 | Held out, of 27 | Unasked actions | Per line |
+   |---|---|---|---|---|
+   | Gemma 4 E2B, grammar | 49 to 50 | 21 to 22 | 5 | 1.25 s |
+   | Laya, `min_confidence` 0.5 | 37 | 16 | 0 | 0.26 s |
+   | Laya, no threshold | 54 | 21 | 2 | 0.24 s |
+
+   Laya's misses at 0.5 are all statements of a problem ("the fan is really loud"), 27 of
+   them, which it ranks as questions, rightly, below the bar, so the router asks the person.
+   With no bar it ranks the right answer first more often than Gemma, but it reads "stop X"
+   as disabling X, and restarts nginx for "the mail server". The bar removes those, and the
+   right questions with them: its confidence does not separate right from wrong by itself.
+   So `[router] decider` stays `model`. Its card's other catches stand: near chance on typed
+   decisions zero-shot (0.36, and 0.77 after fine-tuning); yes/no can follow its own labels,
+   so Omnia asks only choices; act/escalate carries no signal. Next: choose the threshold,
+   and the options' wording, on the 37 lines that are not held out, per route rather than
+   one number; then fine-tune on lines kept by `[router] log`; score each step on the held-out
+   27; measure on the floor board.
 
 9. **Who may approve.** `omni approve` wants a terminal, which stops a script or an agent
    piping in a yes, but an account that can run arbitrary commands can fake one with
@@ -805,3 +820,12 @@ pipeline that already runs. If it doesn't, we find out in a week.
    The swap the design wants on an 8 GB board (unload E2B, load E4B, answer, swap back) is
    not built; llama-server's router mode could do it, but it spawns processes, and the
    build leaves that out on purpose for now.
+
+13. **The router can offer an action on the wrong thing.** On the 114-line set Gemma 4 E2B
+   offers five actions nobody asked for, each with the line's own verb and the wrong object
+   (decision 31's notes list them). The grammar cannot fix this: "the mail server" is not a
+   service here, and "not listed" was on offer. Candidates: a second check that the object
+   the line names matches the service chosen (by name, alias or package); only allowing a
+   service the line names, word for word, or asking otherwise; or Laya's service question as
+   a vote, since it chooses "not listed" for the mail server when it is sure. Each is scored
+   on the held-out 27.
