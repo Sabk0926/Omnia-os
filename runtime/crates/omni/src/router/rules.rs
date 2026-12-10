@@ -249,17 +249,7 @@ pub fn grounded(action: &Action, words: &[String], machine: &dyn Machine) -> boo
         };
     };
     match action.kind.spec().param {
-        Param::Unit => {
-            let stem = arg.trim_end_matches(".service").to_lowercase();
-            objects.iter().any(|w| {
-                let singular = w.strip_suffix('s').unwrap_or(w);
-                machine.unit(w).as_deref() == Some(arg)
-                    || KINDS.iter().any(|(said, units)| {
-                        (said.contains(&w.as_str()) || said.contains(&singular))
-                            && units.contains(&stem.as_str())
-                    })
-            })
-        }
+        Param::Unit => names_unit(&objects, arg, machine),
         Param::Package | Param::InstalledPackage => objects.iter().any(|w| w == arg),
         Param::Timezone => {
             let city = arg.rsplit('/').next().unwrap_or(arg).replace('_', " ");
@@ -268,6 +258,30 @@ pub fn grounded(action: &Action, words: &[String], machine: &dyn Machine) -> boo
         Param::Hostname => objects.iter().any(|w| w == arg),
         Param::None => true,
     }
+}
+
+/// Do these words name this unit, by its name, an alias, or what it does?
+fn names_unit(objects: &[String], unit: &str, machine: &dyn Machine) -> bool {
+    let stem = unit.trim_end_matches(".service").to_lowercase();
+    objects.iter().any(|w| {
+        let singular = w.strip_suffix('s').unwrap_or(w);
+        machine.unit(w).as_deref() == Some(unit)
+            || KINDS.iter().any(|(said, units)| {
+                (said.contains(&w.as_str()) || said.contains(&singular))
+                    && units.contains(&stem.as_str())
+            })
+    })
+}
+
+/// The units a line could be naming: the only ones a second system's pick
+/// would stand on (`grounded`), so the only ones worth offering it.
+pub fn named_units(words: &[String], units: &[String], machine: &dyn Machine) -> Vec<String> {
+    let objects = objects(words);
+    units
+        .iter()
+        .filter(|unit| names_unit(&objects, unit, machine))
+        .cloned()
+        .collect()
 }
 
 fn normalise(word: &str) -> String {
@@ -591,5 +605,20 @@ mod tests {
         ));
         // The machine itself, which `family` only offers when it is named.
         assert!(on(Kind::Reboot, None, "restart the computer"));
+    }
+
+    #[test]
+    fn only_the_units_a_line_could_name_are_offered() {
+        let m = crate::actions::Fake::typical();
+        let units = crate::actions::Machine::units(&m);
+        let named = |line: &str| {
+            let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+            named_units(&words, &units, &m)
+        };
+        assert_eq!(named("restart the database"), ["postgresql.service"]);
+        assert_eq!(named("stop the web server"), ["nginx.service"]);
+        assert_eq!(named("turn off nginx"), ["nginx.service"]);
+        assert!(named("restart the mail server").is_empty());
+        assert!(named("restart everything").is_empty());
     }
 }

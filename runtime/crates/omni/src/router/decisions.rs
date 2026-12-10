@@ -4,8 +4,11 @@
 //! build, or one vetted action the line's verb can mean, on one of this
 //! machine's services) are offered to the decision model as the options of
 //! a `choice` question. It cannot answer outside them, and it says how sure
-//! it is: below `[router] min_confidence` the line is `unsure`, and the
-//! person is asked, as the language model's "unsure" asks them.
+//! it is: an action or a build below `[router] min_confidence`, or an
+//! action on a service it is less sure of than `min_service_confidence`, is
+//! `unsure`, and the person is asked, as the language model's "unsure" asks
+//! them. A question needs no confidence: answering only reads, and it is what
+//! an unclear line gets when no model answers at all.
 //!
 //! Two questions at most, in one request: which route, and, when a service
 //! action is among the options, which service. A free-text argument (a
@@ -32,33 +35,48 @@ fn routes(may_be: &[Kind], units: &[String]) -> Question {
     let mut options = vec![
         (
             "question".to_string(),
-            Some(
-                "to know something about this machine or about Linux; a statement of a \
-                 problem, like \"my disk is full\", asks what is wrong"
-                    .to_string(),
-            ),
+            Some("a question about the machine, or a problem with it".to_string()),
         ),
         (
             "build".to_string(),
-            Some(
-                "the machine to keep doing something from now on, on a schedule or \
-                 whenever something happens"
-                    .to_string(),
-            ),
+            Some("something to keep doing from now on".to_string()),
         ),
     ];
     for spec in CATALOGUE.iter().filter(|s| may_be.contains(&s.kind)) {
         if spec.param == Param::Unit && units.is_empty() {
             continue;
         }
-        options.push((
-            spec.id.to_string(),
-            Some(format!("{}, once, now", spec.summary)),
-        ));
+        let (name, meaning) = option(spec.kind);
+        options.push((name.to_string(), Some(meaning.to_string())));
     }
     Question {
         instructions: ROUTE.into(),
         options,
+    }
+}
+
+/// Each action as the decision model is offered it: a short name and a
+/// short meaning. Laya reads the option's name as well as its meaning, and
+/// long meanings drown the difference between two: offered `service.stop`
+/// and `service.disable` with the catalogue's summaries ("stop a service
+/// now and not start it at boot" for disabling), it chose disabling for
+/// "stop the scheduler"; offered "stop" and "disable", it chose stopping,
+/// 0.75 to 0.10.
+pub fn option(kind: Kind) -> (&'static str, &'static str) {
+    match kind {
+        Kind::ServiceStart => ("start", "start a service"),
+        Kind::ServiceStop => ("stop", "stop a service"),
+        Kind::ServiceRestart => ("restart", "restart a service"),
+        Kind::ServiceEnable => ("enable", "enable a service"),
+        Kind::ServiceDisable => ("disable", "disable a service"),
+        Kind::PackageInstall => ("install", "install a package"),
+        Kind::PackageRemove => ("remove", "remove a package"),
+        Kind::TimezoneSet => ("set the time zone", "set the time zone"),
+        Kind::HostnameSet => ("rename the machine", "set the machine's name"),
+        Kind::LogsTrim => ("shrink the logs", "shrink the system journal"),
+        Kind::PackagesClean => ("clean the apt cache", "delete downloaded package files"),
+        Kind::Reboot => ("reboot", "restart the machine"),
+        Kind::PowerOff => ("power off", "shut the machine down"),
     }
 }
 
@@ -85,31 +103,50 @@ pub fn questions(may_be: &[Kind], units: &[String]) -> (Question, Option<Questio
     (route, service)
 }
 
+/// How sure the decision model must be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bars {
+    /// For an action or a build.
+    pub route: f64,
+    /// For which service an action is on.
+    pub service: f64,
+}
+
+impl Bars {
+    pub fn from_config(router: &omnia_core::config::RouterConfig) -> Bars {
+        Bars {
+            route: router.min_confidence,
+            service: router.min_service_confidence,
+        }
+    }
+}
+
 /// Read the answers into a route. `service` is the service answer and its
 /// confidence, when one was asked.
 pub fn read(
     route: (&str, f64),
     service: Option<(&str, f64)>,
-    min_confidence: f64,
+    bars: Bars,
     machine: &dyn Machine,
     may_be: &[Kind],
 ) -> Route {
     let (choice, confidence) = route;
-    if confidence < min_confidence {
+    if choice == "question" {
+        return Route::Question;
+    }
+    if confidence < bars.route {
         return Route::Unsure;
     }
-    match choice {
-        "question" => return Route::Question,
-        "build" => return Route::Build,
-        _ => {}
+    if choice == "build" {
+        return Route::Build;
     }
-    let Some(kind) = Kind::from_id(choice).filter(|kind| may_be.contains(kind)) else {
+    let Some(&kind) = may_be.iter().find(|kind| option(**kind).0 == choice) else {
         return Route::Unsure;
     };
     match kind.spec().param {
         Param::None => pick(kind, None, machine),
         Param::Unit => match service {
-            Some((unit, confidence)) if confidence >= min_confidence => {
+            Some((unit, confidence)) if confidence >= bars.service => {
                 pick(kind, Some(unit), machine)
             }
             _ => Route::Unsure,
@@ -126,9 +163,14 @@ pub fn ask(
     may_be: &[Kind],
     machine: &dyn Machine,
     client: &DecisionClient,
-    min_confidence: f64,
+    bars: Bars,
 ) -> Result<Route, String> {
-    let mut units = machine.units();
+    // Only the services the line could be naming. Laya reads at most 512
+    // tokens, and llama.cpp cuts a longer prompt: offered all 123 units of a
+    // real machine, it chose the same one for every line, at a confidence of
+    // 1.0. A short list fits, and holds nothing `rules::grounded` would refuse.
+    let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+    let mut units = super::rules::named_units(&words, &machine.units(), machine);
     units.truncate(MAX_UNITS);
     let (route, service) = questions(may_be, &units);
     let mut asked = vec![("route", &route)];
@@ -151,13 +193,7 @@ pub fn ask(
         answer("service"),
         decided.input_tokens
     );
-    Ok(read(
-        route,
-        answer("service"),
-        min_confidence,
-        machine,
-        may_be,
-    ))
+    Ok(read(route, answer("service"), bars, machine, may_be))
 }
 
 #[cfg(test)]
@@ -169,17 +205,28 @@ mod tests {
         CATALOGUE.iter().map(|s| s.kind).collect()
     }
 
+    const BARS: Bars = Bars {
+        route: 0.3,
+        service: 0.5,
+    };
+
     #[test]
     fn the_options_are_the_grammars_answers_less_unsure() {
         let units = vec!["nginx.service".to_string()];
         let (route, service) = questions(&all(), &units);
-        let ids: Vec<&str> = route.options.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(&ids[..2], ["question", "build"]);
-        assert_eq!(ids.len(), 2 + CATALOGUE.len());
+        let names: Vec<&str> = route.options.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(&names[..2], ["question", "build"]);
+        assert_eq!(names.len(), 2 + CATALOGUE.len());
         assert!(
-            !ids.contains(&"unsure"),
+            !names.contains(&"unsure"),
             "unsure is low confidence, not an option"
         );
+        // Short and distinct: the decision model reads the names.
+        assert!(names.contains(&"stop") && names.contains(&"disable"));
+        let mut distinct = names.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), names.len());
         let service = service.expect("service actions are on offer");
         assert_eq!(service.options[0].0, NOT_LISTED);
         assert_eq!(service.options[1].0, "nginx.service");
@@ -191,49 +238,60 @@ mod tests {
 
         // No services on the machine: no service actions at all.
         let (route, service) = questions(&all(), &[]);
+        let service_names = ["start", "stop", "restart", "enable", "disable"];
         assert!(route
             .options
             .iter()
-            .all(|(id, _)| !id.starts_with("service.")));
+            .all(|(n, _)| !service_names.contains(&n.as_str())));
         assert!(service.is_none());
     }
 
     #[test]
-    fn unsure_below_the_confidence_and_everything_checked() {
+    fn questions_need_no_confidence_and_actions_need_both() {
         let m = Fake::typical();
         let kinds = all();
-        let read = |route, service| super::read(route, service, 0.5, &m, &kinds);
-        assert_eq!(read(("question", 0.9), None), Route::Question);
+        let read = |route, service| super::read(route, service, BARS, &m, &kinds);
+        // Answering only reads, and is what happens with no model at all.
+        assert_eq!(read(("question", 0.01), None), Route::Question);
         assert_eq!(read(("build", 0.6), None), Route::Build);
-        assert_eq!(read(("build", 0.4), None), Route::Unsure);
+        assert_eq!(read(("build", 0.2), None), Route::Unsure);
         assert!(matches!(
-            read(("service.restart", 0.9), Some(("nginx.service", 0.8))),
+            read(("restart", 0.4), Some(("nginx.service", 0.8))),
             Route::Action(_)
         ));
+        assert_eq!(
+            read(("restart", 0.2), Some(("nginx.service", 0.9))),
+            Route::Unsure
+        );
         // Sure of the action, not of the service: ask.
         assert_eq!(
-            read(("service.restart", 0.9), Some(("nginx.service", 0.2))),
+            read(("restart", 0.9), Some(("nginx.service", 0.4))),
             Route::Unsure
         );
         assert_eq!(
-            read(("service.restart", 0.9), Some((NOT_LISTED, 0.9))),
+            read(("restart", 0.9), Some((NOT_LISTED, 0.9))),
             Route::Unsure
         );
-        assert_eq!(read(("service.restart", 0.9), None), Route::Unsure);
+        assert_eq!(read(("restart", 0.9), None), Route::Unsure);
         // A service that may not be touched is refused, with the reason.
         assert!(matches!(
-            read(("service.stop", 0.9), Some(("dbus.service", 0.9))),
+            read(("stop", 0.9), Some(("dbus.service", 0.9))),
             Route::Refused(_)
         ));
-        // An action outside what the line's verb can mean is not taken.
+        // An action outside what the line's verb can mean, or an id rather
+        // than a name, is not taken.
         assert_eq!(
             super::read(
-                ("service.restart", 0.99),
+                ("restart", 0.99),
                 Some(("nginx.service", 0.99)),
-                0.5,
+                BARS,
                 &m,
                 &[]
             ),
+            Route::Unsure
+        );
+        assert_eq!(
+            read(("service.restart", 0.99), Some(("nginx.service", 0.99))),
             Route::Unsure
         );
     }
@@ -249,7 +307,7 @@ mod tests {
             )
         }) {
             assert_eq!(
-                read((spec.id, 0.99), None, 0.5, &m, &kinds),
+                read((option(spec.kind).0, 0.99), None, BARS, &m, &kinds),
                 Route::Unsure,
                 "{}",
                 spec.id

@@ -171,17 +171,20 @@ shown with the
 command that would build it, and built only on a yes; one the parts cannot
 build is answered as a question. Anything else fails with "command not found"
 as before. Real commands never reach the hook. Fixed rules decide the clear
-cases; the local model decides the rest, inside a grammar that allows only a
-question, a build, "unsure" (which asks you), or an action the line's verb can
-mean. An action it picks stands only if the line names what it acts on, by name or
-by a word for what it does ("the database"); otherwise you are asked. With
-.B decider = \(dqdecisions\(dq
+cases. The decision model decides the rest, choosing only among a question, a
+build, or an action the line's verb can mean, and you are asked when it is less
+sure than
+.B min_confidence
+(of an action or a build) or
+.B min_service_confidence
 under
-.BR [router] ,
-the decision model picks among the same answers instead, and you are asked
-when it is less sure than
-.BR min_confidence .
-With
+.BR [router] .
+When it is not running, the local language model decides instead, inside a
+grammar that allows only the same answers or "unsure" (which asks you);
+.B decider = \(dqmodel\(dq
+asks the language model first. Either way, an action stands only if the line
+names what it acts on, by name or by a word for what it does ("the database");
+otherwise you are asked. With
 .B model = false
 under
 .BR [router] ,

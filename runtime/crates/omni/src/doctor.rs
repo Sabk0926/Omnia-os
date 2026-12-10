@@ -153,8 +153,9 @@ fn decisions(context: &Context, report: &mut Report) {
     };
     let router = if settings.router.decider == "decisions" {
         format!(
-            "decides the lines the rules leave unclear, asking you below {} confidence",
-            settings.router.min_confidence
+            "decides the lines the rules leave unclear; asks you when it is less sure \
+             of an action or a build than {}, or of a service than {}",
+            settings.router.min_confidence, settings.router.min_service_confidence
         )
     } else {
         "not used by the router ([router] decider is model)".into()
