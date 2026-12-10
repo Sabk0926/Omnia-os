@@ -27,7 +27,7 @@ On Windows, `certutil -hashfile omnia-0.3.0-amd64.iso SHA256` prints the hash to
 compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
 `sha256sum -c`.
 
-The released ISO is the image that booted in CI and passed all 71 self-test checks, not a
+The released ISO is the image that booted in CI and passed all 76 self-test checks, not a
 rebuild of it. Newer releases are listed on the
 [releases page](https://github.com/Sabk0926/Omnia-os/releases).
 
@@ -152,6 +152,8 @@ of memory:
 ```bash
 sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
 omni doctor --benchmark               # how fast the model is on this machine
+sudo omnia-modeld fetch decisions     # optional: Laya (0.4 GB), the decision model
+omni eval router --decider decisions  # how it routes typed lines, against the set
 ```
 
 Now ask the machine things, straight at the prompt:
@@ -194,7 +196,7 @@ model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of 
 and you are always served before it. Copy the example's directory to write your own
 (`man omni`, AGENTS AS APPLICATIONS).
 
-The second boot entry runs the same 70-check self-test that CI runs, and prints
+The second boot entry runs the same 75-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 

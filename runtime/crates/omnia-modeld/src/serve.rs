@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use omnia_http::{Client, HttpError};
 
+use crate::decisions::DecisionPlan;
 use crate::front::{self, Shared};
 use crate::plan::Plan;
 use crate::usage::Usage;
@@ -46,17 +47,7 @@ const STOP_GRACE: Duration = Duration::from_secs(20);
 /// Run the plan until told to stop. Returns the exit code for the process.
 /// `request_timeout` is how long one request may take the model for.
 pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
-    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-    unsafe {
-        libc::signal(
-            libc::SIGTERM,
-            request_stop as *const () as libc::sighandler_t,
-        );
-        libc::signal(
-            libc::SIGINT,
-            request_stop as *const () as libc::sighandler_t,
-        );
-    }
+    install_signal_handlers();
 
     // The server's own directory: this service's and nobody else's.
     if let Some(dir) = plan.upstream.parent() {
@@ -78,8 +69,71 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
         return 1;
     }
 
-    let argv = plan.argv();
-    omnia_core::info!("modeld", "starting {}", plan.command_line());
+    let status = format!(
+        "serving {} as {} on {}:{} and {}",
+        plan.model.file_name().unwrap_or_default().to_string_lossy(),
+        plan.tier,
+        plan.host,
+        plan.port,
+        plan.socket.display()
+    );
+    supervise(
+        &plan.argv(),
+        &plan.command_line(),
+        &Client::unix(&plan.upstream, HEALTH_TIMEOUT),
+        &status,
+        &|| Ok(()),
+    )
+}
+
+/// Run the decision model's server until told to stop.
+///
+/// llama-server makes its socket under the unit's umask, so only this
+/// service could connect. Once the model has loaded it is opened to every
+/// local user, as the language model's door is: before that, a caller would
+/// only have been told to wait.
+pub fn run_decisions(plan: &DecisionPlan) -> i32 {
+    install_signal_handlers();
+    let _ = std::fs::remove_file(&plan.socket);
+    let status = format!(
+        "serving {} as decisions on {}",
+        plan.model.file_name().unwrap_or_default().to_string_lossy(),
+        plan.socket.display()
+    );
+    let socket = plan.socket.clone();
+    supervise(
+        &plan.argv(),
+        &plan.command_line(),
+        &Client::unix(&plan.socket, HEALTH_TIMEOUT),
+        &status,
+        &move || std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)),
+    )
+}
+
+fn install_signal_handlers() {
+    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+    unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            request_stop as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGINT,
+            request_stop as *const () as libc::sighandler_t,
+        );
+    }
+}
+
+/// Start llama-server, tell systemd it is ready once `/health` answers (after
+/// `on_ready` has run), and keep watching it until told to stop or it hangs.
+fn supervise(
+    argv: &[String],
+    command_line: &str,
+    client: &Client,
+    status: &str,
+    on_ready: &dyn Fn() -> std::io::Result<()>,
+) -> i32 {
+    omnia_core::info!("modeld", "starting {command_line}");
     let mut child = match Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(Stdio::null())
@@ -92,7 +146,6 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
         }
     };
 
-    let client = Client::unix(&plan.upstream, HEALTH_TIMEOUT);
     let started = Instant::now();
     let mut ready = false;
     let mut last_check = Instant::now();
@@ -117,17 +170,14 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
         }
 
         if !ready {
-            if healthy(&client) {
+            if healthy(client) {
+                if let Err(e) = on_ready() {
+                    omnia_core::error!("modeld", "the model loaded, but: {e}");
+                    stop(&mut child);
+                    return 1;
+                }
                 ready = true;
                 last_check = Instant::now();
-                let status = format!(
-                    "serving {} as {} on {}:{} and {}",
-                    plan.model.file_name().unwrap_or_default().to_string_lossy(),
-                    plan.tier,
-                    plan.host,
-                    plan.port,
-                    plan.socket.display()
-                );
                 omnia_core::info!(
                     "modeld",
                     "{status}; loaded in {:.1}s",
@@ -137,7 +187,7 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
             }
         } else if last_check.elapsed() >= HEALTH_EVERY {
             last_check = Instant::now();
-            if healthy(&client) {
+            if healthy(client) {
                 misses = 0;
             } else {
                 misses += 1;

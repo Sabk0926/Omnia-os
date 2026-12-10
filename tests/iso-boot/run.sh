@@ -165,6 +165,25 @@ UPDATE_DEBS=${UPDATE_DEBS:-$DISTRO/packaging/out}
 sh "$HERE/update-repos.sh" "$UPDATE_DEBS" "$WORK/updates" ||
 	die "could not make the update repositories from $UPDATE_DEBS"
 #
+# And on the same disk, tinylaya: a tiny untrained Laya that llama.cpp's own
+# tests use, for the decision-model checks. It decides nothing usefully; it
+# proves the unit, its socket and the router's eval end to end. Pinned to a
+# commit and a SHA-256 like any model, and kept in MODEL_CACHE between runs.
+TINYLAYA_URL=https://huggingface.co/ggml-org/tinylaya-for-testing-gguf/resolve/db8373bdf1621f95b7db9eb0444539e1facbec96/tinylaya-for-testing-Q8_0.gguf
+TINYLAYA_SHA256=a8b2b8f7fe6b7e10a884c55bf72362b0a8701e40dc3f332831d58246e5fa0b70
+MODEL_CACHE=${MODEL_CACHE:-$DISTRO/.model-cache}
+tinylaya=$MODEL_CACHE/tinylaya-for-testing-Q8_0.gguf
+matches() { echo "$TINYLAYA_SHA256  $1" | sha256sum -c --status 2>/dev/null; }
+if ! matches "$tinylaya"; then
+	mkdir -p "$MODEL_CACHE"
+	log "fetching tinylaya for the decision-model checks"
+	curl -sSfL --retry 3 -o "$tinylaya.part" "$TINYLAYA_URL" ||
+		die "could not download tinylaya from $TINYLAYA_URL"
+	matches "$tinylaya.part" || { rm -f "$tinylaya.part"; die "tinylaya does not match its pin"; }
+	mv "$tinylaya.part" "$tinylaya"
+fi
+cp "$tinylaya" "$WORK/updates/tinylaya.gguf"
+#
 # And a blank disk for omnia-install, found in the guest by its serial.
 DISK=$WORK/installed.qcow2
 qemu-img create -q -f qcow2 "$DISK" 20G

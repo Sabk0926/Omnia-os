@@ -121,8 +121,11 @@ pub enum Command {
     },
     /// The vetted actions, and the ones done here.
     Actions,
-    /// Score the router on its frozen set.
-    EvalRouter,
+    /// Score the router on its frozen set, with the second system named by
+    /// `--decider`, or the configured one.
+    EvalRouter {
+        decider: Option<String>,
+    },
     /// What the daemon has seen.
     Events,
     /// Ubuntu's updates and Omnia's own, with Omnia's part taken back if the
@@ -227,6 +230,7 @@ where
     let mut no_model = false;
     let mut force_model = false;
     let mut planner = PlannerChoice::Model;
+    let mut decider: Option<String> = None;
     let mut install = Install::Auto;
     let mut positional: Vec<String> = Vec::new();
     let mut only_positional = false;
@@ -273,6 +277,15 @@ where
             }
             other if other.starts_with("--planner=") => {
                 planner = parse_planner(&other["--planner=".len()..])?;
+            }
+            "--decider" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--decider needs a value: model or decisions".to_string())?;
+                decider = Some(parse_decider(&value)?);
+            }
+            other if other.starts_with("--decider=") => {
+                decider = Some(parse_decider(&other["--decider=".len()..])?);
             }
             other if other.starts_with('-') && other.len() > 1 => {
                 return Err(format!("unknown option '{other}' (try: omni help)"));
@@ -323,6 +336,13 @@ where
         }
         _ => {}
     }
+    match &mut command {
+        Command::EvalRouter { decider: d } => *d = decider,
+        _ if decider.is_some() => {
+            return Err("--decider only applies to omni eval router".into());
+        }
+        _ => {}
+    }
     if benchmark {
         match &mut command {
             Command::Doctor { offline: true, .. } => {
@@ -340,6 +360,15 @@ fn invocation(command: Command, json: bool, verbose: bool) -> Invocation {
         command,
         json,
         verbose,
+    }
+}
+
+fn parse_decider(value: &str) -> Result<String, String> {
+    match value {
+        "model" | "decisions" => Ok(value.to_string()),
+        other => Err(format!(
+            "unknown decider '{other}' (expected 'model' or 'decisions')"
+        )),
     }
 }
 
@@ -400,7 +429,9 @@ fn command_from(
             offline,
             benchmark: false,
         }),
-        "eval" if rest.first().map(String::as_str) == Some("router") => Ok(Command::EvalRouter),
+        "eval" if rest.first().map(String::as_str) == Some("router") => {
+            Ok(Command::EvalRouter { decider: None })
+        }
         "eval" => Ok(Command::Eval { planner }),
         "act" => match rest.first() {
             Some(id) => Ok(Command::Act {
@@ -591,7 +622,8 @@ USAGE
   omni eval                     score this machine's planner against the frozen
                                 capability set. Run it after changing the model
   omni eval router              score the router (rules, then the model) on its
-                                frozen set of typed lines
+                                frozen set of typed lines. --decider decisions
+                                scores the decision model in the model's place
   omni update                   install Ubuntu's updates and Omnia's own, then
                                 check Omnia's services, the guard and the
                                 daemon; Omnia's part is taken back if any is
@@ -651,6 +683,9 @@ OPTIONS
   --planner model|stub   how the intent becomes a plan. 'model' (default) asks
                          the local model; 'stub' is deterministic and needs no
                          model, but only understands backup requests
+  --decider model|decisions
+                         eval router only: what decides the lines the rules
+                         leave unclear. Default: [router] decider
   --install              install the built package even if that needs root
   --no-install           build the package but leave it uninstalled
   --offline              doctor only: skip anything that touches the model

@@ -103,6 +103,14 @@ jobs:
       # KVM is available on GitHub's Linux runners, so this takes minutes
       # rather than the better part of an hour under emulation. run.sh falls
       # back to TCG on its own if it isn't.
+      # tinylaya, the decision-model checks' model. The key is its pin's
+      # commit in run.sh: change the two together.
+      - name: Cache the test models
+        uses: actions/cache@v4
+        with:
+          path: .model-cache
+          key: models-tinylaya-db8373bdf162
+
       - name: Boot it and run the self-test
         run: sudo tests/iso-boot/run.sh
 

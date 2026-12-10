@@ -174,10 +174,17 @@ as before. Real commands never reach the hook. Fixed rules decide the clear
 cases; the local model decides the rest, inside a grammar that allows only a
 question, a build, "unsure" (which asks you), or an action the line's verb can
 mean. With
+.B decider = \(dqdecisions\(dq
+under
+.BR [router] ,
+the decision model picks among the same answers instead, and you are asked
+when it is less sure than
+.BR min_confidence .
+With
 .B model = false
 under
 .BR [router] ,
-or no model running, an unclear line is answered as a question.
+or nothing running to ask, an unclear line is answered as a question.
 .TP
 .B actions
 The actions a sentence can ask for, and the ones done on this machine, with
@@ -191,7 +198,10 @@ asks first, unless given
 It is recorded in the change ledger before it runs and again with how it went.
 .TP
 .B "eval router"
-Score the router on its frozen set of typed lines, with the local model.
+Score the router on its frozen set of typed lines, with the local model, or
+with whatever
+.B \-\-decider
+names.
 .TP
 .B events
 What
@@ -380,6 +390,12 @@ How a request becomes a plan.
 .B stub
 is deterministic, needs no model, and only understands backup requests. There
 is no automatic fallback from one to the other.
+.TP
+.BR \-\-decider " model|decisions"
+eval router only: what decides the lines the rules leave unclear, the local
+language model or the decision model. By default the one
+.B "[router] decider"
+names.
 .TP
 .B \-\-install
 Install the built package, even if that needs root.

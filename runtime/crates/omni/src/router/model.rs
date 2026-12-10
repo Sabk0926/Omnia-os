@@ -35,10 +35,10 @@ not an action. When in doubt, answer unsure: they will be asked.";
 
 /// The services the model may name, at most this many, so the grammar and
 /// the prompt stay small on a machine with hundreds of units.
-const MAX_UNITS: usize = 150;
+pub(crate) const MAX_UNITS: usize = 150;
 
 /// The service choice that means none of them.
-const NOT_LISTED: &str = "not listed";
+pub(crate) const NOT_LISTED: &str = "not listed";
 
 pub fn prompt(line: &str, units: &[String]) -> Prompt {
     // The whole catalogue, every time, so the prefix is the same whatever
@@ -129,17 +129,23 @@ pub fn read(answer: &str, machine: &dyn Machine, may_be: &[Kind]) -> Route {
             else {
                 return Route::Unsure;
             };
-            let argument = value.get("argument").and_then(Value::as_str);
-            if argument == Some(NOT_LISTED) {
-                return Route::Unsure;
-            }
-            match resolve(kind, argument, machine) {
-                Ok(action) => Route::Action(action),
-                Err(why) if super::rules::refusal(&why) => Route::Refused(why),
-                Err(_) => Route::Unsure,
-            }
+            pick(kind, value.get("argument").and_then(Value::as_str), machine)
         }
         _ => Route::Unsure,
+    }
+}
+
+/// An action a second system picked, checked exactly as the rules' picks
+/// are: a service not on the machine is unsure, one that may not be touched
+/// is refused with the reason.
+pub(crate) fn pick(kind: Kind, argument: Option<&str>, machine: &dyn Machine) -> Route {
+    if argument == Some(NOT_LISTED) {
+        return Route::Unsure;
+    }
+    match resolve(kind, argument, machine) {
+        Ok(action) => Route::Action(action),
+        Err(why) if super::rules::refusal(&why) => Route::Refused(why),
+        Err(_) => Route::Unsure,
     }
 }
 

@@ -15,13 +15,26 @@
 //! Only the language-model file is pinned. Each repository also carries an
 //! `mmproj` file with the image and audio encoders; Omnia plans from text and
 //! never loads it.
+//!
+//! Beside the tiers there is one decision model ([`DECISIONS`]): not a
+//! language model that writes, but a classifier that picks among answers it
+//! is given and says how sure it is (decision 25).
 
 use crate::tier::Tier;
+
+/// What a pinned file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// The language model a tier runs.
+    Tier(Tier),
+    /// The decision model, served by `omnia-decisions.service`.
+    Decisions,
+}
 
 /// One model file, exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PinnedModel {
-    pub tier: Tier,
+    pub purpose: Purpose,
     /// Hugging Face repository, `owner/name`.
     pub repo: &'static str,
     /// The commit the file is fetched from. A branch name would let the file
@@ -55,7 +68,7 @@ impl PinnedModel {
 /// up better at int4 than quantizing afterwards.
 pub const CATALOG: &[PinnedModel] = &[
     PinnedModel {
-        tier: Tier::Orchestrator,
+        purpose: Purpose::Tier(Tier::Orchestrator),
         repo: "google/gemma-4-E2B-it-qat-q4_0-gguf",
         revision: "675cff42a74c774d6cb76f76d8eacb49b48c9b93",
         file: "gemma-4-E2B_q4_0-it.gguf",
@@ -64,7 +77,7 @@ pub const CATALOG: &[PinnedModel] = &[
         licence: "Apache-2.0",
     },
     PinnedModel {
-        tier: Tier::Desktop,
+        purpose: Purpose::Tier(Tier::Desktop),
         repo: "google/gemma-4-E4B-it-qat-q4_0-gguf",
         revision: "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
         file: "gemma-4-E4B_q4_0-it.gguf",
@@ -74,12 +87,29 @@ pub const CATALOG: &[PinnedModel] = &[
     },
 ];
 
+/// Decision 25: Laya, a ModernBERT-large classifier (421M parameters,
+/// Apache-2.0), converted to GGUF by ggml-org and served by the same
+/// llama.cpp release as the tiers, through its `/v1/systemone` endpoint. Q8_0
+/// rather than BF16: half the size, and an encoder this small loses little
+/// to 8-bit weights.
+pub const DECISIONS: PinnedModel = PinnedModel {
+    purpose: Purpose::Decisions,
+    repo: "ggml-org/Laya-GGUF",
+    revision: "83d83a173ecc9a04c5360f3a051e82d498c19b69",
+    file: "Laya-Q8_0.gguf",
+    size: 449_397_728,
+    sha256: "ac6a51fd7a7907bc9dd61e85f7e6b989f57a635e2232a8f0345f5c51ca6cb3ea",
+    licence: "Apache-2.0",
+};
+
 /// The pinned file for a tier, if the tier runs locally at all.
 ///
 /// `Micro` has no pin (Gemma 4 has nothing that small; open question 1) and
 /// `Cloud` never runs here.
 pub fn pinned(tier: Tier) -> Option<&'static PinnedModel> {
-    CATALOG.iter().find(|model| model.tier == tier)
+    CATALOG
+        .iter()
+        .find(|model| model.purpose == Purpose::Tier(tier))
 }
 
 #[cfg(test)]
@@ -88,7 +118,7 @@ mod tests {
 
     #[test]
     fn every_pin_is_complete_and_exact() {
-        for model in CATALOG {
+        for model in CATALOG.iter().chain([&DECISIONS]) {
             assert_eq!(
                 model.revision.len(),
                 40,
@@ -116,7 +146,13 @@ mod tests {
     #[test]
     fn each_local_tier_has_exactly_one_pin_and_the_rest_have_none() {
         for tier in [Tier::Orchestrator, Tier::Desktop] {
-            assert_eq!(CATALOG.iter().filter(|m| m.tier == tier).count(), 1);
+            assert_eq!(
+                CATALOG
+                    .iter()
+                    .filter(|m| m.purpose == Purpose::Tier(tier))
+                    .count(),
+                1
+            );
         }
         assert_eq!(pinned(Tier::Micro), None);
         assert_eq!(pinned(Tier::Cloud), None);
@@ -131,5 +167,12 @@ mod tests {
              675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf"
         );
         assert_eq!(model.size_gb(), "3.3 GB");
+    }
+
+    #[test]
+    fn the_decision_model_is_not_a_tier() {
+        assert_eq!(DECISIONS.purpose, Purpose::Decisions);
+        assert!(CATALOG.iter().all(|m| m.purpose != Purpose::Decisions));
+        assert_eq!(DECISIONS.size_gb(), "0.4 GB");
     }
 }

@@ -12,6 +12,13 @@ omnia-modeld \- the shared model server
 .RB [ \-\-quiet ]
 .br
 .B omnia-modeld queue
+.br
+.B omnia-modeld decisions
+.br
+.B omnia-modeld fetch decisions
+.br
+.B omnia-modeld check decisions
+.RB [ \-\-quiet ]
 .SH DESCRIPTION
 .B omnia-modeld
 runs one language model for every program on the machine:
@@ -111,6 +118,29 @@ report: who has the model, who is waiting, how many agent requests were
 resumed after a person, and each agent's tokens today against its budget.
 .B omni doctor
 shows the same.
+.TP
+.B decisions
+Run the decision model's server until stopped, on
+.BR "[decisions] socket" .
+This is what
+.B omnia-decisions.service
+runs. The socket is opened to every local user once the model has loaded.
+It answers
+.B POST /v1/systemone
+with TypeSafe's decision contract.
+.TP
+.B fetch decisions
+Download the pinned decision model, check it and start its service, as
+.B fetch
+does for a tier.
+.TP
+.BR "check decisions" " [\fB\-\-quiet\fR]"
+Say what
+.B decisions
+would run, or why it would not. The decision unit's
+.BR ExecCondition ,
+with the exit status of
+.BR check .
 .SH TIERS
 .TP
 .B orchestrator
@@ -121,6 +151,13 @@ Omnia depends on must work with it.
 Gemma 4 E4B, quantization-aware q4_0, 5.2 GB.
 .PP
 Both are Apache-2.0 and need no account or token to download.
+.SH THE DECISION MODEL
+Laya, a ModernBERT-large classifier converted to GGUF by ggml-org, Q8_0,
+0.4 GB, Apache-2.0. Not a tier: it writes nothing, it chooses. As shipped it
+has not been fitted to Omnia's questions, so the router uses it only when
+.B "[router] decider"
+says so; score it first with
+.BR "omni eval router \-\-decider decisions" .
 .SH CONFIGURATION
 In
 .I /etc/omnia/config.toml
@@ -144,6 +181,19 @@ The context window in tokens, and CPU threads (0 lets llama.cpp choose).
 .B [modeld] memory_headroom_mb
 Memory left for everything else. The server refuses to start when the model
 and this together are more than the machine has.
+.TP
+.B [decisions] socket
+Where the decision model answers. An absolute path ending in
+.BR .sock .
+.TP
+.B [decisions] model_file
+Serve this file instead of the pinned decision model, unchecked.
+.TP
+.BR "[decisions] context" ", " threads ", " timeout_seconds
+The longest request in tokens, which is also the batch, since the decision
+model reads a request in one; CPU threads; and how long
+.B omni
+waits for an answer.
 .SH EXIT STATUS
 For
 .BR check ,
@@ -174,6 +224,9 @@ The server, built from a pinned llama.cpp release.
 .TP
 .I /run/omnia-modeld/model.sock
 The door where callers are known by their user.
+.TP
+.I /run/omnia-decisions/decisions.sock
+The decision model.
 .TP
 .I /var/lib/omnia-modeld/usage.json
 Each agent's tokens today.

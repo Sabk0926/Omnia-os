@@ -131,7 +131,7 @@ mod tests {
                 .collect::<String>()
         };
         PinnedModel {
-            tier: Tier::Orchestrator,
+            purpose: omnia_model::Purpose::Tier(Tier::Orchestrator),
             repo: "test/test",
             revision: "0000000000000000000000000000000000000000",
             file: "test.gguf",

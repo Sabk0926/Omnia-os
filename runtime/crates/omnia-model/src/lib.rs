@@ -9,10 +9,12 @@
 
 pub mod catalog;
 pub mod client;
+pub mod decisions;
 pub mod prompt;
 pub mod tier;
 
-pub use catalog::{pinned, PinnedModel, CATALOG};
+pub use catalog::{pinned, PinnedModel, Purpose, CATALOG, DECISIONS};
 pub use client::{CacheStats, Completion, ModelClient, ModelError, Role, Turn};
+pub use decisions::{Choice, Decided, DecisionClient, Question};
 pub use prompt::Prompt;
 pub use tier::Tier;
