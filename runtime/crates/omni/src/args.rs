@@ -102,6 +102,8 @@ pub enum Command {
     },
     /// Explain the command that just failed.
     Why(Why),
+    /// Ask the decision model which of the given options fits a text.
+    Decide(Decide),
     /// Ask the machine a question. Empty: a conversation at the terminal.
     Chat {
         question: Vec<String>,
@@ -161,6 +163,21 @@ pub enum PlannerChoice {
     Stub,
 }
 
+/// `omni decide`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Decide {
+    /// The text to decide about. Empty: read it from stdin.
+    pub text: Vec<String>,
+    /// The options, and what each means where one was given.
+    pub options: Vec<(String, Option<String>)>,
+    /// What is asked. Empty: a plain "which of these fits?".
+    pub question: Option<String>,
+    /// Below this confidence, in thousandths, the answer is "unsure".
+    pub min_confidence: u16,
+    /// Decide each line of stdin on its own.
+    pub each_line: bool,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Why {
     /// Run this command and explain it if it fails. Empty: explain the last
@@ -187,12 +204,13 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 23] = [
+const SUBCOMMANDS: [&str; 24] = [
     "agent",
     "events",
     "ask",
     "why",
     "chat",
+    "decide",
     "intent",
     "act",
     "actions",
@@ -231,6 +249,10 @@ where
     let mut force_model = false;
     let mut planner = PlannerChoice::Model;
     let mut decider: Option<String> = None;
+    let mut options: Vec<(String, Option<String>)> = Vec::new();
+    let mut question: Option<String> = None;
+    let mut min_confidence: Option<u16> = None;
+    let mut each_line = false;
     let mut install = Install::Auto;
     let mut positional: Vec<String> = Vec::new();
     let mut only_positional = false;
@@ -278,6 +300,38 @@ where
             other if other.starts_with("--planner=") => {
                 planner = parse_planner(&other["--planner=".len()..])?;
             }
+            "--choose" => {
+                let list = args
+                    .next()
+                    .ok_or_else(|| "--choose needs the options: a,b,c".to_string())?;
+                for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+                    options.push((name.to_string(), None));
+                }
+            }
+            "--option" => {
+                let option = args
+                    .next()
+                    .ok_or_else(|| "--option needs a name, or name=meaning".to_string())?;
+                options.push(match option.split_once('=') {
+                    Some((name, meaning)) => {
+                        (name.trim().to_string(), Some(meaning.trim().to_string()))
+                    }
+                    None => (option.trim().to_string(), None),
+                });
+            }
+            "--question" => {
+                question = Some(
+                    args.next()
+                        .ok_or_else(|| "--question needs the question".to_string())?,
+                );
+            }
+            "--min-confidence" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| "--min-confidence needs a number from 0 to 1".to_string())?;
+                min_confidence = Some(parse_confidence(&value)?);
+            }
+            "--each-line" => each_line = true,
             "--decider" => {
                 let value = args
                     .next()
@@ -336,6 +390,29 @@ where
         }
         _ => {}
     }
+    if let Command::Decide(decide) = &mut command {
+        decide.options = options;
+        decide.question = question;
+        decide.min_confidence = min_confidence.unwrap_or(0);
+        decide.each_line = each_line;
+        if decide.options.len() < 2 {
+            return Err("decide between what? give two or more: --choose a,b,c".into());
+        }
+        let mut names: Vec<&str> = decide.options.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort_unstable();
+        if names.windows(2).any(|w| w[0] == w[1]) || names.contains(&"") {
+            return Err("each option must have a name, and a name of its own".into());
+        }
+        if decide.each_line && !decide.text.is_empty() {
+            return Err("--each-line reads the lines from stdin, so give no text".into());
+        }
+    } else if !options.is_empty() || question.is_some() || min_confidence.is_some() || each_line {
+        return Err(
+            "--choose, --option, --question, --min-confidence and --each-line only apply \
+             to omni decide"
+                .into(),
+        );
+    }
     match &mut command {
         Command::EvalRouter { decider: d } => *d = decider,
         _ if decider.is_some() => {
@@ -360,6 +437,16 @@ fn invocation(command: Command, json: bool, verbose: bool) -> Invocation {
         command,
         json,
         verbose,
+    }
+}
+
+/// "0.6" as 600 thousandths.
+fn parse_confidence(value: &str) -> Result<u16, String> {
+    match value.parse::<f64>() {
+        Ok(v) if (0.0..=1.0).contains(&v) => Ok((v * 1000.0).round() as u16),
+        _ => Err(format!(
+            "--min-confidence is {value:?}; it is a number from 0 to 1"
+        )),
     }
 }
 
@@ -469,6 +556,10 @@ fn command_from(
             Some(id) => Ok(Command::Undo { id: id.clone() }),
             None => Err("undo which change? omni changes lists them".into()),
         },
+        "decide" => Ok(Command::Decide(Decide {
+            text: rest.to_vec(),
+            ..Decide::default()
+        })),
         "chat" => Ok(Command::Chat {
             question: rest.to_vec(),
         }),
@@ -640,12 +731,18 @@ ASK THE MACHINE
                                 action like 'restart nginx' is shown and run on
                                 a yes, and a request like 'back up my photos
                                 every night' is offered for building. Rules
-                                decide the clear cases, the local model the
-                                rest. OMNIA_INTENT=0 turns it off
+                                decide the clear cases, the decision model (or
+                                the local model) the rest. OMNIA_INTENT=0 turns
+                                it off
   omni actions                  the actions a sentence can ask for, and the
                                 ones done here, with how to undo them
   omni act <action> [<arg>]     run one of them yourself. Needs root, shows the
                                 command, and asks first unless given --yes
+  omni decide <text> --choose a,b,c
+                                which option fits the text, and how sure the
+                                decision model is. No text: it reads stdin;
+                                --each-line decides each line of it. Fetch the
+                                model first: sudo omnia-modeld fetch decisions
 
 WHEN SOMETHING FAILS
   omni why                      explain the last command that failed in this
@@ -693,6 +790,13 @@ OPTIONS
   --dry-run              fix only: say what would be tried, change nothing
   --no-model             why only: evidence and rules, ask no model
   --model                why only: ask a model even when a rule settles it
+  --choose a,b,c         decide only: the options
+  --option name=meaning  decide only: one option, and what it means
+  --question <text>      decide only: what to ask. Short options and a short
+                         question work best; the model reads 512 tokens
+  --min-confidence <n>   decide only: below this (0 to 1), answer unsure and
+                         exit 3
+  --each-line            decide only: one decision per line of stdin
   --json                 machine-readable output
   -v, --verbose          debug logging, including model cache statistics
   -h, --help             this
@@ -702,7 +806,7 @@ EXIT CODES
   0  it worked            5  the model backend is not answering
   1  I/O failure          6  a test did not pass (eval: a case failed)
   2  bad usage or config   7  the sandbox refused the access a plan needed
-  3  a fix needs a decision
+  3  a fix needs a decision, or decide was not sure enough
   4  no model at that tier 8  no plan survived validation; nothing was built
 ";
 
@@ -894,6 +998,55 @@ mod tests {
             parse_args(&["chat"]).unwrap().command,
             Command::Chat { question: vec![] }
         );
+    }
+
+    #[test]
+    fn decide_takes_options_and_its_own_flags_only() {
+        let parsed = parse_args(&[
+            "decide",
+            "charged twice",
+            "--choose",
+            "billing, shipping",
+            "--option",
+            "technical=the app or the site is broken",
+            "--min-confidence",
+            "0.6",
+        ])
+        .unwrap();
+        let Command::Decide(decide) = parsed.command else {
+            panic!("{:?}", parsed.command)
+        };
+        assert_eq!(decide.text, ["charged twice"]);
+        assert_eq!(
+            decide.options,
+            [
+                ("billing".to_string(), None),
+                ("shipping".to_string(), None),
+                (
+                    "technical".to_string(),
+                    Some("the app or the site is broken".to_string())
+                ),
+            ]
+        );
+        assert_eq!(decide.min_confidence, 600);
+        assert!(!decide.each_line);
+
+        let each = parse_args(&["decide", "--each-line", "--choose", "a,b"]).unwrap();
+        assert!(matches!(
+            each.command,
+            Command::Decide(Decide {
+                each_line: true,
+                ..
+            })
+        ));
+
+        // Two options at least, each named once; bars from 0 to 1.
+        assert!(parse_args(&["decide", "x", "--choose", "a"]).is_err());
+        assert!(parse_args(&["decide", "x", "--choose", "a,a"]).is_err());
+        assert!(parse_args(&["decide", "x", "--choose", "a,b", "--min-confidence", "2"]).is_err());
+        assert!(parse_args(&["decide", "x", "--each-line", "--choose", "a,b"]).is_err());
+        // Its flags belong to it alone.
+        assert!(parse_args(&["chat", "hi there", "--choose", "a,b"]).is_err());
     }
 
     #[test]

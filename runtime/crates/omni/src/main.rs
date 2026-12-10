@@ -29,6 +29,7 @@ mod bench;
 mod changes;
 mod chat;
 mod context;
+mod decide;
 mod devices;
 mod doctor;
 mod drivers;
@@ -83,6 +84,7 @@ fn run() -> i32 {
     let early = match invocation.command {
         Command::Why(ref why) => Some(why::run(why, invocation.json)),
         Command::Chat { ref question } => Some(chat::run(question, invocation.json)),
+        Command::Decide(ref decide) => Some(decide::run(decide, invocation.json)),
         Command::Intent { ref words } => Some(router::run(words)),
         Command::Act {
             ref id,
@@ -156,6 +158,7 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         | Command::Version
         | Command::Why(_)
         | Command::Chat { .. }
+        | Command::Decide(_)
         | Command::Intent { .. }
         | Command::Act { .. }
         | Command::Actions

@@ -154,6 +154,20 @@ of the held-out ones, in under a fifth of a second each; the language model, whi
 over when Laya is not running, routes 53 to 58 in over a second. `omni eval router
 --decider decisions|model` measures both on your machine.
 
+Laya is yours to use too. `omni decide` asks it which of your options fits a text, and
+how sure it is; `--each-line` tags each line of a log or a list:
+
+```
+$ journalctl -p err -n 50 -o cat | omni decide --each-line --choose disk,network,memory
+disk     0.99  EXT4-fs error (device sda1): unable to read inode block
+network  0.93  network is unreachable
+memory   0.94  Out of memory: Killed process 1234 (java)
+```
+
+Below `--min-confidence` it answers `unsure` and exits 3, so a script can ask a person.
+It reads 512 tokens at most, and it is a general classifier that nobody has fitted to your
+task: try it on your own examples before trusting it.
+
 `omni chat` opens a conversation instead, for follow-up questions and for sentences the
 shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`
 as a pattern. Scripts are never affected: the handler is only there in an interactive
@@ -265,12 +279,12 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 15 implemented, 626 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 17 crates | 15 implemented, 632 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
 | `images/` — arm64 flashable `.img` | not started |
 
-**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 75-check self-test
+**It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 76-check self-test
 inside it. The self-test includes the whole backup capability: asking for it, installing
 it, then letting systemd actually run it in its sandbox and checking the files arrived
 byte for byte and private, both for root and for an ordinary user going through real

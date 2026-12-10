@@ -201,6 +201,21 @@ asks first, unless given
 .BR \-\-yes .
 It is recorded in the change ledger before it runs and again with how it went.
 .TP
+.BI "decide " "text " "\-\-choose " a,b,c
+Ask the decision model which option fits the text, and how sure it is. It
+prints the option and its confidence, separated by a tab. With no text it reads
+stdin; with
+.B \-\-each\-line
+it decides each line of stdin on its own and prints the line after the answer,
+for tagging logs or files. Below
+.B \-\-min\-confidence
+it prints "unsure" instead and exits 3, so a script can ask a person. The model
+reads at most 512 tokens of text, question and options together; a longer
+request is cut, and this says so. Short, distinct option names work best:
+offered "stop" and "disable" it tells them apart, offered two long
+descriptions that start alike it may not. It needs the decision model:
+.BR "sudo omnia-modeld fetch decisions" .
+.TP
 .B "eval router"
 Score the router on its frozen set of typed lines, with the local model, or
 with whatever
@@ -387,6 +402,21 @@ Uninstall it. Its state stays until
 .BR "dpkg \-\-purge omnia\-agent\-" \fIname.
 .SH OPTIONS
 .TP
+.BR \-\-choose " a,b,c"
+decide only: the options.
+.TP
+.BR \-\-option " name[=meaning]"
+decide only: one option, and what it means. May be given again.
+.TP
+.BR \-\-question " text"
+decide only: what to ask. By default, which option fits best.
+.TP
+.BR \-\-min\-confidence " n"
+decide only: from 0 to 1. Below it the answer is "unsure", with exit status 3.
+.TP
+.B \-\-each\-line
+decide only: one decision for each line of stdin.
+.TP
 .BR \-\-planner " model|stub"
 How a request becomes a plan.
 .B model
@@ -457,7 +487,10 @@ I/O failure.
 Bad usage or configuration.
 .TP
 .B 3
-A fix needs a decision.
+A fix needs a decision, or
+.B decide
+was less sure than
+.BR \-\-min\-confidence .
 .TP
 .B 4
 No model is available at the requested tier.
@@ -584,6 +617,8 @@ sudo omni undo ch\-3f9a0c41d2
 why
 why \-\- make
 make 2>&1 | omni why
+omni decide "charged twice and nobody replied" \-\-choose billing,shipping,technical
+journalctl \-p err \-n 50 \-o cat | omni decide \-\-each\-line \-\-choose disk,network,memory
 .EE
 .SH SEE ALSO
 .BR omnia-modeld (8),
