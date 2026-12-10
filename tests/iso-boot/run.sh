@@ -11,7 +11,13 @@
 #   selftest The ISO's own kernel, initrd and squashfs, booted directly so the
 #            command line can carry omnia.selftest=poweroff. Runs the
 #            omnia-selftest checks inside the booted system, then powers off.
-#            Passes on "OMNIA-SELFTEST: RESULT PASS".
+#            Passes on "OMNIA-SELFTEST: RESULT PASS". One of the checks runs
+#            omnia-install onto a blank disk attached for it.
+#   installed      That disk on its own, no ISO, booted by SeaBIOS through the
+#                  GRUB omnia-install put on it; runs the same self-test on
+#                  the installed system.
+#   installed-uefi The same disk under OVMF, through the UEFI GRUB. Passes
+#                  when the installed kernel starts.
 #
 # The self-test boot takes its kernel command line from the ISO's own grub.cfg
 # rather than restating it here, so what gets tested is what ships. It changes
@@ -37,6 +43,7 @@ die() { log "$*"; exit 1; }
 [ -f "$ISO" ] || die "no ISO at $ISO; run images/iso/build-iso.sh first"
 command -v qemu-system-x86_64 >/dev/null || die "missing qemu-system-x86_64"
 command -v xorriso >/dev/null || die "missing xorriso"
+command -v qemu-img >/dev/null || die "missing qemu-img (apt install qemu-utils)"
 
 if [ -w /dev/kvm ]; then
 	ACCEL="-accel kvm -cpu host"
@@ -157,12 +164,18 @@ WIRE_B=${WIRE_B:-47912}
 UPDATE_DEBS=${UPDATE_DEBS:-$DISTRO/packaging/out}
 sh "$HERE/update-repos.sh" "$UPDATE_DEBS" "$WORK/updates" ||
 	die "could not make the update repositories from $UPDATE_DEBS"
+#
+# And a blank disk for omnia-install, found in the guest by its serial.
+DISK=$WORK/installed.qcow2
+qemu-img create -q -f qcow2 "$DISK" 20G
 rc=0
 boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
 	-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
 	-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
 	-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
 	-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" \
+	-drive "if=none,id=target,format=qcow2,file=$DISK" \
+	-device "virtio-blk-pci,drive=target,serial=omnia-target" \
 	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
 # Give it a moment to power off on its own, then make sure it is gone.
 sleep 5
@@ -173,6 +186,46 @@ if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/selftest.log"
 	result selftest 0
 else
 	result selftest 1
+fi
+
+# --- the installed system --------------------------------------------------
+#
+# The disk the self-test installed to, booted on its own. Its kernel command
+# line, written by omnia-install, carries omnia.selftest=poweroff and the
+# serial console, so it runs the self-test too, with the same devices.
+if grep -q 'OMNIA-SELFTEST: PASS installer_puts_omnia_on_a_disk' "$LOGS/selftest.log"; then
+	log "installed: booting the installed disk through its own GRUB (BIOS)"
+	rc=0
+	boot_until installed 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
+		-drive "if=none,id=disk,format=qcow2,file=$DISK" \
+		-device "virtio-blk-pci,drive=disk,bootindex=0" \
+		-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
+		-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
+		-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
+		-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" || rc=$?
+	sleep 5
+	stop_qemu
+	grep 'OMNIA-SELFTEST' "$LOGS/installed.log" | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
+	if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/installed.log"; then
+		result installed 0
+	else
+		result installed 1
+	fi
+
+	log "installed-uefi: booting the installed disk through its own GRUB (UEFI)"
+	cp "$OVMF_VARS" "$WORK/vars-installed.fd"
+	rc=0
+	boot_until installed-uefi 'Command line: BOOT_IMAGE=/boot/vmlinuz' "$FIRMWARE_TIMEOUT" \
+		-machine q35 \
+		-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+		-drive "if=pflash,format=raw,file=$WORK/vars-installed.fd" \
+		-drive "if=none,id=disk,format=qcow2,file=$DISK,snapshot=on" \
+		-device "virtio-blk-pci,drive=disk,bootindex=0" || rc=$?
+	stop_qemu
+	result installed-uefi "$rc"
+else
+	log "installed: skipped, because the self-test did not install to the disk"
+	result installed 1
 fi
 
 [ "$FAILED" -eq 0 ] || die "$FAILED boot(s) failed"

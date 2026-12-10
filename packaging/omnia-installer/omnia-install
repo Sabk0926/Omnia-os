@@ -1,0 +1,243 @@
+#!/bin/sh
+# omnia-install: put this Omnia OS image on a disk, so it boots from there.
+#
+#   sudo omnia-install [--disk DISK] [--user NAME] [--password-file FILE]
+#                      [--hostname NAME] [--kernel-args ARGS] [--yes] [--reboot]
+#
+# Run from the live session. What it installs is the image exactly as it was
+# built (the ISO's filesystem.squashfs), not whatever this live session has
+# changed since it booted. The whole disk is used and everything on it is
+# erased:
+#
+#   1  BIOS boot partition  1 MiB    GRUB's core, for BIOS machines
+#   2  EFI system partition 512 MiB  GRUB for UEFI, as EFI/BOOT/BOOTX64.EFI
+#   3  root                 the rest ext4, labelled "omnia"
+#
+# Both bootloaders go on, so the disk boots on either kind of firmware, and
+# EFI's is the removable-media path, so it boots without an NVRAM entry: in a
+# VM, or after the disk moves to another machine.
+#
+# The password is read from the terminal without echo, or from the first line
+# of --password-file; it is never taken on the command line, where every user
+# on the machine could read it.
+set -eu
+
+LSM_DEFAULT=landlock,lockdown,yama,integrity,apparmor,bpf
+MIN_BYTES=$((8 * 1024 * 1024 * 1024))
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'omnia-install: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+	sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//'
+	exit "${1:-0}"
+}
+
+DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT=
+while [ $# -gt 0 ]; do
+	case $1 in
+	--disk) DISK=${2:?--disk needs a disk}; shift ;;
+	--user) USER_NAME=${2:?--user needs a name}; shift ;;
+	--password-file) PASSWORD_FILE=${2:?--password-file needs a file}; shift ;;
+	--hostname) HOST=${2:?--hostname needs a name}; shift ;;
+	--kernel-args) KERNEL_ARGS=$2; shift ;;
+	--yes) YES=1 ;;
+	--reboot) REBOOT=1 ;;
+	-h | --help) usage 0 ;;
+	*) usage 2 >&2 ;;
+	esac
+	shift
+done
+
+[ "$(id -u)" = 0 ] || die "it erases a disk, so it needs root: sudo omnia-install"
+
+# --- what to install, and from where -----------------------------------------
+
+SQUASHFS=
+for dir in /cdrom /run/live/medium; do
+	[ -f "$dir/casper/filesystem.squashfs" ] && { SQUASHFS=$dir/casper/filesystem.squashfs; MEDIUM=$dir; break; }
+done
+[ -n "$SQUASHFS" ] || die "this is not a live Omnia session: there is no image to install"
+
+# The disk the live session runs from is never offered.
+whole_disk() {
+	parent=$(lsblk -no PKNAME "$1" 2>/dev/null | head -1)
+	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$1"; fi
+}
+LIVE_DISK=$(whole_disk "$(findmnt -no SOURCE "$MEDIUM")")
+
+candidates() {
+	lsblk -dnpo NAME,TYPE,RO | while read -r name type ro; do
+		[ "$type" = disk ] && [ "$ro" = 0 ] || continue
+		case $name in /dev/zram* | /dev/loop*) continue ;; esac
+		[ "$name" = "$LIVE_DISK" ] && continue
+		echo "$name"
+	done
+}
+describe() {
+	printf '%s  %s  %s\n' "$1" "$(lsblk -dno SIZE "$1" | tr -d ' ')" "$(lsblk -dno MODEL "$1" | sed 's/ *$//')"
+}
+
+if [ -z "$DISK" ]; then
+	set -- $(candidates)
+	[ $# -gt 0 ] || die "there is no disk to install to (the live medium, $LIVE_DISK, is never offered)"
+	say "Disks:"
+	n=0
+	for d in "$@"; do n=$((n + 1)); printf '  %d) %s\n' "$n" "$(describe "$d")"; done
+	printf 'Install to which disk? [1-%d] ' "$n"
+	read -r choice
+	case $choice in '' | *[!0-9]*) die "no disk chosen; nothing was changed" ;; esac
+	[ "$choice" -ge 1 ] && [ "$choice" -le $# ] || die "no disk $choice; nothing was changed"
+	eval "DISK=\${$choice}"
+fi
+
+DISK=$(readlink -f "$DISK")
+[ -b "$DISK" ] || die "$DISK is not a block device"
+[ "$(lsblk -dno TYPE "$DISK")" = disk ] || die "$DISK is a $(lsblk -dno TYPE "$DISK"), not a whole disk"
+[ "$DISK" != "$LIVE_DISK" ] || die "$DISK is the disk this live session is running from"
+lsblk -no MOUNTPOINTS "$DISK" | grep -q . && die "$DISK has mounted partitions; unmount them first"
+size=$(lsblk -bdno SIZE "$DISK")
+[ "$size" -ge "$MIN_BYTES" ] || die "$DISK is $(lsblk -dno SIZE "$DISK" | tr -d ' '); Omnia needs at least 8G (32G leaves room for the model)"
+
+# --- who will use it ---------------------------------------------------------
+
+if [ -z "$USER_NAME" ]; then
+	printf 'Your user name: '
+	read -r USER_NAME
+fi
+printf '%s' "$USER_NAME" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' ||
+	die "user name '$USER_NAME': lower-case letters, digits, - and _, starting with a letter"
+printf '%s' "$HOST" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$' ||
+	die "host name '$HOST': lower-case letters, digits and -"
+
+if [ -n "$PASSWORD_FILE" ]; then
+	PASSWORD=$(head -n1 "$PASSWORD_FILE")
+else
+	stty_saved=$(stty -g)
+	trap 'stty "$stty_saved"' EXIT
+	stty -echo
+	printf 'Password for %s: ' "$USER_NAME"; read -r PASSWORD; echo
+	printf 'Again: '; read -r again; echo
+	stty "$stty_saved"
+	trap - EXIT
+	[ "$PASSWORD" = "$again" ] || die "the passwords differ; nothing was changed"
+fi
+[ -n "$PASSWORD" ] || die "the password is empty; nothing was changed"
+case $PASSWORD in *:*) die "the password may not contain ':'" ;; esac
+
+if [ -z "$YES" ]; then
+	say ""
+	say "Everything on $(describe "$DISK") will be erased."
+	printf 'Type %s to go on: ' "$(basename "$DISK")"
+	read -r answer
+	[ "$answer" = "$(basename "$DISK")" ] || die "not confirmed; nothing was changed"
+fi
+
+# --- the disk ----------------------------------------------------------------
+
+T=$(mktemp -d /run/omnia-install.XXXXXX)
+cleanup() {
+	for m in run sys proc dev/pts dev boot/efi; do
+		mountpoint -q "$T/$m" 2>/dev/null && umount -l "$T/$m"
+	done
+	mountpoint -q "$T" 2>/dev/null && umount "$T"
+	rmdir "$T" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+
+say "Partitioning $DISK"
+wipefs -aq "$DISK"
+sfdisk --quiet --wipe always "$DISK" <<'LAYOUT'
+label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649, name="bios"
+size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="efi"
+type=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709, name="omnia"
+LAYOUT
+# sfdisk asks the kernel to re-read the table, and on some devices that does
+# not take; partx asks again, partition by partition.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	partx -u "$DISK" 2>/dev/null || true
+	udevadm settle 2>/dev/null || true
+	set -- $(lsblk -lnpo NAME,TYPE "$DISK" | awk '$2 == "part" {print $1}')
+	[ $# -eq 3 ] && break
+	sleep 1
+done
+[ $# -eq 3 ] || die "the partitions on $DISK did not appear"
+EFI_PART=$2
+ROOT_PART=$3
+
+mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
+mkfs.ext4 -q -F -L omnia "$ROOT_PART"
+
+say "Copying the system (a few minutes)"
+mount "$ROOT_PART" "$T"
+unsquashfs -f -n -q -d "$T" "$SQUASHFS" >/dev/null
+mkdir -p "$T/boot/efi"
+mount "$EFI_PART" "$T/boot/efi"
+
+cat > "$T/etc/fstab" <<FSTAB
+# Written by omnia-install.
+UUID=$(blkid -s UUID -o value "$ROOT_PART")  /          ext4  errors=remount-ro  0 1
+UUID=$(blkid -s UUID -o value "$EFI_PART")  /boot/efi  vfat  umask=0077         0 1
+FSTAB
+echo "$HOST" > "$T/etc/hostname"
+printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n' "$HOST" > "$T/etc/hosts"
+rm -f "$T/etc/casper.conf"
+
+for m in dev dev/pts proc sys; do mount --bind "/$m" "$T/$m"; done
+mount -t tmpfs tmpfs "$T/run"
+in_target() { chroot "$T" env DEBIAN_FRONTEND=noninteractive "$@"; }
+
+say "Creating $USER_NAME"
+in_target useradd --create-home --shell /bin/bash --groups adm,sudo \
+	--comment "$USER_NAME" "$USER_NAME"
+printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | in_target chpasswd
+
+# Live-boot is for the medium, and the installer for the live session.
+in_target dpkg --purge casper omnia-installer >/dev/null
+
+say "Installing the bootloader"
+lsm=$(sed -n 's/.*\blsm=\([^ ]*\).*/\1/p' /proc/cmdline)
+cat > "$T/etc/default/grub" <<GRUB
+# Written by omnia-install.
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=3
+GRUB_TIMEOUT_STYLE=menu
+GRUB_RECORDFAIL_TIMEOUT=5
+GRUB_DISTRIBUTOR="Omnia OS"
+GRUB_DISABLE_OS_PROBER=true
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
+# bpf in the LSM list is what lets Omnia's guard enforce (DESIGN.md, the guard).
+GRUB_CMDLINE_LINUX="lsm=${lsm:-$LSM_DEFAULT}"
+GRUB_CMDLINE_LINUX_DEFAULT="$KERNEL_ARGS"
+GRUB
+in_target update-initramfs -u -k all >/dev/null
+in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
+	die "GRUB for BIOS did not install"
+in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+	--removable --no-nvram >/dev/null ||
+	die "GRUB for UEFI did not install"
+in_target update-grub >/dev/null || die "GRUB's menu could not be written"
+# grub-mkconfig names the root by UUID only if udev has already made the new
+# filesystem's /dev/disk/by-uuid link; a device name would break the first
+# time the disks are numbered differently. Its later runs, on the installed
+# system, find the link.
+root_uuid=$(blkid -s UUID -o value "$ROOT_PART")
+sed -i "s|root=$ROOT_PART\([ \t]\)|root=UUID=$root_uuid\1|g" "$T/boot/grub/grub.cfg"
+grep -q "root=UUID=$root_uuid" "$T/boot/grub/grub.cfg" ||
+	die "GRUB's menu does not name the root filesystem by its UUID"
+
+cleanup
+trap - EXIT INT TERM
+sync
+
+say ""
+say "Omnia OS is installed on $DISK. Log in as $USER_NAME after restarting."
+if [ -n "$REBOOT" ]; then
+	printf 'Remove the installation medium, then press Enter to restart. '
+	read -r _
+	systemctl reboot
+else
+	say "Remove the installation medium and restart."
+fi

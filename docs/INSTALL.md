@@ -1,14 +1,15 @@
 # Installing and trying Omnia
 
-Omnia is alpha. Today there are two ways to run it:
+Omnia is alpha. Today there are three ways to run it:
 
 | | What you get | Keeps anything across a reboot? |
 |---|---|---|
-| **The live ISO** (amd64) | Ubuntu 24.04 with Omnia, booted from the image, at a text console | No. It's a live image with no installer yet |
+| **The live ISO** (amd64) | Ubuntu 24.04 with Omnia, booted from the image, at a text console | No. Everything is in memory |
+| **Installed from the ISO** onto a disk | the same system, booting from that disk (section 4) | Yes |
 | **The packages on Ubuntu 24.04** you already have | `omni`, `why`, the model server, the kernel module and BPF objects, on your own machine | Yes |
 
-What neither has yet: a desktop, an installer, Secure Boot, Wi-Fi, and an arm64 image for
-boards. See [Status](../README.md#status).
+What none has yet: a desktop, Secure Boot, Wi-Fi, and an arm64 image for boards. See
+[Status](../README.md#status).
 
 ## 1. Get the ISO
 
@@ -98,10 +99,33 @@ but slowly, and the model is too slow to be useful. An arm64 image isn't built y
 3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc.
 4. **Plug in an Ethernet cable.** The image has no Wi-Fi support yet.
 
-Nothing is written to the PC's disks. Remove the stick and reboot, and the machine is
-exactly as it was.
+Nothing is written to the PC's disks unless you choose to install. Remove the stick and
+reboot, and the machine is exactly as it was.
 
-## 4. First steps
+## 4. Install it on a disk
+
+To keep Omnia, install it from the ISO onto a disk, in a VM or on a PC. **This erases the
+whole disk you choose.** Omnia takes the whole disk; it does not install alongside
+Windows or another system.
+
+1. Boot the ISO as above, and pick **Install Omnia OS** from the boot menu. Or, from the
+   live session, run `sudo omnia-install`.
+2. Choose the disk. The disk you booted from is never offered, and a disk smaller than
+   8 GB is refused; 32 GB leaves room for the model.
+3. Choose your user name and password. You'll use them to log in and for `sudo`.
+4. Type the disk's name (for example `sda`) to confirm. Nothing is written before this.
+5. When it says it's done, remove the ISO or USB stick and press Enter. The machine
+   restarts into the installed system.
+
+It installs the image exactly as it was built, not anything you changed in the live
+session. The disk gets GRUB for both BIOS and UEFI, so it boots either way; Secure Boot
+must stay off. In a VM, give the disk at least 20 GB and leave Secure Boot off in the VM's
+settings.
+
+After installing, `sudo omni update` keeps both Ubuntu and Omnia up to date, and
+everything you do, the model included, stays across reboots.
+
+## 5. First steps
 
 The boot menu has two entries: **Omnia OS (live)** and **run the self-test**. Choose
 the first.
@@ -174,10 +198,10 @@ The second boot entry runs the same 70-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
-**Remember that it's live.** Everything you do, including the downloaded model, is gone
-after a reboot.
+**On the live ISO, nothing is kept.** Everything you do, including the downloaded model, is
+gone after a reboot. Install it on a disk (section 4) to keep it.
 
-## 5. Install the packages on an existing Ubuntu 24.04
+## 6. Install the packages on an existing Ubuntu 24.04
 
 Omnia's parts are ordinary `.deb` packages. Install them on an Ubuntu 24.04 machine to
 keep them, and keep the model, across reboots. This is for amd64: arm64 hasn't been
@@ -185,7 +209,21 @@ tried. The ISO build installs these same packages into a fresh Ubuntu 24.04 the 
 which is the evidence that this works; a long-lived desktop install hasn't been tested
 beyond that.
 
-**Build them.** You need the build tools listed under "What you need" in
+**From Omnia's repository.** Each release publishes its packages as a signed apt
+repository. Installing `omnia-archive-keyring` trusts Omnia's key and adds the repository,
+and `sudo omni update` then keeps the machine current:
+
+```bash
+wget https://github.com/Sabk0926/Omnia-os/releases/latest/download/omnia-archive-keyring_0.2.0_all.deb
+sudo apt install ./omnia-archive-keyring_0.2.0_all.deb
+sudo apt update
+sudo apt install linux-headers-generic omnia
+```
+
+The key is `EBB5 47F5 3584 F41C F1AE  8DD9 CAFB A2CF 8BCE B04A`. Then skip to "Turn on the
+`why` hook" below.
+
+**Or build them yourself.** You need the build tools listed under "What you need" in
 [images/BUILDING.md](../images/BUILDING.md); the ISO tools aren't required. Then:
 
 ```bash
@@ -231,7 +269,7 @@ After the reboot, `omniad status` shows the guard `active` and the mode `autonom
 the boot disk, sudoers, sshd, PAM, `authorized_keys`, the change ledger and its own pins.
 Only `omniad` and what it starts are held to it; you and your own `sudo` are not.
 
-Then continue with [First steps](#4-first-steps). On an installed system, the model and
+Then continue with [First steps](#5-first-steps). On an installed system, the model and
 everything `omni ask` builds stay where they are after a reboot.
 
 **Keep it up to date:**
@@ -270,7 +308,7 @@ remove them.
 | A sentence at the prompt just says "command not found" | It starts with a command's name, or isn't two or more words. Start it with a word like "is", "what", "how" or "show", or use `omni chat` |
 | The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl-C and type it without the apostrophe, or use `omni chat` |
 | `omni ask` or `why` says omnia-modeld is not answering | No model has been fetched yet. Run `sudo omnia-modeld fetch`, or use `--planner=stub` and `why --no-model` |
-| `omniad status` says the guard is not loaded | The kernel has no `bpf` in its LSM list. See "Turn on the guard" under [section 5](#5-install-the-packages-on-an-existing-ubuntu-2404) |
+| `omniad status` says the guard is not loaded | The kernel has no `bpf` in its LSM list. See "Turn on the guard" under [section 6](#6-install-the-packages-on-an-existing-ubuntu-2404) |
 | `omniad status` says the guard is degraded | `journalctl -b -u omnia-guard` says what failed. It loads once per boot, so fix it and reboot |
 | Deleting `/var/lib/omnia/changes.jsonl` says "Operation not permitted", even as root | The ledger is append-only (`chattr +a`), so the history can grow and not be erased. `sudo chattr -a` it first if you really mean to |
 | An agent's requests get HTTP 429 | It has used its model tokens for the day; they start again at 00:00 UTC. `omni agent budget <name>` shows them, and `sudo omni agent budget <name> <tokens a day>` raises them |

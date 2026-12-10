@@ -83,28 +83,30 @@ The kernel command line adds `bpf` to Ubuntu's LSM list. The BPF LSM is compiled
 into Ubuntu's kernel but not switched on, and `lsm=` replaces the whole list, so
 the builder repeats Ubuntu's exactly and appends `bpf`.
 
-GRUB offers two entries: the normal live boot, and the same boot with the
-self-test.
+GRUB offers three entries: the normal live boot, **Install Omnia OS**, which
+runs `omnia-install` on the first console, and the live boot with the self-test.
 
 Not yet:
 
 - **Secure Boot.** The GRUB from `grub-mkrescue` is unsigned. Turn Secure Boot
   off, or wait for the signed shim/GRUB work.
 - **A desktop.** It boots to a console.
-- **An installer.** It's a live image.
 - **arm64.** The `.img` builder for boards isn't started.
 - **A model.** Fetched after boot, which needs a network and 5 GB of memory: on a
   live session the file is held in RAM. Give a VM 8 GB to try it.
 
 ## The boot test
 
-`tests/iso-boot/run.sh` boots the ISO three ways:
+`tests/iso-boot/run.sh` boots the ISO three ways, and then the disk the self-test
+installed to, two more:
 
 | Boot | What passes |
 |---|---|
 | BIOS through the ISO's GRUB | the kernel starts with `boot=casper` |
 | UEFI through the ISO's GRUB | same |
-| The self-test | every check in `omnia-selftest` passes inside the booted system |
+| The self-test | every check in `omnia-selftest` passes inside the booted system, including installing to a blank disk |
+| `installed`: that disk alone, BIOS, through the GRUB `omnia-install` wrote | the self-test passes again, on the installed system |
+| `installed-uefi`: that disk alone, UEFI | the installed kernel starts |
 
 The self-test boot reads its kernel command line from the ISO's own `grub.cfg`,
 so what it tests is what ships. It moves the serial console last so the output
@@ -128,7 +130,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `guard_keeps_the_ways_back_in` | **from inside `omnia.slice`, `/etc/sudoers` cannot be opened for writing or re-moded, nothing can be added to `/etc/sudoers.d`, and PAM cannot be moved away; the same open succeeds outside the slice** |
 | `guard_keeps_the_ledger` | **the change ledger is append-only: a guarded process can append, and cannot truncate, remove or rename it** |
 | `guard_keeps_its_pins` | a guarded process cannot remove the guard's pinned links or unmount bpffs |
-| `guard_keeps_the_boot_disk` | the live medium (`/dev/sr0`) is the boot device, and a guarded process cannot open it for writing |
+| `guard_keeps_the_boot_disk` | the boot disk (the live medium, `/dev/sr0`, or on the installed system the disk holding `/`) is in the guard's plan, and a guarded process cannot open it for writing |
 | `omniad_records_a_unit_failure` | **a unit that fails reaches `omni events` through the kernel: the daemon's sensor posts it into the module's ring, and its reader writes it down** |
 | `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
 | `chat_without_a_model_shows_evidence` | with no model, `omni chat` still shows what it read from the machine, and exits 5 |
@@ -182,6 +184,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `update_takes_a_signed_release` | **from a signed repository on a disk QEMU attaches, `omni update` moves every Omnia package to `+update1` together, `omniad` runs after, the new packages are kept for the next undo, and an undo is offered** |
 | `an_update_that_breaks_omniad_is_taken_back` | **an update whose `omniad` crash-loops is noticed by its restart count and taken back by `omni update` itself: every package is at `+update1` again and `omniad` runs** |
 | `an_update_signed_by_anyone_else_is_refused` | a repository signed by a key the machine does not trust is refused while the lists refresh, and nothing changes |
+| `installer_puts_omnia_on_a_disk` | **live only: `omnia-install` installs onto a blank disk QEMU attaches. The disk has GRUB for BIOS and UEFI, a root named by UUID, `bpf` in the kernel's LSM list, the user in `sudo` with a hashed password, Omnia's kernel module, and no live-boot or installer left. The next boot runs from that disk** |
 | `undo_takes_the_update_back` | `omni undo` on the first update puts every Omnia package back to the version the image shipped, from the image's own cache |
 
 ### What it found

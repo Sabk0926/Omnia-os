@@ -57,7 +57,7 @@ done
 [ -d /usr/lib/grub/i386-pc ] || die "missing grub-pc-bin (BIOS boot)"
 [ -d /usr/lib/grub/x86_64-efi ] || die "missing grub-efi-amd64-bin (UEFI boot)"
 
-for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest; do
+for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest omnia-installer; do
 	ls "$DEBS"/${package}_"$VERSION"_*.deb >/dev/null 2>&1 ||
 		die "no $package $VERSION in $DEBS; run packaging/build-debs.sh first"
 done
@@ -80,10 +80,20 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #   apt                          not in mmdebstrap's minbase on Ubuntu, where it
 #                                is Priority: important rather than required --
 #                                and the hook below installs Omnia with it
+#   grub2-common, grub-pc-bin,   the installed system's bootloader, for BIOS and
+#   grub-efi-amd64-bin           UEFI at once (grub-pc and grub-efi-amd64
+#                                conflict); grub2-common re-runs update-grub
+#                                when a kernel is installed. Listed here rather
+#                                than left to omnia-installer's Depends, which
+#                                the installer removes, so they stay installed
+#   fdisk, dosfstools, e2fsprogs, what omnia-install partitions, formats and
+#   squashfs-tools               copies with
 PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
 ca-certificates systemd-resolved
 linux-image-generic linux-headers-generic linux-tools-generic
-casper initramfs-tools dkms"
+casper initramfs-tools dkms
+grub2-common grub-pc-bin grub-efi-amd64-bin
+fdisk dosfstools e2fsprogs squashfs-tools"
 
 # APT_CACHE, if set, keeps downloaded packages between builds. Opt-in: the
 # default build fetches everything from the archive, so what it produces does
@@ -194,6 +204,11 @@ set default=0
 
 menuentry "Omnia OS $VERSION (live)" {
 	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 ---
+	initrd /casper/initrd
+}
+
+menuentry "Install Omnia OS $VERSION" {
+	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 omnia.install ---
 	initrd /casper/initrd
 }
 

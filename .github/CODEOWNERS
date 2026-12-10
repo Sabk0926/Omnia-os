@@ -138,6 +138,9 @@
 /packaging/omnia-archive-keyring/                @Sabk0926
 /packaging/repo/                                 @Sabk0926
 /runtime/crates/omni/src/update.rs               @Sabk0926
+# Erases a whole disk. A check that lets the live medium or a mounted disk
+# through, or a password that reaches the command line, does its damage once.
+/packaging/omnia-installer/                      @Sabk0926
 
 # ---------------------------------------------------------------------------
 # When the daemon may act on its own, and what a typed sentence may do.

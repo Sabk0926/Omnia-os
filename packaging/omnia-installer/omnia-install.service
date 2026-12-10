@@ -1,0 +1,27 @@
+# The "Install Omnia OS" boot entry: runs the installer on the first virtual
+# terminal instead of a login prompt. Skipped on every other boot, where the
+# kernel command line has no omnia.install.
+[Unit]
+Description=Install Omnia OS
+Documentation=man:omnia-install(8)
+ConditionKernelCommandLine=omnia.install
+After=systemd-user-sessions.service
+Before=getty@tty1.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/omnia-install --reboot
+# Whatever happens, a login prompt comes back: the live session is still
+# there to look at what went wrong.
+ExecStopPost=/bin/systemctl --no-block start getty@tty1.service
+StandardInput=tty-force
+StandardOutput=inherit
+StandardError=inherit
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

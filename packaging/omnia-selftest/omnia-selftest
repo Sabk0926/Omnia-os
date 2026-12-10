@@ -262,14 +262,23 @@ guard_keeps_its_pins() {
 	echo "its pins were not removed and bpffs was not unmounted: $hooks"
 }
 
-# The live image boots from its medium; that is the boot device here.
+# The boot disk: the live medium when booted live, the disk holding / when
+# installed (omnia-install).
+boot_disk() {
+	src=$(findmnt -no SOURCE /cdrom 2>/dev/null) || src=$(findmnt -no SOURCE /)
+	parent=$(lsblk -no PKNAME "$src" 2>/dev/null | head -1)
+	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$src"; fi
+}
+
 guard_keeps_the_boot_disk() {
+	disk=$(boot_disk)
+	dev=$(lsblk -dno MAJ:MIN "$disk" | tr -d ' ')
 	plan=$(/usr/lib/omnia/omnia-guard-populate --plan) || return 1
-	printf '%s\n' "$plan" | grep -q '"device": "11:0"' ||
-		{ printf '%s\n' "$plan" | head -20; return 1; }
-	out=$(guarded sh -c ': >> /dev/sr0') && { echo "a guarded process opened /dev/sr0 for writing"; return 1; }
+	printf '%s\n' "$plan" | grep -q "\"device\": \"$dev\"" ||
+		{ echo "the boot disk is $disk ($dev)"; printf '%s\n' "$plan" | head -20; return 1; }
+	out=$(guarded sh -c ": >> $disk") && { echo "a guarded process opened $disk for writing"; return 1; }
 	printf '%s\n' "$out" | grep -q 'Operation not permitted' || { printf '%s\n' "$out"; return 1; }
-	echo "/dev/sr0 (11:0) is refused a writable open"
+	echo "$disk ($dev) is refused a writable open"
 }
 
 # A unit failing reaches the event journal through the kernel: the daemon's
@@ -1273,7 +1282,11 @@ BASE_VERSION=$(dpkg-query -W -f '${Version}' omnia-cli 2>/dev/null)
 
 set_up_updates() {
 	mkdir -p "$UPDATES" "$APT_ASIDE/d"
-	mount -o ro /dev/vda1 "$UPDATES" || return 1
+	# Found by its label, not its place: an installed boot puts its own disk
+	# first.
+	disk=$(blkid -t LABEL="QEMU VVFAT" -o device | head -1)
+	[ -n "$disk" ] || return 1
+	mount -o ro "$disk" "$UPDATES" || return 1
 	[ -f "$UPDATES/good/InRelease" ] || return 1
 	[ -f /etc/apt/sources.list ] && mv /etc/apt/sources.list "$APT_ASIDE/"
 	for f in /etc/apt/sources.list.d/*; do
@@ -1366,6 +1379,55 @@ check an_update_that_breaks_omniad_is_taken_back an_update_that_breaks_omniad_is
 check an_update_signed_by_anyone_else_is_refused an_update_signed_by_anyone_else_is_refused
 check undo_takes_the_update_back undo_takes_the_update_back
 tear_down_updates
+
+# --- installing to a disk --------------------------------------------------
+#
+# tests/iso-boot/run.sh gives the live boot a blank disk whose serial is
+# omnia-target. omnia-install puts the image on it, and run.sh then boots that
+# disk on its own, on BIOS and on UEFI, and runs this self-test there. Only
+# when booted live with that disk attached: an installed system has nothing to
+# install from, and a self-test on a real PC must not touch its disks.
+
+INSTALL_TARGET=/dev/disk/by-id/virtio-omnia-target
+INSTALLED=/run/omnia-selftest.installed
+
+installer_puts_omnia_on_a_disk() {
+	umask 077
+	password=/run/omnia-selftest.password
+	printf 'installed-selftest\n' > "$password"
+	if ! out=$(omnia-install --disk "$INSTALL_TARGET" --user omnia --password-file "$password" \
+		--hostname omnia --yes \
+		--kernel-args "console=tty0 console=ttyS0,115200 omnia.selftest=poweroff" 2>&1); then
+		rm -f "$password"
+		printf '%s\n' "$out" | tail -10
+		return 1
+	fi
+	rm -f "$password"
+	disk=$(readlink -f "$INSTALL_TARGET")
+	root=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "omnia" {print $1}')
+	esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "efi" {print $1}')
+	mkdir -p "$INSTALLED"
+	mount -o ro "$root" "$INSTALLED" || return 1
+	mount -o ro "$esp" "$INSTALLED/boot/efi" || { umount "$INSTALLED"; return 1; }
+	wrong=
+	grep -q "root=UUID=$(blkid -s UUID -o value "$root") " "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong root-not-by-uuid"
+	grep -q 'lsm=[^ ]*bpf' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong no-bpf-lsm"
+	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
+	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
+	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"
+	grep -q '^sudo:.*omnia' "$INSTALLED/etc/group" || wrong="$wrong user-not-in-sudo"
+	[ -e "$INSTALLED/var/lib/dpkg/info/casper.list" ] && wrong="$wrong casper-left"
+	[ -e "$INSTALLED/var/lib/dpkg/info/omnia-installer.list" ] && wrong="$wrong installer-left"
+	ls "$INSTALLED"/lib/modules/*/updates/dkms/omnia_kmod.ko* >/dev/null 2>&1 || wrong="$wrong no-module"
+	grep -q 'installed-selftest' "$INSTALLED/etc/shadow" "$INSTALLED/etc/passwd" && wrong="$wrong password-in-clear"
+	umount "$INSTALLED/boot/efi" "$INSTALLED"
+	[ -z "$wrong" ] || { echo "wrong on the installed disk:$wrong"; return 1; }
+	echo "installed to $disk: GRUB for BIOS and UEFI, root by UUID, bpf in the LSM list, user omnia in sudo, no live-boot left"
+}
+
+if [ -d /cdrom/casper ] && [ -e "$INSTALL_TARGET" ]; then
+	check installer_puts_omnia_on_a_disk installer_puts_omnia_on_a_disk
+fi
 
 if [ "$FAILED" -eq 0 ]; then
 	say "RESULT PASS passed=$PASSED failed=0"
