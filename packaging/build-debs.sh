@@ -12,6 +12,9 @@
 #   omnia-kmod-dkms    the kernel module as DKMS source, rebuilt per kernel
 #   omnia-bpf          the CO-RE BPF objects, the guard's loader and map populator
 #   omnia-selftest     the boot self-test, gated on the kernel command line
+#   omnia-installer    omnia-install, which puts the live image on a disk
+#   omnia-archive-keyring  the update repository's key and apt source, once a
+#                      signing key is committed
 #   omnia              metapackage: cli + modeld + daemon + kmod + bpf
 #
 # Not packaged, on purpose: any model. `omnia-modeld fetch` downloads the
@@ -527,6 +530,33 @@ Description: Omnia boot self-test
  module loads, the BPF programs pass the verifier and attach, and a generated
  capability is built, installed, run by systemd, deduplicated and removed
  cleanly. Runs only when 'omnia.selftest' is on the kernel command line."
+
+# --- omnia-installer ----------------------------------------------------------
+#
+# Puts the live image on a disk. Installed in the live image only: the
+# installer removes itself from what it installs, and the omnia metapackage
+# does not depend on it.
+
+root=$WORK/omnia-installer
+install -D -m 0755 "$HERE/omnia-installer/omnia-install" "$root/usr/sbin/omnia-install"
+install -D -m 0644 "$HERE/omnia-installer/omnia-install.service" \
+	"$root/usr/lib/systemd/system/omnia-install.service"
+mkdir -p "$root/usr/share/man/man8"
+gzip -9n < "$HERE/omnia-installer/omnia-install.8" > "$root/usr/share/man/man8/omnia-install.8.gz"
+copyright omnia-installer GPL-3.0+ "$root"
+finish omnia-installer "$root" "Package: omnia-installer
+Version: $VERSION
+Architecture: all
+Maintainer: $MAINTAINER
+Depends: fdisk, dosfstools, e2fsprogs, squashfs-tools, grub2-common, grub-pc-bin, grub-efi-amd64-bin, passwd, systemd
+Section: admin
+Priority: optional
+Homepage: https://github.com/Sabk0926/omnia-os
+Description: install Omnia OS from its live session to a disk
+ omnia-install partitions a disk, copies the image the live session booted
+ from onto it, creates a user and installs GRUB for both BIOS and UEFI, so
+ the machine boots Omnia from the disk. The live medium's 'Install Omnia OS'
+ boot entry runs it."
 
 # --- omnia-archive-keyring ---------------------------------------------------
 #

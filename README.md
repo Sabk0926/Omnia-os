@@ -257,7 +257,7 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
 | `runtime/` — Rust workspace, 17 crates | 15 implemented, 614 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; the autonomy and learning crates are stubs |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
-| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI. No Secure Boot, desktop or installer yet |
+| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
 | `images/` — arm64 flashable `.img` | not started |
 
 **It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 70-check self-test

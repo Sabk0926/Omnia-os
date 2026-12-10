@@ -81,7 +81,7 @@ jobs:
             apt-utils gnupg \
             mmdebstrap squashfs-tools xorriso mtools \
             grub-common grub-pc-bin grub-efi-amd64-bin \
-            qemu-system-x86 ovmf
+            qemu-system-x86 qemu-utils ovmf
 
       # llama.cpp takes about five minutes to compile for every CPU level.
       # The build script pins its release, so the cache key is the script:
@@ -208,9 +208,19 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            Live ISO for amd64. Boots on BIOS and UEFI with Secure Boot off, and installs itself to a disk (pick "Install Omnia OS" from the boot menu).
+
+            This exact image was booted in QEMU and passed its self-test before being published, including installing to a blank disk and booting from it; the boot logs are on the workflow run.
+
+            Verify the download with: sha256sum -c omnia-*.iso.sha256
+            Write it to a USB stick with: sudo dd if=omnia-*.iso of=/dev/sdX bs=4M conv=fsync
+
+            Machines running Omnia take this release with: sudo omni update
         # A release made on github.com creates its tag, and that tag push
         # is what runs this job, so the release can already exist. Attach
-        # to it rather than fail.
+        # to it rather than fail, and give it the notes if it was published
+        # with none.
         #
         # Not a pre-release: machines read updates from the latest release
         # (releases/latest/download/), and GitHub never counts a pre-release
@@ -221,6 +231,10 @@ jobs:
             # shellcheck disable=SC2086
             gh release upload "$GITHUB_REF_NAME" $files --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+            body=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+            if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+              gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
+            fi
             exit 0
           fi
           # shellcheck disable=SC2086
@@ -228,9 +242,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Omnia OS ${GITHUB_REF_NAME#omnia-v}" \
             --latest \
-            --notes "Live ISO for amd64. Boots on BIOS and UEFI with Secure Boot off.
-
-          This exact image was booted in QEMU and passed its self-test before being published; the boot logs are on the workflow run.
-
-          Verify the download with: sha256sum -c omnia-*.iso.sha256
-          Write it to a USB stick with: sudo dd if=omnia-*.iso of=/dev/sdX bs=4M conv=fsync"
+            --notes "$NOTES"

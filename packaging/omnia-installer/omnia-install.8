@@ -1,0 +1,79 @@
+.TH OMNIA-INSTALL 8 "2026" "omnia" "Omnia OS"
+.SH NAME
+omnia-install \- install Omnia OS from the live session to a disk
+.SH SYNOPSIS
+.B omnia-install
+.RB [ \-\-disk
+.IR disk ]
+.RB [ \-\-user
+.IR name ]
+.RB [ \-\-password\-file
+.IR file ]
+.RB [ \-\-hostname
+.IR name ]
+.RB [ \-\-kernel\-args
+.IR args ]
+.RB [ \-\-yes ]
+.RB [ \-\-reboot ]
+.SH DESCRIPTION
+Puts the Omnia OS image this live session booted from onto a disk, so the
+machine boots from that disk. It installs the image exactly as it was built,
+not what this live session has changed since it started.
+.PP
+The whole disk is used and everything on it is erased. It gets a GPT with a
+BIOS boot partition, a 512 MiB EFI system partition and an ext4 root, and
+GRUB for both BIOS and UEFI firmware. The UEFI bootloader is installed on the
+removable-media path, so the disk boots without a firmware boot entry, in a
+virtual machine, or after moving to another machine. The kernel command line
+keeps
+.B bpf
+in its list of security modules, so Omnia's guard enforces on the installed
+system as it does live.
+.PP
+Asked for anything not given as an option: the disk, from those that are not
+the live medium; the user name; and the password, twice, without echo. The
+user it creates may use
+.BR sudo .
+Unless given
+.BR \-\-yes ,
+it asks for the disk's name to be typed before erasing it.
+.PP
+The
+.B Install Omnia OS
+entry in the live medium's boot menu runs it on the first virtual terminal.
+.SH OPTIONS
+.TP
+.BI \-\-disk " disk"
+The disk to install to, such as
+.IR /dev/sda .
+Refused if it is the live medium, has mounted partitions, or is smaller than
+8 GiB.
+.TP
+.BI \-\-user " name"
+The account to create.
+.TP
+.BI \-\-password\-file " file"
+Read the password from the first line of
+.IR file .
+The password is never taken on the command line, where any user could read it.
+.TP
+.BI \-\-hostname " name"
+The machine's name;
+.B omnia
+by default.
+.TP
+.BI \-\-kernel\-args " args"
+Extra kernel arguments for the installed system;
+.B quiet
+by default.
+.TP
+.B \-\-yes
+Do not ask before erasing the disk.
+.TP
+.B \-\-reboot
+When done, wait for the installation medium to be removed and restart.
+.SH EXIT STATUS
+0 when installed; 1 when anything failed or was not confirmed. Nothing on the
+disk is touched before the confirmation.
+.SH SEE ALSO
+.BR omni (1)
