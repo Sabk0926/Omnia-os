@@ -144,6 +144,17 @@ export BUILD_SYSTEM="Ubuntu"
 export FLAVOUR="Omnia"
 EOF
 
+# The live session's login hint, under Omnia's login screen (omnia-branding
+# shows /etc/issue.d after its own screen). omnia-install removes it from the
+# system it installs, where people log in as the user they created.
+mkdir -p "$ROOTFS/etc/issue.d"
+cat > "$ROOTFS/etc/issue.d/90-omnia-live.issue" <<'EOF'
+  Live session: log in as omnia, with no password. Nothing is kept after a
+  restart; to keep Omnia, choose "Install Omnia OS" from the boot menu, or
+  run: sudo omnia-install
+
+EOF
+
 # Terminals start non-login shells, which read /etc/bash.bashrc and never
 # profile.d. Ubuntu's bashrc has no drop-in directory, and a package may not
 # edit another package's conffile, so the image does it: this is the one place

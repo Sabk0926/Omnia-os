@@ -55,6 +55,12 @@ pub fn models_dir() -> PathBuf {
     state().join("models")
 }
 
+/// First-boot setup's state: `wanted` (the installer asked for the models),
+/// `state` (what it is doing, one line) and `done`.
+pub fn firstboot_dir() -> PathBuf {
+    state().join("firstboot")
+}
+
 /// Where the registry records what this machine has taught itself.
 pub fn registry_dir() -> PathBuf {
     state().join("capabilities")

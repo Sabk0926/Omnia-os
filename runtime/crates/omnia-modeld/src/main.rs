@@ -17,6 +17,7 @@
 //! omnia-modeld fetch [tier]  download the pinned model and verify it
 //! omnia-modeld check         say what serve would do, and change nothing
 //! omnia-modeld decisions     run the decision model's server (its own unit)
+//! omnia-modeld setup         first-boot setup: fetch the models this machine fits
 //! ```
 //!
 //! `fetch decisions` and `check decisions` do the same for the decision
@@ -38,6 +39,7 @@ mod front;
 mod plan;
 mod queue;
 mod serve;
+mod setup;
 mod usage;
 mod verify;
 
@@ -64,6 +66,9 @@ USAGE
   omnia-modeld fetch decisions
   omnia-modeld check decisions
                              the same as fetch and check, for the decision model
+  omnia-modeld setup         fetch the models this machine has the memory for:
+                             Laya, and Gemma E2B from 8 GB or E4B from 16 GB.
+                             What omnia-firstboot.service runs. Needs root
 
 TIERS
   orchestrator   Gemma 4 E2B, 3.3 GB. The default, and the floor
@@ -124,6 +129,7 @@ fn run() -> i32 {
         ["check"] => check(settings, quiet),
         ["check", "decisions"] => check_decisions(settings, quiet),
         ["decisions"] => serve_decisions(settings),
+        ["setup"] => setup::run(settings),
         ["queue"] => queue(settings),
         ["fetch"] => fetch(settings, &settings.model.tier),
         ["fetch", "decisions"] => {

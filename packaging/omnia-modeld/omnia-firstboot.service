@@ -1,0 +1,32 @@
+# First-boot setup: download Omnia's models on a newly installed machine,
+# in the background, once the network is up. omnia-modeld setup fetches
+# Laya, and Gemma sized to the machine's memory.
+#
+# Only where someone asked: omnia-install leaves firstboot/wanted when the
+# answer to its question is yes, and `sudo omnia-modeld setup` is the same by
+# hand. Never on the live session, which has no such file. It does not hold
+# up the boot (Type=exec), and a download that fails (no network yet, a
+# dropped connection) is tried again ten minutes later, until firstboot/done.
+[Unit]
+Description=Omnia first-boot setup: download the models
+Documentation=man:omnia-modeld(8)
+Wants=network-online.target
+After=network-online.target omnia-modeld.service omnia-decisions.service
+ConditionPathExists=/var/lib/omnia/firstboot/wanted
+ConditionPathExists=!/var/lib/omnia/firstboot/done
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/sbin/omnia-modeld setup
+# 75 is "try again later"; anything else is a fault to look at.
+Restart=on-failure
+RestartSec=10min
+RestartPreventExitStatus=1 2 78
+# As root: it writes the models and a configuration drop-in, and restarts the
+# model services. Gently: the person may be using the machine meanwhile.
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

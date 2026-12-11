@@ -103,6 +103,7 @@ pub fn from_shell(question: &str) -> Result<i32> {
 
 struct Session {
     model: ModelConfig,
+    settings: omnia_core::config::Settings,
     client: ModelClient,
     system: String,
     home: Option<String>,
@@ -129,6 +130,7 @@ impl Session {
         );
         Ok(Session {
             client: ModelClient::from_config(&model),
+            settings: config.settings.clone(),
             model,
             system,
             home: requester.home,
@@ -145,7 +147,7 @@ impl Session {
         match &exchange.reply {
             Some(_) => Ok(0),
             None => {
-                print_without_model(&exchange.evidence, &self.model);
+                print_without_model(&exchange.evidence, &self.settings, from_shell);
                 Ok(if from_shell { 0 } else { 5 })
             }
         }
@@ -185,7 +187,7 @@ impl Session {
             }
             let exchange = self.ask(question, true)?;
             if exchange.reply.is_none() {
-                print_without_model(&exchange.evidence, &self.model);
+                print_without_model(&exchange.evidence, &self.settings, false);
             }
             println!();
         }
@@ -339,19 +341,44 @@ fn looked_at(evidence: &probes::Evidence) -> String {
     format!("Looked at {}", labels.join(" · "))
 }
 
-fn print_without_model(evidence: &probes::Evidence, model: &ModelConfig) {
-    println!(
-        "No model is answering at {}, so here is what this machine shows:\n",
-        model.base_url()
-    );
+/// No language model answered. Say what the line was read as, why there is
+/// no written answer and what to do about it, then show the evidence, which
+/// is an answer of a kind.
+fn print_without_model(
+    evidence: &probes::Evidence,
+    settings: &omnia_core::config::Settings,
+    from_shell: bool,
+) {
+    let models = crate::start::Models::here(settings);
+    println!("{}\n", without_model(&models, from_shell));
     print!("{}", evidence.render());
-    println!(
-        "\n{}",
-        dim_if_terminal(
-            "For an answer as well, fetch the local model: sudo omnia-modeld fetch (3.3 GB, \
-             needs 8 GB of memory)"
-        )
-    );
+}
+
+fn without_model(models: &crate::start::Models, from_shell: bool) -> String {
+    use crate::start::Model;
+    let read = if from_shell {
+        "Read as a question. "
+    } else {
+        ""
+    };
+    let why = match &models.gemma {
+        Model::Downloading(p) => format!(
+            "Written answers come from the language model, which is still downloading \
+             ({p}%; omni start shows how far)."
+        ),
+        Model::Stopped => "Written answers come from the language model, which is downloaded \
+             but not running: sudo systemctl start omnia-modeld"
+            .to_string(),
+        Model::Ready | Model::Missing => format!(
+            "Written answers come from the language model, which isn't running here. Get it \
+             with: sudo omnia-modeld fetch ({})",
+            crate::start::gemma_says(&Model::Missing, &models.tier)
+                .rsplit_once('(')
+                .map(|(_, size)| size.trim_end_matches(')').to_string())
+                .unwrap_or_default()
+        ),
+    };
+    format!("{read}{why}\nMeanwhile, here is what this machine shows:")
 }
 
 fn no_model(model: &ModelConfig) -> Error {
@@ -495,5 +522,31 @@ mod tests {
             prompt.check_stability()
         );
         assert!(system.contains("The person is sam (home /home/sam)"));
+    }
+
+    #[test]
+    fn without_a_model_it_says_what_it_read_and_what_to_do() {
+        use crate::start::{Model, Models};
+        let models = |gemma| Models {
+            laya: Model::Ready,
+            gemma,
+            tier: "orchestrator".into(),
+            setup: None,
+        };
+        let shell = without_model(&models(Model::Missing), true);
+        assert!(shell.starts_with("Read as a question."), "{shell}");
+        assert!(
+            shell.contains("sudo omnia-modeld fetch (3.3 GB, needs 8 GB of memory)"),
+            "{shell}"
+        );
+        assert!(shell.ends_with("Meanwhile, here is what this machine shows:"));
+        let chat = without_model(&models(Model::Missing), false);
+        assert!(!chat.contains("Read as a question"));
+        assert!(
+            without_model(&models(Model::Downloading(30)), true).contains("still downloading (30%")
+        );
+        assert!(
+            without_model(&models(Model::Stopped), true).contains("systemctl start omnia-modeld")
+        );
     }
 }

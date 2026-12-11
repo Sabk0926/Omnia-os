@@ -19,6 +19,8 @@ omnia-modeld \- the shared model server
 .br
 .B omnia-modeld check decisions
 .RB [ \-\-quiet ]
+.br
+.B omnia-modeld setup
 .SH DESCRIPTION
 .B omnia-modeld
 runs one language model for every program on the machine:
@@ -141,6 +143,24 @@ would run, or why it would not. The decision unit's
 .BR ExecCondition ,
 with the exit status of
 .BR check .
+.TP
+.B setup
+Fetch the models this machine has the memory for: Laya always; Gemma 4 E2B
+(the orchestrator tier) from 7 GiB, the memory an 8 GB machine reports; Gemma 4
+E4B (the desktop tier) from 15 GiB, writing
+.I /etc/omnia/config.d/40-firstboot-tier.toml
+to choose that tier. What it is doing is one line in
+.IR /var/lib/omnia/firstboot/state ,
+which
+.B omni start
+shows. A download that fails exits 75, and
+.B omnia\-firstboot.service
+tries again ten minutes later. That unit runs it on an installed system's first
+boot when
+.BR omnia\-install (8)
+was told yes, which leaves
+.IR /var/lib/omnia/firstboot/wanted ;
+never on the live session. Needs root.
 .SH TIERS
 .TP
 .B orchestrator
@@ -229,6 +249,9 @@ The door where callers are known by their user.
 .TP
 .I /run/omnia-decisions/decisions.sock
 The decision model.
+.TP
+.IR /var/lib/omnia/firstboot/ { wanted , state , done }
+First-boot setup: asked for, what it is doing, finished.
 .TP
 .I /var/lib/omnia-modeld/usage.json
 Each agent's tokens today.

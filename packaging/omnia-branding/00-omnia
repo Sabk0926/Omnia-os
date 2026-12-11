@@ -1,0 +1,10 @@
+#!/bin/sh
+# The welcome panel after login: Omnia's name and version, where to start,
+# and whether its two models are here. Replaces Ubuntu's 00-header,
+# 10-help-text and 50-motd-news, which omnia-branding turns off, the last of
+# which would otherwise fetch news from Canonical's servers at every login.
+# Removed but not purged, this script stays (dpkg keeps conffiles until
+# purge), and Ubuntu's welcome is back: say nothing then.
+[ -e /usr/lib/omnia-branding/issue ] || exit 0
+[ -x /usr/bin/omni ] || exit 0
+OMNIA_COLOUR=1 /usr/bin/omni start --brief 2>/dev/null || true

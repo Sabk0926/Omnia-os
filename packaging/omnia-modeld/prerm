@@ -2,5 +2,5 @@
 set -e
 
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
-	deb-systemd-invoke stop omnia-modeld.service omnia-decisions.service >/dev/null || true
+	deb-systemd-invoke stop omnia-firstboot.service omnia-modeld.service omnia-decisions.service >/dev/null || true
 fi

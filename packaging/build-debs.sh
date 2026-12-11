@@ -13,6 +13,7 @@
 #   omnia-bpf          the CO-RE BPF objects, the guard's loader and map populator
 #   omnia-selftest     the boot self-test, gated on the kernel command line
 #   omnia-installer    omnia-install, which puts the live image on a disk
+#   omnia-branding     the login screen and welcome message (image only)
 #   omnia-archive-keyring  the update repository's key and apt source, once a
 #                      signing key is committed
 #   omnia              metapackage: cli + modeld + daemon + kmod + bpf
@@ -151,12 +152,15 @@ finish() {
 	control=$3
 	mkdir -p "$root/DEBIAN"
 	printf '%s\n' "$control" > "$root/DEBIAN/control"
-	for script in postinst prerm postrm; do
+	for script in preinst postinst prerm postrm; do
 		if [ -f "$HERE/$package/$script" ]; then
 			sed "s/@VERSION@/$VERSION/g" "$HERE/$package/$script" > "$root/DEBIAN/$script"
 			chmod 0755 "$root/DEBIAN/$script"
 		fi
 	done
+	if [ -f "$HERE/$package/triggers" ]; then
+		install -m 0644 "$HERE/$package/triggers" "$root/DEBIAN/triggers"
+	fi
 	(cd "$root" && find . -path ./DEBIAN -prune -o -type f -printf '%P\0' |
 		sort -z | xargs -0r md5sum > DEBIAN/md5sums)
 	[ -s "$root/DEBIAN/md5sums" ] || rm -f "$root/DEBIAN/md5sums"
@@ -331,6 +335,8 @@ install -D -m 0644 "$HERE/omnia-modeld/omnia-modeld.service" \
 	"$root/usr/lib/systemd/system/omnia-modeld.service"
 install -D -m 0644 "$HERE/omnia-modeld/omnia-decisions.service" \
 	"$root/usr/lib/systemd/system/omnia-decisions.service"
+install -D -m 0644 "$HERE/omnia-modeld/omnia-firstboot.service" \
+	"$root/usr/lib/systemd/system/omnia-firstboot.service"
 mkdir -p "$root/usr/share/man/man8"
 gzip -9n < "$HERE/omnia-modeld/omnia-modeld.8" > "$root/usr/share/man/man8/omnia-modeld.8.gz"
 copyright omnia-modeld GPL-3.0+ "$root"
@@ -563,6 +569,52 @@ Description: install Omnia OS from its live session to a disk
  from onto it, creates a user and installs GRUB for both BIOS and UEFI, so
  the machine boots Omnia from the disk. The live medium's 'Install Omnia OS'
  boot entry runs it."
+
+# --- omnia-branding ------------------------------------------------------------
+#
+# What a person sees before and after logging in: Omnia's logo, version and a
+# line on where to start, instead of Ubuntu's. In the image only, like the
+# installer: the omnia metapackage does not depend on it, so installing
+# Omnia's packages on an existing Ubuntu leaves its login screen alone.
+#
+# Nothing of Ubuntu's is overwritten or diverted (base-files' /etc/issue is a
+# conffile, which dpkg cannot divert cleanly): the console's agetty is told
+# where Omnia's screen is by a drop-in, and Ubuntu's welcome scripts are
+# turned off by their execute bit, as Ubuntu documents (postinst).
+# /etc/os-release stays Ubuntu's, because apt, DKMS and Ubuntu's own tools
+# read it.
+
+root=$WORK/omnia-branding
+mkdir -p "$root/usr/lib/omnia-branding" "$root/etc/update-motd.d" \
+	"$root/usr/lib/systemd/system/getty@.service.d" \
+	"$root/usr/lib/systemd/system/serial-getty@.service.d"
+# The version padded to the nine characters of @VERSION@, so the frame around
+# it stays closed, and the escape codes for colour put in.
+esc=$(printf '\033')
+version=$(printf '%-9s' "$VERSION")
+sed -e "s/@VERSION@/$version/" -e "s/@ESC@/$esc/g" "$HERE/omnia-branding/issue.in" \
+	> "$root/usr/lib/omnia-branding/issue"
+chmod 0644 "$root/usr/lib/omnia-branding/issue"
+install -m 0644 "$HERE/omnia-branding/getty.conf" \
+	"$root/usr/lib/systemd/system/getty@.service.d/omnia-branding.conf"
+install -m 0644 "$HERE/omnia-branding/serial-getty.conf" \
+	"$root/usr/lib/systemd/system/serial-getty@.service.d/omnia-branding.conf"
+install -m 0755 "$HERE/omnia-branding/00-omnia" "$root/etc/update-motd.d/00-omnia"
+copyright omnia-branding GPL-3.0+ "$root"
+finish omnia-branding "$root" "Package: omnia-branding
+Version: $VERSION
+Architecture: all
+Maintainer: $MAINTAINER
+Depends: omnia-cli (>= $VERSION)
+Section: misc
+Priority: optional
+Homepage: https://github.com/Sabk0926/omnia-os
+Description: Omnia OS login screen and welcome message
+ Shows Omnia's logo, version, network address and a line on where to start
+ on the text-console login screen instead of Ubuntu's, and replaces
+ Ubuntu's welcome message after login with a panel that says whether
+ Omnia's models are downloaded and running. Ubuntu's own files are left in
+ place, and its welcome comes back when this package is removed."
 
 # --- omnia-archive-keyring ---------------------------------------------------
 #

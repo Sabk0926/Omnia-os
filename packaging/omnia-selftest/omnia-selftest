@@ -326,6 +326,51 @@ decisions_skipped_without_a_model() {
 	echo "nothing fetched: the decision unit was skipped at boot, not failed"
 }
 
+live_boot() { grep -qw boot=casper /proc/cmdline; }
+
+# Omnia's login screen, as agetty itself renders it, from the drop-in the
+# getty units now carry; Ubuntu's /etc/issue left as it was; the live hint on
+# the live session only.
+login_screen_is_omnias() {
+	systemctl cat getty@tty1.service | grep -q 'issue-file /usr/lib/omnia-branding/issue' ||
+		{ systemctl cat getty@tty1.service; return 1; }
+	screen=$(script -qc 'agetty --show-issue --issue-file /usr/lib/omnia-branding/issue:/etc/issue.d' \
+		/dev/null 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;]*m//g')
+	version=$(dpkg-query -W -f '${Version}' omnia-branding)
+	for want in "OS $version" "The intelligent OS." "omni start"; do
+		printf '%s' "$screen" | grep -qF "$want" || { echo "the screen lacks: $want"; printf '%s\n' "$screen"; return 1; }
+	done
+	grep -q Ubuntu /etc/issue || { echo "Ubuntu's /etc/issue was changed"; return 1; }
+	if live_boot; then
+		printf '%s' "$screen" | grep -q 'log in as omnia, with no password' || { echo "no live hint"; return 1; }
+	elif [ -e /etc/issue.d/90-omnia-live.issue ]; then
+		echo "the live hint is on an installed system"
+		return 1
+	fi
+	echo "Omnia OS $version on the login screen; Ubuntu's /etc/issue untouched"
+}
+
+# The welcome after login is Omnia's panel, and Ubuntu's scripts are off.
+welcome_panel_is_omnias() {
+	out=$(run-parts --lsbsysinit /etc/update-motd.d 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+	printf '%s' "$out" | grep -q 'Welcome to Omnia OS' || { printf '%s\n' "$out"; return 1; }
+	printf '%s' "$out" | grep -q 'Welcome to Ubuntu' && { echo "Ubuntu's welcome still runs"; return 1; }
+	printf '%s' "$out" | grep -q 'Laya .* Gemma ' || { printf '%s\n' "$out"; return 1; }
+	omni start | grep -q 'Laya, the decision engine' || { omni start; return 1; }
+	echo "Omnia's panel, with the models' state; Ubuntu's welcome off"
+}
+
+# First-boot setup downloads nothing unless someone asked: never on the live
+# session, and not on CI's install, which says --no-models.
+firstboot_waits_to_be_asked() {
+	[ "$(systemctl is-enabled omnia-firstboot.service)" = enabled ] || { systemctl status omnia-firstboot --no-pager; return 1; }
+	[ ! -e /var/lib/omnia/firstboot/wanted ] || { echo "it was asked for, here"; return 1; }
+	[ "$(systemctl show -p ConditionResult --value omnia-firstboot.service)" = no ] ||
+		{ systemctl status omnia-firstboot --no-pager; return 1; }
+	systemctl is-failed --quiet omnia-firstboot.service && { echo "it failed"; return 1; }
+	echo "enabled, and skipped: nobody asked for the models"
+}
+
 prepare_model() {
 	mkdir -p /etc/omnia/config.d
 	cat > "$MODEL_DROPIN" <<'EOF'
@@ -978,6 +1023,9 @@ check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
 check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check decisions_skipped_without_a_model decisions_skipped_without_a_model
+check login_screen_is_omnias login_screen_is_omnias
+check welcome_panel_is_omnias welcome_panel_is_omnias
+check firstboot_waits_to_be_asked firstboot_waits_to_be_asked
 check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence
 prepare_model
 check modeld_serves_through_its_unit modeld_serves_through_its_unit
@@ -1290,7 +1338,7 @@ UPDATES=/run/omnia-selftest/updates
 APT_ASIDE=/run/omnia-selftest/apt-aside
 UPDATE_SOURCE=/etc/apt/sources.list.d/omnia-selftest.sources
 UPDATE_CHANGE_FILE=/run/omnia-selftest.update-change
-OMNIA_PACKAGES="omnia omnia-cli omnia-daemon omnia-modeld omnia-llama omnia-bpf omnia-kmod-dkms omnia-selftest"
+OMNIA_PACKAGES="omnia omnia-cli omnia-daemon omnia-modeld omnia-llama omnia-bpf omnia-kmod-dkms omnia-selftest omnia-branding"
 BASE_VERSION=$(dpkg-query -W -f '${Version}' omnia-cli 2>/dev/null)
 
 set_up_updates() {
@@ -1506,7 +1554,7 @@ installer_puts_omnia_on_a_disk() {
 	password=/run/omnia-selftest.password
 	printf 'installed-selftest\n' > "$password"
 	if ! out=$(omnia-install --disk "$INSTALL_TARGET" --user omnia --password-file "$password" \
-		--hostname omnia --yes \
+		--hostname omnia --yes --no-models \
 		--kernel-args "console=tty0 console=ttyS0,115200 omnia.selftest=poweroff" 2>&1); then
 		rm -f "$password"
 		printf '%s\n' "$out" | tail -10
@@ -1530,6 +1578,8 @@ installer_puts_omnia_on_a_disk() {
 	[ -e "$INSTALLED/var/lib/dpkg/info/omnia-installer.list" ] && wrong="$wrong installer-left"
 	ls "$INSTALLED"/lib/modules/*/updates/dkms/omnia_kmod.ko* >/dev/null 2>&1 || wrong="$wrong no-module"
 	grep -q 'installed-selftest' "$INSTALLED/etc/shadow" "$INSTALLED/etc/passwd" && wrong="$wrong password-in-clear"
+	[ -e "$INSTALLED/var/lib/omnia/firstboot/wanted" ] && wrong="$wrong models-asked-for"
+	[ -e "$INSTALLED/etc/issue.d/90-omnia-live.issue" ] && wrong="$wrong live-hint-left"
 	umount "$INSTALLED/boot/efi" "$INSTALLED"
 	[ -z "$wrong" ] || { echo "wrong on the installed disk:$wrong"; return 1; }
 	echo "installed to $disk: GRUB for BIOS and UEFI, root by UUID, bpf in the LSM list, user omnia in sudo, no live-boot left"

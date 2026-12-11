@@ -27,7 +27,7 @@ On Windows, `certutil -hashfile omnia-0.4.0-amd64.iso SHA256` prints the hash to
 compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
 `sha256sum -c`.
 
-The released ISO is the image that booted in CI and passed all 77 self-test checks, not a
+The released ISO is the image that booted in CI and passed all 80 self-test checks, not a
 rebuild of it. Newer releases are listed on the
 [releases page](https://github.com/Sabk0926/Omnia-os/releases).
 
@@ -113,6 +113,10 @@ Windows or another system.
 2. Choose the disk. The disk you booted from is never offered, and a disk smaller than
    8 GB is refused; 32 GB leaves room for the model.
 3. Choose your user name and password. You'll use them to log in and for `sudo`.
+   Then say whether to download Omnia's models on the first boot (the default is yes):
+   Laya, the decision engine (0.4 GB), and with 8 GB of memory or more Gemma, which writes
+   answers and plans (3.3 GB, or 5.2 GB with 16 GB). They download in the background once
+   the network is up; `omni start` shows how far it has got.
 4. Type the disk's name (for example `sda`) to confirm. Nothing is written before this.
 5. When it says it's done, remove the ISO or USB stick and press Enter. The machine
    restarts into the installed system.
@@ -130,10 +134,12 @@ everything you do, the model included, stays across reboots.
 The boot menu has two entries: **Omnia OS (live)** and **run the self-test**. Choose
 the first.
 
-The machine boots to a text login. Log in as **`omnia`**, which has no password. That
-user can use `sudo`.
+The machine boots to Omnia's login screen: its logo, its version, the machine's network
+address and where to start. On the live session, log in as **`omnia`**, which has no
+password; on an installed system, as the user you created. Both can use `sudo`.
 
 ```bash
+omni start                            # what Omnia is, what to try, and whether its models are here
 omni                                  # the inbox: what happened, what needs you
 omni doctor --offline                 # check the machine without the model
 
@@ -146,13 +152,15 @@ sudo omni ask "back up my photos every night" --planner=stub
 omni capabilities                     # what the machine has taught itself
 ```
 
-To get the local model, the machine needs network access to `huggingface.co` and 8 GB
-of memory:
+An installed system downloads its models on the first boot if you said yes to the
+installer's question. Otherwise, and on the live session, fetch them yourself. They need
+network access to `huggingface.co`, and Gemma needs 8 GB of memory:
 
 ```bash
 sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
 omni doctor --benchmark               # how fast the model is on this machine
 sudo omnia-modeld fetch decisions     # Laya (0.4 GB): routes what you type, fast
+sudo omnia-modeld setup               # or both, sized to this machine, as the first boot does
 omni eval router --decider decisions  # how it routes typed lines, against the set
 omni decide "the package never arrived" --choose billing,shipping,technical
 ```
@@ -197,7 +205,7 @@ model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of 
 and you are always served before it. Copy the example's directory to write your own
 (`man omni`, AGENTS AS APPLICATIONS).
 
-The second boot entry runs the same 76-check self-test that CI runs, and prints
+The second boot entry runs the same 79-check self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 

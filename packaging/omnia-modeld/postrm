@@ -10,6 +10,6 @@ fi
 # Only on purge. A plain remove keeps the models, so reinstalling does not
 # download gigabytes again.
 if [ "$1" = "purge" ]; then
-	deb-systemd-helper purge omnia-modeld.service omnia-decisions.service >/dev/null || true
+	deb-systemd-helper purge omnia-modeld.service omnia-decisions.service omnia-firstboot.service >/dev/null || true
 	rm -rf /var/lib/omnia/models
 fi
