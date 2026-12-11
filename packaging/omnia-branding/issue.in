@@ -1,0 +1,17 @@
+@ESC@[2m┌────────────────────────────────────────────────────────────┐@ESC@[0m
+@ESC@[2m│@ESC@[0m                                                            @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   @ESC@[1;36m ▄██▄   █▀▀█ █▀▄▀█ █▄ █ ▀█▀ █▀▀█@ESC@[0m                         @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   @ESC@[1;36m██  ██  █  █ █ ▀ █ █ ▀█  █  █▄▄█@ESC@[0m   @ESC@[1mOS @VERSION@@ESC@[0m          @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   @ESC@[1;36m ▀██▀   ▀▀▀▀ ▀   ▀ ▀  ▀ ▀▀▀ ▀  ▀@ESC@[0m                         @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m                                                            @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   @ESC@[1mThe intelligent OS.@ESC@[0m                                      @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   A conversational Linux distribution with an agentic      @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   lifecycle and a decision engine, built on Ubuntu.        @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   Nothing changes without your yes.                        @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m                                                            @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   Start: log in, then type   @ESC@[1;36momni start@ESC@[0m                    @ESC@[2m│@ESC@[0m
+@ESC@[2m│@ESC@[0m   @ESC@[2mMore:  omni help@ESC@[0m                                         @ESC@[2m│@ESC@[0m
+@ESC@[2m└────────────────────────────────────────────────────────────┘@ESC@[0m
+
+  Network address: \4
+

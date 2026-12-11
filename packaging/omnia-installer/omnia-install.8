@@ -13,6 +13,7 @@ omnia-install \- install Omnia OS from the live session to a disk
 .IR name ]
 .RB [ \-\-kernel\-args
 .IR args ]
+.RB [ \-\-models | \-\-no\-models ]
 .RB [ \-\-yes ]
 .RB [ \-\-reboot ]
 .SH DESCRIPTION
@@ -37,6 +38,18 @@ user it creates may use
 Unless given
 .BR \-\-yes ,
 it asks for the disk's name to be typed before erasing it.
+.PP
+It also asks whether to download Omnia's models on the installed system's
+first boot: Laya, the decision engine (0.4 GB), and on a machine with 8 GB of
+memory or more, Gemma, the language model (3.3 GB, or 5.2 GB with 16 GB). On
+a yes,
+.B omnia\-firstboot.service
+downloads them in the background once the network is up, and
+.B omni start
+shows how far it has got. Models are fetched only when someone asks for them,
+and this is where they ask; on a no,
+.B sudo omnia\-modeld setup
+does the same later.
 .PP
 The
 .B Install Omnia OS
@@ -67,8 +80,16 @@ Extra kernel arguments for the installed system;
 .B quiet
 by default.
 .TP
+.B \-\-models
+Download the models on the first boot, without asking.
+.TP
+.B \-\-no\-models
+Do not download them, and do not ask.
+.TP
 .B \-\-yes
-Do not ask before erasing the disk.
+Do not ask before erasing the disk. Without
+.BR \-\-no\-models ,
+the models are downloaded on the first boot.
 .TP
 .B \-\-reboot
 When done, wait for the installation medium to be removed and restart.
@@ -76,4 +97,5 @@ When done, wait for the installation medium to be removed and restart.
 0 when installed; 1 when anything failed or was not confirmed. Nothing on the
 disk is touched before the confirmation.
 .SH SEE ALSO
-.BR omni (1)
+.BR omni (1),
+.BR omnia\-modeld (8)

@@ -2,7 +2,8 @@
 # omnia-install: put this Omnia OS image on a disk, so it boots from there.
 #
 #   sudo omnia-install [--disk DISK] [--user NAME] [--password-file FILE]
-#                      [--hostname NAME] [--kernel-args ARGS] [--yes] [--reboot]
+#                      [--hostname NAME] [--kernel-args ARGS] [--models | --no-models]
+#                      [--yes] [--reboot]
 #
 # Run from the live session. What it installs is the image exactly as it was
 # built (the ISO's filesystem.squashfs), not whatever this live session has
@@ -20,6 +21,11 @@
 # The password is read from the terminal without echo, or from the first line
 # of --password-file; it is never taken on the command line, where every user
 # on the machine could read it.
+#
+# It asks whether to download Omnia's models on the installed system's first
+# boot (omnia-firstboot.service): Laya always, and Gemma on a machine with the
+# memory for it. Models are fetched only when someone asks, and this is where
+# they ask. --yes alone means yes; --no-models says no.
 set -eu
 
 LSM_DEFAULT=landlock,lockdown,yama,integrity,apparmor,bpf
@@ -29,11 +35,11 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'omnia-install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-	sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
-DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT=
+DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT= MODELS=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--disk) DISK=${2:?--disk needs a disk}; shift ;;
@@ -41,6 +47,8 @@ while [ $# -gt 0 ]; do
 	--password-file) PASSWORD_FILE=${2:?--password-file needs a file}; shift ;;
 	--hostname) HOST=${2:?--hostname needs a name}; shift ;;
 	--kernel-args) KERNEL_ARGS=$2; shift ;;
+	--models) MODELS=yes ;;
+	--no-models) MODELS=no ;;
 	--yes) YES=1 ;;
 	--reboot) REBOOT=1 ;;
 	-h | --help) usage 0 ;;
@@ -125,6 +133,19 @@ fi
 [ -n "$PASSWORD" ] || die "the password is empty; nothing was changed"
 case $PASSWORD in *:*) die "the password may not contain ':'" ;; esac
 
+if [ -z "$MODELS" ] && [ -n "$YES" ]; then
+	MODELS=yes
+elif [ -z "$MODELS" ]; then
+	say ""
+	say "Omnia can download its models on the first boot, in the background:"
+	say "Laya, its decision engine (0.4 GB), and on a machine with 8 GB of memory"
+	say "or more, Gemma, which writes answers and plans (3.3 GB; 5.2 GB with 16 GB)."
+	say "It needs a network. Without them, sudo omnia-modeld setup does it later."
+	printf 'Download the models on the first boot? [Y/n] '
+	read -r answer
+	case $answer in [nN]*) MODELS=no ;; *) MODELS=yes ;; esac
+fi
+
 if [ -z "$YES" ]; then
 	say ""
 	say "Everything on $(describe "$DISK") will be erased."
@@ -183,6 +204,13 @@ FSTAB
 echo "$HOST" > "$T/etc/hostname"
 printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n' "$HOST" > "$T/etc/hosts"
 rm -f "$T/etc/casper.conf"
+# The live session's login hint ("log in as omnia, no password").
+rm -f "$T/etc/issue.d/90-omnia-live.issue"
+# What omnia-firstboot.service needs to see before it downloads anything.
+if [ "$MODELS" = yes ]; then
+	mkdir -p "$T/var/lib/omnia/firstboot"
+	echo models > "$T/var/lib/omnia/firstboot/wanted"
+fi
 
 for m in dev dev/pts proc sys; do mount --bind "/$m" "$T/$m"; done
 mount -t tmpfs tmpfs "$T/run"
@@ -234,6 +262,10 @@ sync
 
 say ""
 say "Omnia OS is installed on $DISK. Log in as $USER_NAME after restarting."
+if [ "$MODELS" = yes ]; then
+	say "On its first boot with a network it downloads the models in the background;"
+	say "omni start shows how far it has got."
+fi
 if [ -n "$REBOOT" ]; then
 	printf 'Remove the installation medium, then press Enter to restart. '
 	read -r _

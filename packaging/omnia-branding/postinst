@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# Ubuntu's welcome message is three scripts in /etc/update-motd.d, owned by
+# base-files. Turn them off the way Ubuntu documents, by taking away their
+# execute bit, and remember which, so postrm turns them back on. The trigger
+# on /etc/update-motd.d brings this back here whenever a package installs
+# something there, so an Ubuntu update cannot quietly turn them on again.
+# 50-motd-news would otherwise fetch news from Canonical at every login.
+STATE=/var/lib/omnia-branding
+if [ "$1" = "configure" ] || [ "$1" = "triggered" ]; then
+	mkdir -p "$STATE"
+	for script in 00-header 10-help-text 50-motd-news; do
+		file=/etc/update-motd.d/$script
+		if [ -f "$file" ] && [ -x "$file" ]; then
+			chmod a-x "$file"
+			grep -qx "$script" "$STATE/disabled" 2>/dev/null ||
+				echo "$script" >> "$STATE/disabled"
+		fi
+	done
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi

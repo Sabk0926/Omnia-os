@@ -11,6 +11,9 @@ if [ "$1" = "configure" ]; then
 	# Enabled, and skipped by their ExecConditions until a model is fetched.
 	deb-systemd-helper enable omnia-modeld.service >/dev/null
 	deb-systemd-helper enable omnia-decisions.service >/dev/null
+	# Enabled everywhere, and does nothing unless someone asked for the
+	# models (its ConditionPathExists).
+	deb-systemd-helper enable omnia-firstboot.service >/dev/null
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload || true
 		# An upgrade restarts a server that was running; a fresh install

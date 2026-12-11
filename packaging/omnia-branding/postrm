@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+# Turn Ubuntu's welcome scripts back on, the ones postinst turned off.
+STATE=/var/lib/omnia-branding
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -f "$STATE/disabled" ]; then
+		while read -r script; do
+			[ -f "/etc/update-motd.d/$script" ] && chmod a+x "/etc/update-motd.d/$script"
+		done < "$STATE/disabled"
+	fi
+	rm -rf "$STATE"
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi

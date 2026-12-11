@@ -102,6 +102,11 @@ pub enum Command {
     },
     /// Explain the command that just failed.
     Why(Why),
+    /// What Omnia is, what to try, and whether its models are here.
+    /// `brief`: the small panel shown after login.
+    Start {
+        brief: bool,
+    },
     /// Ask the decision model which of the given options fits a text.
     Decide(Decide),
     /// Ask the machine a question. Empty: a conversation at the terminal.
@@ -204,12 +209,13 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 24] = [
+const SUBCOMMANDS: [&str; 25] = [
     "agent",
     "events",
     "ask",
     "why",
     "chat",
+    "start",
     "decide",
     "intent",
     "act",
@@ -253,6 +259,7 @@ where
     let mut question: Option<String> = None;
     let mut min_confidence: Option<u16> = None;
     let mut each_line = false;
+    let mut brief = false;
     let mut install = Install::Auto;
     let mut positional: Vec<String> = Vec::new();
     let mut only_positional = false;
@@ -332,6 +339,7 @@ where
                 min_confidence = Some(parse_confidence(&value)?);
             }
             "--each-line" => each_line = true,
+            "--brief" => brief = true,
             "--decider" => {
                 let value = args
                     .next()
@@ -388,6 +396,11 @@ where
         _ if check || restore.is_some() => {
             return Err("--check and --restore only apply to omni update".into());
         }
+        _ => {}
+    }
+    match &mut command {
+        Command::Start { brief: b } => *b = brief,
+        _ if brief => return Err("--brief only applies to omni start".into()),
         _ => {}
     }
     if let Command::Decide(decide) = &mut command {
@@ -556,6 +569,7 @@ fn command_from(
             Some(id) => Ok(Command::Undo { id: id.clone() }),
             None => Err("undo which change? omni changes lists them".into()),
         },
+        "start" => Ok(Command::Start { brief: false }),
         "decide" => Ok(Command::Decide(Decide {
             text: rest.to_vec(),
             ..Decide::default()
@@ -698,6 +712,8 @@ pub const HELP: &str = "\
 omni — ask the machine for what you want.
 
 USAGE
+  omni start                    what Omnia is, what to try first, and whether
+                                its models are downloaded and running
   omni                          what happened, and what needs you
   omni ask \"<what you want>\"    build it if this machine cannot do it yet
   omni <what you want>          the same, without the word 'ask'
