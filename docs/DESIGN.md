@@ -273,6 +273,17 @@ the design. Most system context is static: OS release, hardware, installed packa
 baselines. Cache that prefix, prefill only what changed, and a 3k-token prefill becomes a
 few hundred. Must be in the model layer from the start.
 
+Where there is a GPU, Omnia uses it through llama.cpp's **Vulkan backend**, one backend for
+AMD and Intel (Mesa's drivers) and NVIDIA (NVIDIA's driver). It is built with the same
+pinned release and packaged apart, as `omnia-llama-vulkan`, so a machine without a GPU never
+carries it; the backend ignores CPU-type Vulkan devices such as Mesa's lavapipe unless told
+otherwise, so installing it where there is no GPU changes nothing. CI proves it on lavapipe:
+the packaged backend loads, finds the device, and computes a completion with every layer on
+it. Still to come: `omnia-modeld` choosing what to offload and loosening its sandbox for the
+GPU's device files alone, measuring Vulkan against CUDA on NVIDIA hardware, a larger pinned
+model for machines that can hold one, and first-boot setup installing all of it where it
+finds a GPU.
+
 ## How users interact
 
 The thesis says you never need to know a command, but `omni ask` is a command. The honest

@@ -7,6 +7,7 @@
 #
 #   omnia-cli          /usr/bin/omni
 #   omnia-llama        llama.cpp's llama-server, built from a pinned release
+#   omnia-llama-vulkan its Vulkan backend, for GPUs (not in the image)
 #   omnia-modeld       the model server that runs it, and its systemd unit
 #   omnia-daemon       omniad, which watches the kernel and the machine
 #   omnia-kmod-dkms    the kernel module as DKMS source, rebuilt per kernel
@@ -64,6 +65,9 @@ command -v clang >/dev/null || die "no clang; apt install clang"
 [ -r /usr/include/bpf/bpf_helpers.h ] || die "no BPF helper headers; apt install libbpf-dev"
 command -v cargo >/dev/null || die "no cargo"
 command -v cmake >/dev/null || die "no cmake; apt install cmake"
+# llama.cpp's Vulkan backend compiles its shaders with glslc.
+command -v glslc >/dev/null || die "no glslc; apt install glslc libvulkan-dev"
+[ -r /usr/include/vulkan/vulkan.h ] || die "no Vulkan headers; apt install libvulkan-dev"
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.deb
@@ -232,6 +236,11 @@ Description: ask the machine for a capability it does not have yet
 # 2012 laptop and uses AVX-512 where it exists. Anything that would fetch from
 # the network (TLS for model downloads, a prebuilt web UI) or start other
 # programs (router mode) is left out.
+#
+# The Vulkan backend is built too, as one more library the server loads from
+# its directory when it is there, and packaged apart (omnia-llama-vulkan): a
+# machine without a GPU never carries it. It covers AMD and Intel through
+# Mesa, and NVIDIA through NVIDIA's driver.
 
 LLAMA_TAG=b12868
 LLAMA_COMMIT=3e23348afe000eb584a1536f2ee07edb01b01a26
@@ -263,6 +272,7 @@ cmake -S "$LLAMA_DIR/src" -B "$LLAMA_DIR/build" -G Ninja \
 	-DGGML_NATIVE=OFF \
 	-DGGML_BACKEND_DL=ON \
 	-DGGML_CPU_ALL_VARIANTS=ON \
+	-DGGML_VULKAN=ON \
 	-DLLAMA_OPENSSL=OFF \
 	-DLLAMA_USE_PREBUILT_UI=OFF \
 	-DLLAMA_BUILD_UI=OFF \
@@ -279,7 +289,7 @@ cmake -S "$LLAMA_DIR/src" -B "$LLAMA_DIR/build" -G Ninja \
 	-DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" \
 	-DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
 	-DCMAKE_MODULE_LINKER_FLAGS="$LDFLAGS" >&2
-cmake --build "$LLAMA_DIR/build" --target llama-server -j "$(nproc)" >&2
+cmake --build "$LLAMA_DIR/build" --target llama-server ggml-vulkan -j "$(nproc)" >&2
 )
 
 root=$WORK/omnia-llama
@@ -288,7 +298,10 @@ install -d "$lib"
 install -m 0755 "$LLAMA_DIR/build/bin/llama-server" "$lib/llama-server"
 # The libraries with their version symlinks. The server finds them through
 # its RUNPATH ($ORIGIN), and loads the CPU backends from its own directory.
-cp -P "$LLAMA_DIR"/build/bin/lib*.so* "$lib/"
+# Not the Vulkan backend: that is omnia-llama-vulkan's.
+for so in "$LLAMA_DIR"/build/bin/lib*.so*; do
+	[ "$(basename "$so")" = libggml-vulkan.so ] || cp -P "$so" "$lib/"
+done
 find "$lib" -type f -name '*.so*' -exec chmod 0644 {} +
 strip --strip-unneeded --remove-section=.comment \
 	"$lib/llama-server" "$lib"/*.so.* "$lib"/libggml-cpu-*.so \
@@ -326,6 +339,45 @@ Description: llama.cpp inference server, as Omnia runs it
  once; it loads the fastest backend the machine supports. Private to Omnia:
  installed under /usr/lib/omnia/llama and run by omnia-modeld, on loopback.
  Built without TLS, model downloading or the web UI."
+
+# --- omnia-llama-vulkan ----------------------------------------------------
+#
+# llama.cpp's Vulkan backend, for machines with a GPU. llama-server loads it
+# from its own directory when it is installed, and ignores CPU-type Vulkan
+# devices (Mesa's lavapipe) unless told otherwise, so installing it on a
+# machine without a GPU changes nothing. Not in the image: first-boot setup
+# installs it where it finds a GPU. Mesa's drivers are recommended, not
+# required, because an NVIDIA machine uses NVIDIA's.
+
+root=$WORK/omnia-llama-vulkan
+vlib=$root/usr/lib/omnia/llama
+install -d "$vlib"
+install -m 0644 "$LLAMA_DIR/build/bin/libggml-vulkan.so" "$vlib/libggml-vulkan.so"
+strip --strip-unneeded --remove-section=.comment "$vlib/libggml-vulkan.so"
+mkdir -p "$root/usr/share/doc/omnia-llama-vulkan"
+cp "$WORK/omnia-llama/usr/share/doc/omnia-llama/copyright" \
+	"$root/usr/share/doc/omnia-llama-vulkan/copyright"
+changelog omnia-llama-vulkan "$root/usr/share/doc/omnia-llama-vulkan/changelog.gz"
+# It links against libggml-base from omnia-llama, which it depends on exactly,
+# so that library is found there and needs no shlibs entry of its own.
+depends=$(shlib_depends "$root" "-l$WORK/omnia-llama/usr/lib/omnia/llama" --ignore-missing-info \
+	"$vlib/libggml-vulkan.so")
+[ -n "$depends" ] || die "dpkg-shlibdeps found no dependencies for the Vulkan backend"
+finish omnia-llama-vulkan "$root" "Package: omnia-llama-vulkan
+Version: $VERSION
+Architecture: $ARCH
+Maintainer: $MAINTAINER
+Depends: omnia-llama (= $VERSION), $depends
+Recommends: mesa-vulkan-drivers
+Section: misc
+Priority: optional
+Homepage: https://github.com/ggml-org/llama.cpp
+Description: llama.cpp's Vulkan backend, so Omnia's model can run on a GPU
+ The Vulkan backend from llama.cpp $LLAMA_TAG, loaded by omnia-llama's
+ llama-server when it is installed. It runs the model on AMD and Intel GPUs
+ through Mesa's drivers and on NVIDIA GPUs through NVIDIA's. On a machine
+ without a GPU it does nothing. First-boot setup installs it where it finds a
+ GPU."
 
 # --- omnia-modeld ----------------------------------------------------------
 
