@@ -29,7 +29,7 @@ not a rebuild of it.
 ```bash
 apt-get install -y \
     clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian cmake ninja-build \
-    glslc libvulkan-dev mesa-vulkan-drivers vulkan-tools \
+    glslc libvulkan-dev spirv-headers mesa-vulkan-drivers vulkan-tools \
     mmdebstrap squashfs-tools xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 ovmf
 ```

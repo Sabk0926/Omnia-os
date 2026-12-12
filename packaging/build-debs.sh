@@ -65,9 +65,11 @@ command -v clang >/dev/null || die "no clang; apt install clang"
 [ -r /usr/include/bpf/bpf_helpers.h ] || die "no BPF helper headers; apt install libbpf-dev"
 command -v cargo >/dev/null || die "no cargo"
 command -v cmake >/dev/null || die "no cmake; apt install cmake"
-# llama.cpp's Vulkan backend compiles its shaders with glslc.
-command -v glslc >/dev/null || die "no glslc; apt install glslc libvulkan-dev"
+# llama.cpp's Vulkan backend compiles its shaders with glslc and needs
+# the SPIR-V headers' cmake package to configure.
+command -v glslc >/dev/null || die "no glslc; apt install glslc libvulkan-dev spirv-headers"
 [ -r /usr/include/vulkan/vulkan.h ] || die "no Vulkan headers; apt install libvulkan-dev"
+[ -r /usr/share/cmake/SPIRV-Headers/SPIRV-HeadersConfig.cmake ] || die "no SPIR-V headers; apt install spirv-headers"
 
 mkdir -p "$OUT"
 rm -f "$OUT"/*.deb
