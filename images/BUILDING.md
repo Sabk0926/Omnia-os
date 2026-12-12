@@ -29,6 +29,7 @@ not a rebuild of it.
 ```bash
 apt-get install -y \
     clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian cmake ninja-build \
+    glslc libvulkan-dev mesa-vulkan-drivers vulkan-tools \
     mmdebstrap squashfs-tools xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin \
     qemu-system-x86 ovmf
 ```
@@ -36,7 +37,9 @@ apt-get install -y \
 Plus a Rust toolchain for `omni`, and network access to `archive.ubuntu.com`,
 `github.com` (the pinned llama.cpp release) and `huggingface.co` (the self-test's
 1.2 MB model). Set `LLAMA_CACHE=<dir>` to keep llama.cpp's build between runs; it
-takes about five minutes on four cores.
+takes about twelve minutes on four cores, most of it compiling the Vulkan backend's
+shaders. `tests/vulkan/run.sh` then proves that backend without a GPU, on Mesa's lavapipe
+(`mesa-vulkan-drivers`, `vulkan-tools`).
 No special hardware: it all runs in a container, and the boot test uses QEMU's
 software emulation when there's no KVM.
 
@@ -48,6 +51,7 @@ software emulation when there's no KVM.
 |---|---|
 | `omnia-cli` | `/usr/bin/omni` and its man page |
 | `omnia-llama` | llama.cpp's `llama-server` from release b12868 (commit checked), built for every x86-64 CPU level, in `/usr/lib/omnia/llama/`. No TLS, model downloading or web UI |
+| `omnia-llama-vulkan` | the same release's Vulkan backend, which `llama-server` loads from its directory when installed: AMD and Intel GPUs through Mesa, NVIDIA through NVIDIA's driver. Not in the image; first-boot setup installs it where it finds a GPU |
 | `omnia-modeld` | `/usr/sbin/omnia-modeld` and `omnia-modeld.service`, which runs that server on loopback, sandboxed, as a dynamic user |
 | `omnia-daemon` | `/usr/sbin/omniad` and `omniad.service`, which runs in `omnia.slice`, reads the module's event ring, watches failed units, disk, memory pressure and heat, and claims the executor role only while the guard is active |
 | `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
