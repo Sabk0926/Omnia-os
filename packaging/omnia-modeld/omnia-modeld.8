@@ -21,6 +21,11 @@ omnia-modeld \- the shared model server
 .RB [ \-\-quiet ]
 .br
 .B omnia-modeld setup
+.br
+.B omnia-modeld gpu
+.RB [ status " | " on
+.RI [ file ...]
+.RB " | " off ]
 .SH DESCRIPTION
 .B omnia-modeld
 runs one language model for every program on the machine:
@@ -161,6 +166,30 @@ boot when
 was told yes, which leaves
 .IR /var/lib/omnia/firstboot/wanted ;
 never on the live session. Needs root.
+.TP
+.BR gpu " [" status ]
+The GPU: whether llama.cpp's Vulkan backend
+.RB ( omnia\-llama\-vulkan )
+is installed and which GPUs it finds, the GPU device files here, which of them
+the server was given, and where the running server put the model, in its own
+words: on which GPU and how many layers, or on the CPU and why.
+.TP
+.BR "gpu on" " [\fIfile\fR ...]"
+Give the server this machine's GPU: its DRM render nodes
+.RI ( /dev/dri/renderD* )
+and NVIDIA's device files, or only the files named, which must be among them.
+The server's sandbox hides every device; this writes
+.IR /etc/systemd/system/omnia\-modeld.service.d/50\-omnia\-gpu.conf ,
+which binds those files into its private
+.IR /dev ,
+lets its device cgroup open them and nothing else, and gives its user the
+group that may open them. Then it restarts the server. If the server does not
+come back up, the drop-in is put back as it was and the server started again.
+Needs the backend, and root.
+.TP
+.B gpu off
+Remove that drop-in and restart the server, which then runs on the CPU. Needs
+root.
 .SH TIERS
 .TP
 .B orchestrator
@@ -204,6 +233,28 @@ The context window in tokens, and CPU threads (0 lets llama.cpp choose).
 Memory left for everything else. The server refuses to start when the model
 and this together are more than the machine has.
 .TP
+.B [modeld] gpu
+.B auto
+(the default) runs the model on the GPU when the backend is installed and the
+server has been given the GPU with
+.BR "gpu on" ;
+.B off
+keeps it on the CPU whatever is installed or given. On the CPU, llama-server is
+started with
+.BR "\-\-device none" .
+.TP
+.B [modeld] gpu_layers
+How many of the model's layers go on the GPU:
+.B auto
+(as many as its memory holds, which llama.cpp works out),
+.BR all ,
+or a number.
+.TP
+.B [modeld] gpu_headroom_mb
+GPU memory, in MiB, that
+.B auto
+leaves free for everything else. Default 1024.
+.TP
 .B [decisions] socket
 Where the decision model answers. An absolute path ending in
 .BR .sock .
@@ -244,6 +295,14 @@ stamp beside each recording what was checked.
 .I /usr/lib/omnia/llama/llama-server
 The server, built from a pinned llama.cpp release.
 .TP
+.I /usr/lib/omnia/llama/libggml-vulkan.so
+Its Vulkan backend, from
+.BR omnia\-llama\-vulkan .
+.TP
+.I /etc/systemd/system/omnia-modeld.service.d/50-omnia-gpu.conf
+The GPU device files the server was given, by
+.BR "gpu on" .
+.TP
 .I /run/omnia-modeld/model.sock
 The door where callers are known by their user.
 .TP
@@ -269,6 +328,16 @@ endpoint, which would show the last prompt, is turned off, because a prompt
 from
 .B omni why
 holds someone's command and its error output.
+.PP
+The server runs as a dynamic user with no capabilities and sees no devices.
+.B gpu on
+is the one exception, and it is narrow: the GPU's render nodes and NVIDIA's
+device files, each named, never the display nodes
+.RI ( /dev/dri/card* )
+nor anything else. A server given a GPU that cannot load the model on it is
+started again on the CPU, and says so. When it runs on a GPU, llama-server
+logs at level 4, where it says which device it used; that level logs the
+model's metadata, not what it is asked.
 .SH SEE ALSO
 .BR omni (1),
 .BR omnia\-guard\-populate (8),

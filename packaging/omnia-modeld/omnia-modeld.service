@@ -37,6 +37,8 @@ IPAddressAllow=localhost
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 # It reads a model file, and writes only its sockets and the day's usage.
+# It sees no devices. `omnia-modeld gpu on` adds a drop-in giving it the GPU's
+# device files and no others (50-omnia-gpu.conf); see omnia-modeld(8).
 DynamicUser=yes
 ProtectSystem=strict
 ProtectHome=yes

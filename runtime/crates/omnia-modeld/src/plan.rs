@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use omnia_core::config::Settings;
 use omnia_model::{PinnedModel, Tier};
 
+use crate::gpu::{self, Compute};
+
 /// The server, its model and how it is started.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -27,6 +29,8 @@ pub struct Plan {
     pub upstream: PathBuf,
     pub context: u32,
     pub threads: u32,
+    /// The GPU or the CPU, and why.
+    pub compute: Compute,
 }
 
 /// Why there is nothing to serve.
@@ -83,6 +87,8 @@ pub struct Machine {
     pub models_dir: PathBuf,
     /// Total memory in bytes, when it could be read.
     pub memory: Option<u64>,
+    /// Its GPU device files, and the drop-in that gives them to the server.
+    pub gpu: gpu::View,
 }
 
 impl Machine {
@@ -90,6 +96,7 @@ impl Machine {
         Machine {
             models_dir: omnia_core::paths::models_dir(),
             memory: total_memory(),
+            gpu: gpu::View::this_one(),
         }
     }
 }
@@ -150,6 +157,7 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
             server.display()
         )));
     }
+    let gpu_settings = gpu::Settings::from_config(modeld).map_err(Refusal::Misconfigured)?;
     if modeld.context < 512 {
         return Err(Refusal::Misconfigured(format!(
             "[modeld] context is {}; a request alone needs a few thousand tokens",
@@ -199,6 +207,7 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         }
     }
 
+    let compute = gpu::decide(&gpu_settings, &server, &machine.gpu);
     Ok(Plan {
         tier,
         server,
@@ -210,6 +219,7 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         upstream,
         context: modeld.context,
         threads: modeld.threads,
+        compute,
     })
 }
 
@@ -260,7 +270,18 @@ impl Plan {
             argv.push("--threads".into());
             argv.push(self.threads.to_string());
         }
+        // The GPU, or `--device none`: see gpu.rs.
+        argv.extend(self.compute.argv());
         argv
+    }
+
+    /// The same plan on the CPU, for a server that could not load the model
+    /// on the GPU it was given.
+    pub fn on_the_cpu(&self, why: String) -> Plan {
+        Plan {
+            compute: Compute::Cpu { why },
+            ..self.clone()
+        }
     }
 
     /// The command line as one line a person can read.
@@ -343,6 +364,10 @@ mod tests {
             Machine {
                 models_dir: self.0.join("models"),
                 memory: Some(memory),
+                gpu: gpu::View {
+                    dev: self.0.join("dev"),
+                    drop_in: self.0.join("50-omnia-gpu.conf"),
+                },
             }
         }
     }
@@ -409,6 +434,48 @@ mod tests {
             !argv.contains(&"--threads".to_string()),
             "0 leaves it to llama.cpp"
         );
+        assert!(
+            argv.windows(2).any(|w| w == ["--device", "none"]),
+            "no backend, no grant: the CPU, said out loud"
+        );
+    }
+
+    #[test]
+    fn a_gpu_given_to_the_server_is_used_and_can_be_turned_off() {
+        let scratch = Scratch::new("gpu");
+        let server = scratch.server();
+        std::fs::write(server.with_file_name("libggml-vulkan.so"), b"").unwrap();
+        std::fs::create_dir_all(scratch.0.join("dev/dri")).unwrap();
+        std::fs::write(scratch.0.join("dev/dri/renderD128"), b"").unwrap();
+        let node = PathBuf::from("/dev/dri/renderD128");
+        std::fs::write(
+            scratch.0.join("50-omnia-gpu.conf"),
+            gpu::drop_in(&[node], &["render".to_string()]),
+        )
+        .unwrap();
+        let mut settings = settings(&server);
+        let model = scratch.0.join("stories.gguf");
+        std::fs::write(&model, b"gguf").unwrap();
+        settings.modeld.model_file = model.display().to_string();
+
+        let plan = resolve(&settings, &scratch.machine(PLENTY)).unwrap();
+        assert!(plan.compute.is_gpu(), "{:?}", plan.compute);
+        let argv = plan.argv();
+        assert!(!argv.contains(&"none".to_string()));
+        assert!(argv.windows(2).any(|w| w == ["--fit-target", "1024"]));
+
+        let cpu = plan.on_the_cpu("it failed".into());
+        assert!(cpu.argv().windows(2).any(|w| w == ["--device", "none"]));
+        assert_eq!(cpu.model, plan.model);
+
+        settings.modeld.gpu = "off".into();
+        let plan = resolve(&settings, &scratch.machine(PLENTY)).unwrap();
+        assert!(!plan.compute.is_gpu());
+        settings.modeld.gpu = "yes".into();
+        assert!(matches!(
+            resolve(&settings, &scratch.machine(PLENTY)),
+            Err(Refusal::Misconfigured(_))
+        ));
     }
 
     #[test]

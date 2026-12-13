@@ -137,6 +137,11 @@ impl DecisionPlan {
             "--no-slots".into(),
             "--alias".into(),
             "decisions".into(),
+            // On the CPU always: a 0.4 GB classifier that reads one batch
+            // gains little from a GPU, and the GPU is given to the language
+            // model alone (gpu.rs).
+            "--device".into(),
+            "none".into(),
         ];
         if self.threads > 0 {
             argv.push("--threads".into());
@@ -181,6 +186,10 @@ mod tests {
             Machine {
                 models_dir: self.0.join("models"),
                 memory: Some(memory),
+                gpu: crate::gpu::View {
+                    dev: self.0.join("dev"),
+                    drop_in: self.0.join("50-omnia-gpu.conf"),
+                },
             }
         }
     }
@@ -222,6 +231,7 @@ mod tests {
         assert_eq!(after("--batch-size"), after("--ctx-size"));
         assert_eq!(after("--alias"), "decisions");
         assert!(argv.contains(&"--no-slots".to_string()));
+        assert_eq!(after("--device"), "none");
     }
 
     #[test]

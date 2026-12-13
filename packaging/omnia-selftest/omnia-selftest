@@ -1524,6 +1524,103 @@ decisions_stop_cleanly() {
 	echo "stopped; its socket went with it"
 }
 
+# --- the GPU ---------------------------------------------------------------
+#
+# QEMU's machine has no GPU, so vgem, the kernel's virtual GPU, stands in for
+# one: a render node with nothing behind it that Vulkan could use. That is
+# enough to prove the exception to the model server's sandbox: given that node
+# by `omnia-modeld gpu on`, the server sees it and nothing else, can open it
+# as itself, says plainly that it found no Vulkan GPU there and serves on the
+# CPU, and has it taken back by `gpu off`. The Vulkan backend comes from the
+# test disk's gpu repository, as it would from Omnia's.
+
+GPU_DROPIN=/etc/systemd/system/omnia-modeld.service.d/50-omnia-gpu.conf
+GPU_BACKEND=/usr/lib/omnia/llama/libggml-vulkan.so
+GPU_NODE_FILE=/run/omnia-selftest.gpu-node
+gpu_node() { cat "$GPU_NODE_FILE" 2>/dev/null; }
+modeld_status() { systemctl show -p StatusText --value omnia-modeld.service; }
+
+gpu_waits_for_its_backend() {
+	[ ! -e "$GPU_BACKEND" ] || { echo "the Vulkan backend is in the image"; return 1; }
+	omnia-modeld check | grep -q 'runs on .*the CPU: .*apt install omnia-llama-vulkan' ||
+		{ omnia-modeld check; return 1; }
+	rc=0
+	out=$(omnia-modeld gpu on 2>&1) || rc=$?
+	[ "$rc" = 1 ] && printf '%s' "$out" | grep -q 'apt install omnia-llama-vulkan' ||
+		{ echo "gpu on exited $rc: $out"; return 1; }
+	[ ! -e "$GPU_DROPIN" ] || { echo "it wrote the drop-in anyway"; return 1; }
+	echo "no backend: the CPU, and gpu on refuses, saying how to get it"
+}
+
+gpu_backend_installs_from_a_repository() {
+	[ -f "$UPDATES/gpu/InRelease" ] || { echo "the test disk has no gpu repository"; return 1; }
+	use_repository gpu
+	out=$( (apt-get update && DEBIAN_FRONTEND=noninteractive \
+		apt-get install -y --no-install-recommends omnia-llama-vulkan) 2>&1) ||
+		{ printf '%s\n' "$out" | tail -8; return 1; }
+	[ -f "$GPU_BACKEND" ] || { echo "no $GPU_BACKEND"; return 1; }
+	echo "omnia-llama-vulkan $(dpkg-query -W -f '${Version}' omnia-llama-vulkan)," \
+		"with libvulkan1 $(dpkg-query -W -f '${Version}' libvulkan1)"
+}
+
+gpu_is_given_its_device_file_and_no_other() {
+	modprobe vgem || { echo "no vgem module"; return 1; }
+	node=
+	for _ in $(seq 20); do
+		node=$(ls /dev/dri/renderD* 2>/dev/null | head -1)
+		[ -n "$node" ] && break
+		sleep 0.5
+	done
+	[ -c "$node" ] || { ls -la /dev/dri; return 1; }
+	echo "$node" > "$GPU_NODE_FILE"
+	systemctl start omnia-modeld.service ||
+		{ journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
+	out=$(omnia-modeld gpu on 2>&1) ||
+		{ printf '%s\n' "$out"; journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
+	given=$(grep '^BindPaths=' "$GPU_DROPIN")
+	[ "$given" = "BindPaths=$node" ] || { cat "$GPU_DROPIN"; return 1; }
+	pid=$(running_pid omnia-modeld.service)
+	seen=$(nsenter -t "$pid" -m -- find /dev/dri ! -type d 2>&1)
+	[ "$seen" = "$node" ] || { echo "its /dev/dri holds: $seen"; return 1; }
+	disks=$(nsenter -t "$pid" -m -- find /dev -type b 2>&1)
+	[ -z "$disks" ] || { echo "it sees disks: $disks"; return 1; }
+	# Open it as the service would: in its cgroup, whose device policy is
+	# the one that counts, in its /dev, as its user, with the node's group.
+	uid=$(uid_of "$pid")
+	gid=$(stat -c %g "$node")
+	cgroup=/sys/fs/cgroup$(systemctl show -p ControlGroup --value omnia-modeld.service)
+	opened=$(sh -c 'echo $$ > "$1/cgroup.procs" &&
+		exec nsenter -t "$2" -m -S "$3" -G "$4" -- sh -c ": <> \"\$0\" && echo opened" "$5"' \
+		_ "$cgroup" "$pid" "$uid" "$gid" "$node" 2>&1)
+	[ "$opened" = opened ] || { echo "as uid $uid it could not open $node: $opened"; return 1; }
+	status=$(modeld_status)
+	printf '%s' "$status" | grep -q "found no Vulkan GPU" || { echo "$status"; return 1; }
+	curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' || return 1
+	omnia-modeld gpu status | grep -q "given .*$node" || { omnia-modeld gpu status; return 1; }
+	echo "$node alone in its /dev/dri, opened as uid $uid in its cgroup; it says: on the CPU, no Vulkan GPU"
+}
+
+gpu_off_takes_it_back() {
+	node=$(gpu_node)
+	omnia-modeld gpu off || return 1
+	[ ! -e "$GPU_DROPIN" ] || { echo "the drop-in is still there"; return 1; }
+	systemctl is-active --quiet omnia-modeld.service ||
+		{ journalctl -u omnia-modeld.service --no-pager -n 20; return 1; }
+	pid=$(running_pid omnia-modeld.service)
+	seen=$(nsenter -t "$pid" -m -- find /dev -path '/dev/dri*' 2>&1)
+	[ -z "$seen" ] || { echo "it still sees: $seen"; return 1; }
+	modeld_status | grep -q "has not been given the GPU" || { modeld_status; return 1; }
+	echo "${node:-the node} taken back; it serves on the CPU and says why"
+}
+
+gpu_tidy() {
+	systemctl stop omnia-modeld.service
+	rm -f "$MODEL_DROPIN" "$GPU_NODE_FILE" "$GPU_DROPIN"
+	systemctl daemon-reload
+	DEBIAN_FRONTEND=noninteractive apt-get purge -y omnia-llama-vulkan >/dev/null 2>&1
+	modprobe -r vgem 2>/dev/null
+}
+
 # A disk that did not mount leaves no test key, and the first check says so.
 set_up_updates || true
 check update_takes_a_signed_release update_takes_a_signed_release
@@ -1536,6 +1633,12 @@ check decisions_run_unprivileged_on_a_socket decisions_run_unprivileged_on_a_soc
 check decide_answers_from_the_command_line decide_answers_from_the_command_line
 check router_eval_runs_with_the_decision_model router_eval_runs_with_the_decision_model
 check decisions_stop_cleanly decisions_stop_cleanly
+prepare_model
+check gpu_waits_for_its_backend gpu_waits_for_its_backend
+check gpu_backend_installs_from_a_repository gpu_backend_installs_from_a_repository
+check gpu_is_given_its_device_file_and_no_other gpu_is_given_its_device_file_and_no_other
+check gpu_off_takes_it_back gpu_off_takes_it_back
+gpu_tidy
 tear_down_updates
 
 # --- installing to a disk --------------------------------------------------

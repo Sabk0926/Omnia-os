@@ -58,6 +58,8 @@ pub struct Shared {
     refused: AtomicU64,
     connections: AtomicUsize,
     started: Instant,
+    /// Where the model runs: the GPU or the CPU, and why (gpu.rs).
+    compute: Mutex<Value>,
 }
 
 impl Shared {
@@ -70,7 +72,19 @@ impl Shared {
             refused: AtomicU64::new(0),
             connections: AtomicUsize::new(0),
             started: Instant::now(),
+            compute: Mutex::new(Value::Null),
         }
+    }
+
+    pub fn set_compute(&self, compute: Value) {
+        *self.compute.lock().unwrap_or_else(|p| p.into_inner()) = compute;
+    }
+
+    fn compute(&self) -> Value {
+        self.compute
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     fn usage(&self) -> std::sync::MutexGuard<'_, Usage> {
@@ -666,6 +680,7 @@ pub fn status(shared: &Shared) -> Value {
         "refused": shared.refused.load(Ordering::SeqCst),
         "resumed_after_a_person": preemptions,
         "uptime_seconds": shared.started.elapsed().as_secs(),
+        "compute": shared.compute(),
         "today": {"people_tokens": usage.people(), "agents": agents},
     })
 }

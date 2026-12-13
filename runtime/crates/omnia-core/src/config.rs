@@ -81,6 +81,17 @@ upstream = "/run/omnia-modeld/llama/llama.sock"
 # Refuse to start when memory is smaller than the model file plus this much,
 # so a machine that is too small says so instead of swapping itself to a halt.
 memory_headroom_mb = 1024
+# The GPU. "auto": the model runs on it when llama.cpp's Vulkan backend is
+# installed (omnia-llama-vulkan) and the server has been given the GPU with
+# `sudo omnia-modeld gpu on`, which opens its sandbox to that GPU's device
+# files and no others. Otherwise, and with "off", the model runs on the CPU.
+gpu = "auto"
+# Model layers on the GPU: "auto" puts as many there as its memory holds,
+# leaving gpu_headroom_mb free; "all"; or a number, to keep the rest on the
+# CPU.
+gpu_layers = "auto"
+# GPU memory, in MiB, left for everything else: the desktop, other programs.
+gpu_headroom_mb = 1024
 
 [decisions]
 # The decision model: a classifier that picks among answers it is given and
@@ -198,6 +209,9 @@ pub struct ModeldConfig {
     pub threads: u32,
     pub upstream: String,
     pub memory_headroom_mb: u64,
+    pub gpu: String,
+    pub gpu_layers: String,
+    pub gpu_headroom_mb: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

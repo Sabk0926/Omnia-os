@@ -18,6 +18,7 @@
 //! omnia-modeld check         say what serve would do, and change nothing
 //! omnia-modeld decisions     run the decision model's server (its own unit)
 //! omnia-modeld setup         first-boot setup: fetch the models this machine fits
+//! omnia-modeld gpu [on|off]  the GPU: what there is, and whether the server may use it
 //! ```
 //!
 //! `fetch decisions` and `check decisions` do the same for the decision
@@ -36,6 +37,8 @@
 mod decisions;
 mod fetch;
 mod front;
+mod gpu;
+mod gpucmd;
 mod plan;
 mod queue;
 mod serve;
@@ -69,6 +72,14 @@ USAGE
   omnia-modeld setup         fetch the models this machine has the memory for:
                              Laya, and Gemma E2B from 8 GB or E4B from 16 GB.
                              What omnia-firstboot.service runs. Needs root
+  omnia-modeld gpu [status]  the GPU: its backend and device files, what the
+                             server was given, and where the model runs
+  omnia-modeld gpu on [FILE...]
+                             give the server this machine's GPU, or only the
+                             device files named, and restart it. Puts things
+                             back if it does not come up. Needs root
+  omnia-modeld gpu off       take the GPU back: the model runs on the CPU.
+                             Needs root
 
 TIERS
   orchestrator   Gemma 4 E2B, 3.3 GB. The default, and the floor
@@ -130,6 +141,7 @@ fn run() -> i32 {
         ["check", "decisions"] => check_decisions(settings, quiet),
         ["decisions"] => serve_decisions(settings),
         ["setup"] => setup::run(settings),
+        ["gpu", rest @ ..] => gpucmd::run(settings, rest),
         ["queue"] => queue(settings),
         ["fetch"] => fetch(settings, &settings.model.tier),
         ["fetch", "decisions"] => {
@@ -219,6 +231,7 @@ fn check(settings: &Settings, quiet: bool) -> i32 {
                     plan.socket.display()
                 );
                 println!("    server on   {}", plan.upstream.display());
+                println!("    runs on     {}", plan.compute.describe());
                 println!("    command     {}", plan.command_line());
             }
             0
