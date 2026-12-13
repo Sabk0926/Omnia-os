@@ -11,21 +11,28 @@
 //! and a half is hung, not busy: it is stopped and this exits non-zero, and
 //! systemd's restart policy brings both back.
 //!
+//! Its log comes through this process on its way to the journal, which is how
+//! the service knows where llama.cpp put the model: which GPU, and how many
+//! layers. A server given a GPU that cannot load the model there is started
+//! again on the CPU, and says so.
+//!
 //! llama-server listens on a unix socket in a directory only this service can
 //! enter. Callers reach the model through the front door (`front.rs`), which
 //! is bound before the server starts, so a port already taken is reported at
 //! once rather than after a minute of loading.
 
+use std::io::{BufRead as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use omnia_http::{Client, HttpError};
 
 use crate::decisions::DecisionPlan;
 use crate::front::{self, Shared};
+use crate::gpu::{self, Report};
 use crate::plan::Plan;
 use crate::usage::Usage;
 
@@ -64,12 +71,12 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
         Client::unix(&plan.upstream, request_timeout),
         Usage::from_environment(),
     ));
-    if let Err(e) = front::start(shared, &plan.host, plan.port, &plan.socket) {
+    if let Err(e) = front::start(Arc::clone(&shared), &plan.host, plan.port, &plan.socket) {
         omnia_core::error!("modeld", "cannot listen: {e}");
         return 1;
     }
 
-    let status = format!(
+    let serving = format!(
         "serving {} as {} on {}:{} and {}",
         plan.model.file_name().unwrap_or_default().to_string_lossy(),
         plan.tier,
@@ -77,13 +84,42 @@ pub fn run(plan: &Plan, request_timeout: Duration) -> i32 {
         plan.port,
         plan.socket.display()
     );
-    supervise(
-        &plan.argv(),
-        &plan.command_line(),
-        &Client::unix(&plan.upstream, HEALTH_TIMEOUT),
-        &status,
-        &|| Ok(()),
-    )
+    let mut plan = plan.clone();
+    loop {
+        let report = Arc::new(Mutex::new(Report::default()));
+        let running = || {
+            let report = report.lock().unwrap_or_else(|p| p.into_inner());
+            let running = gpu::running(&plan.compute, &report);
+            (running.json(&plan.compute, &report), running.sentence)
+        };
+        shared.set_compute(running().0);
+        let outcome = supervise(
+            &plan.argv(),
+            &plan.command_line(),
+            &Client::unix(&plan.upstream, HEALTH_TIMEOUT),
+            &|| format!("{serving}; {}", running().1),
+            &|| {
+                shared.set_compute(running().0);
+                Ok(())
+            },
+            Some(&report),
+        );
+        // The GPU's driver could not take the model. The machine still has
+        // one: start again without the GPU rather than leave it with none.
+        if plan.compute.is_gpu() && !outcome.ready && !STOP.load(Ordering::SeqCst) {
+            omnia_core::warn!(
+                "modeld",
+                "llama-server could not load the model on the GPU; starting it again on the CPU"
+            );
+            plan = plan.on_the_cpu(format!(
+                "it was given the GPU, but llama-server could not load the model there \
+                 (exit code {}; see journalctl -u omnia-modeld)",
+                outcome.code
+            ));
+            continue;
+        }
+        return outcome.code;
+    }
 }
 
 /// Run the decision model's server until told to stop.
@@ -105,9 +141,11 @@ pub fn run_decisions(plan: &DecisionPlan) -> i32 {
         &plan.argv(),
         &plan.command_line(),
         &Client::unix(&plan.socket, HEALTH_TIMEOUT),
-        &status,
+        &|| status.clone(),
         &move || std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o666)),
+        None,
     )
+    .code
 }
 
 fn install_signal_handlers() {
@@ -124,27 +162,92 @@ fn install_signal_handlers() {
     }
 }
 
+/// How a server's run ended.
+struct Outcome {
+    /// The exit code for this process.
+    code: i32,
+    /// Whether the model ever loaded.
+    ready: bool,
+}
+
 /// Start llama-server, tell systemd it is ready once `/health` answers (after
 /// `on_ready` has run), and keep watching it until told to stop or it hangs.
+/// With a `report`, the server's log is read into it on its way through.
 fn supervise(
     argv: &[String],
     command_line: &str,
     client: &Client,
-    status: &str,
+    status: &dyn Fn() -> String,
     on_ready: &dyn Fn() -> std::io::Result<()>,
-) -> i32 {
+    report: Option<&Arc<Mutex<Report>>>,
+) -> Outcome {
+    let failed = Outcome {
+        code: 1,
+        ready: false,
+    };
     omnia_core::info!("modeld", "starting {command_line}");
     let mut child = match Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(Stdio::null())
+        .stderr(if report.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
         .spawn()
     {
         Ok(child) => child,
         Err(e) => {
             omnia_core::error!("modeld", "could not start {}: {e}", argv[0]);
-            return 1;
+            return failed;
         }
     };
+    let reader = match (child.stderr.take(), report) {
+        (Some(stderr), Some(report)) => Some(pass_on(stderr, Arc::clone(report))),
+        _ => None,
+    };
+    let outcome = watch(&mut child, client, status, on_ready);
+    // Everything the server said before it went, so a failure's reason is
+    // in the report and the journal before anyone acts on it.
+    if let Some(reader) = reader {
+        let _ = reader.join();
+    }
+    outcome
+}
+
+/// Copy the server's log to ours, a line at a time, and read each line into
+/// the report.
+fn pass_on(
+    stderr: std::process::ChildStderr,
+    report: Arc<Mutex<Report>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut lines = std::io::BufReader::new(stderr);
+        let mut line = Vec::new();
+        let mut out = std::io::stderr();
+        loop {
+            line.clear();
+            match lines.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            let _ = out.write_all(&line);
+            let text = String::from_utf8_lossy(&line);
+            report
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .read(text.trim_end());
+        }
+    })
+}
+
+fn watch(
+    child: &mut Child,
+    client: &Client,
+    status: &dyn Fn() -> String,
+    on_ready: &dyn Fn() -> std::io::Result<()>,
+) -> Outcome {
+    let done = |code, ready| Outcome { code, ready };
 
     let started = Instant::now();
     let mut ready = false;
@@ -154,18 +257,18 @@ fn supervise(
     loop {
         if STOP.load(Ordering::SeqCst) {
             omnia_core::notify::send("STOPPING=1");
-            return stop(&mut child);
+            return done(stop(child), ready);
         }
 
         match child.try_wait() {
             Ok(Some(status)) => {
                 omnia_core::error!("modeld", "llama-server exited: {status}");
-                return status.code().filter(|code| *code != 0).unwrap_or(1);
+                return done(status.code().filter(|code| *code != 0).unwrap_or(1), ready);
             }
             Ok(None) => {}
             Err(e) => {
                 omnia_core::error!("modeld", "cannot wait for llama-server: {e}");
-                return stop(&mut child);
+                return done(stop(child), ready);
             }
         }
 
@@ -173,11 +276,12 @@ fn supervise(
             if healthy(client) {
                 if let Err(e) = on_ready() {
                     omnia_core::error!("modeld", "the model loaded, but: {e}");
-                    stop(&mut child);
-                    return 1;
+                    stop(child);
+                    return done(1, ready);
                 }
                 ready = true;
                 last_check = Instant::now();
+                let status = status();
                 omnia_core::info!(
                     "modeld",
                     "{status}; loaded in {:.1}s",
@@ -197,8 +301,8 @@ fn supervise(
                 );
                 if misses >= HEALTH_MISSES {
                     omnia_core::error!("modeld", "llama-server is hung; stopping it");
-                    stop(&mut child);
-                    return 1;
+                    stop(child);
+                    return done(1, ready);
                 }
             }
         }

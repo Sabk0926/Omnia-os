@@ -128,6 +128,10 @@ fn model(context: &Context, report: &mut Report) {
     ];
     if reachable {
         if let Ok(queue) = client.scheduler() {
+            // Where the server put the model: the GPU, or the CPU and why.
+            if let Some(runs) = queue["compute"]["sentence"].as_str() {
+                rows.push(("runs".into(), runs.to_string()));
+            }
             rows.extend(queue_rows(&queue));
         }
     }

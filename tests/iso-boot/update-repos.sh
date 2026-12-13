@@ -12,6 +12,9 @@
 #                  unit made to fail: omni update must take it back
 #   forged/        <version>+update3, signed by a key nothing trusts: apt
 #                  must refuse it and omni update must change nothing
+#   gpu/           this build's omnia-llama-vulkan as it is, with Ubuntu's
+#                  libvulkan1, signed by the test key: the self-test installs
+#                  the Vulkan backend from it, offline
 #   test-key.gpg   the test key, which the self-test trusts for these alone
 #
 # omnia-archive-keyring is left out: it names Omnia's real repository, and a
@@ -77,4 +80,13 @@ for name in good broken forged; do
 	GNUPGHOME=$work/gnupg-$signer sh "$DISTRO/packaging/repo/make-repo.sh" \
 		"$work/debs-$name" "$OUT/$name"
 done
-log "good, broken and forged repositories in $OUT"
+vulkan=$(ls "$DEBS"/omnia-llama-vulkan_"$VERSION"_*.deb 2>/dev/null | head -1)
+[ -n "$vulkan" ] || { log "no omnia-llama-vulkan_$VERSION in $DEBS"; exit 1; }
+mkdir -p "$work/debs-gpu"
+cp "$vulkan" "$work/debs-gpu/"
+# The runner is the image's release (noble), so its libvulkan1 is the one the
+# image's apt would take.
+(cd "$work/debs-gpu" && apt-get download libvulkan1 >/dev/null 2>&1) ||
+	{ log "cannot download libvulkan1"; exit 1; }
+GNUPGHOME=$work/gnupg-trusted sh "$DISTRO/packaging/repo/make-repo.sh" "$work/debs-gpu" "$OUT/gpu"
+log "good, broken, forged and gpu repositories in $OUT"
