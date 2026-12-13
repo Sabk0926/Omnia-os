@@ -108,6 +108,9 @@ if [ -n "${APT_CACHE:-}" ]; then
 		--customize-hook="sync-out /var/cache/apt/archives $APT_CACHE"
 fi
 
+# omnia-llama-vulkan is left out: first-boot setup installs it on a machine
+# with a GPU, from the signed repository.
+#
 # Omnia's own .debs are installed from /tmp/omnia-debs and then kept in
 # /var/cache/omnia/packages: omni update refuses to replace a package it has
 # no copy of, because it could not take the update back (DESIGN.md, 39).
@@ -118,7 +121,7 @@ mmdebstrap "$@" \
 	--include="$(echo $PACKAGES | tr ' ' ',')" \
 	--aptopt='APT::Install-Recommends "false"' \
 	--customize-hook='mkdir -p "$1/tmp/omnia-debs"' \
-	--customize-hook="copy-in $(ls "$DEBS"/*_"$VERSION"_*.deb | tr '\n' ' ') /tmp/omnia-debs" \
+	--customize-hook="copy-in $(ls "$DEBS"/*_"$VERSION"_*.deb | grep -v '/omnia-llama-vulkan_' | tr '\n' ' ') /tmp/omnia-debs" \
 	--customize-hook='chroot "$1" sh -c "apt-get install -y --no-install-recommends /tmp/omnia-debs/*.deb"' \
 	--customize-hook='mkdir -p "$1/var/cache/omnia/packages"' \
 	--customize-hook='mv "$1"/tmp/omnia-debs/*.deb "$1/var/cache/omnia/packages/"' \
