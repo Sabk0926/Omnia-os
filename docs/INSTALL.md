@@ -8,7 +8,7 @@ Omnia is alpha. Today there are three ways to run it:
 | **Installed from the ISO** onto a disk | the same system, booting from that disk (section 4) | Yes |
 | **The packages on Ubuntu 24.04** you already have | `omni`, `why`, the model server, the kernel module and BPF objects, on your own machine | Yes |
 
-What none has yet: a desktop, Secure Boot, Wi-Fi, and an arm64 image for boards. See
+What none has yet: a desktop, Secure Boot, and an arm64 image for boards. See
 [Status](../README.md#status).
 
 ## 1. Get the ISO
@@ -97,7 +97,10 @@ but slowly, and the model is too slow to be useful. An arm64 image isn't built y
 2. In the PC's firmware settings, **turn off Secure Boot**. The image's GRUB isn't signed
    yet.
 3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc.
-4. **Plug in an Ethernet cable.** The image has no Wi-Fi support yet.
+4. **Get online.** A network cable works at once. For Wi-Fi, `omni wifi` lists the
+   networks in range and `sudo omni wifi connect NAME` joins one (it asks for the
+   password). The installer offers the same when no cable is connected, and the
+   installed system keeps the network.
 
 Nothing is written to the PC's disks unless you choose to install. Remove the stick and
 reboot, and the machine is exactly as it was.
@@ -314,7 +317,7 @@ remove them.
 | Symptom | Cause |
 |---|---|
 | The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
-| No network | Only wired Ethernet is set up. `ip addr` shows the interfaces |
+| No network | `omni wifi` says what the machine has and what is in range. A Wi-Fi chip that does not show up has no driver in this kernel; `omni devices` lists it |
 | `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |
 | A sentence at the prompt just says "command not found" | It starts with a command's name, or isn't two or more words. Start it with a word like "is", "what", "how" or "show", or use `omni chat` |
 | The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl-C and type it without the apostrophe, or use `omni chat` |

@@ -71,11 +71,23 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 # --- the root filesystem ---------------------------------------------------
 
 # Everything the image needs beyond minbase, and why:
-#   linux-image/headers-generic  the kernel, and the headers DKMS builds against
-#   linux-tools-generic          bpftool for this exact kernel
+#   linux-image/headers-generic-hwe-24.04
+#                                Ubuntu's newer (HWE) kernel and the headers DKMS
+#                                builds against: new laptops' Wi-Fi and GPUs
+#                                need more than 24.04's original 6.8
+#   linux-tools-generic-hwe-24.04
+#                                bpftool for this exact kernel
 #   casper                       live boot
 #   dkms                         builds omnia_kmod for the image's kernel
-#   systemd-resolved, iproute2   networking by DHCP on any wired interface
+#   network-manager, wpasupplicant, wireless-regdb, dnsmasq-base, nftables
+#                                networking, wired and Wi-Fi: NetworkManager
+#                                manages every interface (`omni wifi`,
+#                                `nmcli`, `nmtui`); wpa_supplicant joins Wi-Fi
+#                                networks; the regulatory database says which
+#                                channels this country allows; dnsmasq-base
+#                                and nftables let it share a connection as a
+#                                hotspot (addresses, and the NAT behind them)
+#   systemd-resolved, iproute2   names and addresses
 #   sudo                         the live user administers the machine
 #   apt                          not in mmdebstrap's minbase on Ubuntu, where it
 #                                is Priority: important rather than required --
@@ -90,7 +102,8 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #   squashfs-tools               copies with
 PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
 ca-certificates systemd-resolved
-linux-image-generic linux-headers-generic linux-tools-generic
+network-manager wpasupplicant wireless-regdb dnsmasq-base nftables
+linux-image-generic-hwe-24.04 linux-headers-generic-hwe-24.04 linux-tools-generic-hwe-24.04
 casper initramfs-tools dkms
 grub2-common grub-pc-bin grub-efi-amd64-bin
 fdisk dosfstools e2fsprogs squashfs-tools"
@@ -170,16 +183,19 @@ cat >> "$ROOTFS/etc/bash.bashrc" <<'EOF'
 [ -r /usr/share/omnia/shell/omnia.bash ] && . /usr/share/omnia/shell/omnia.bash
 EOF
 
-# DHCP on whatever wired interface turns up.
-mkdir -p "$ROOTFS/etc/systemd/network"
-cat > "$ROOTFS/etc/systemd/network/20-wired.network" <<'EOF'
-[Match]
-Name=en* eth*
-
-[Network]
-DHCP=yes
+# NetworkManager manages every interface, wired and Wi-Fi: a cable gets an
+# address by DHCP as soon as it is plugged in, and Wi-Fi networks are joined
+# with `omni wifi`. Ubuntu's own way to say so is netplan's renderer.
+mkdir -p "$ROOTFS/etc/netplan"
+cat > "$ROOTFS/etc/netplan/01-network-manager-all.yaml" <<'EOF'
+# Let NetworkManager manage all devices on this system.
+network:
+  version: 2
+  renderer: NetworkManager
 EOF
-chroot "$ROOTFS" systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1
+chmod 600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
+chroot "$ROOTFS" systemctl disable systemd-networkd.service >/dev/null 2>&1 || true
+chroot "$ROOTFS" systemctl enable NetworkManager.service systemd-resolved.service >/dev/null 2>&1
 
 # The module must have been built for the image's kernel, not the build host's.
 KVER=$(ls "$ROOTFS/lib/modules" | sort -V | tail -1)

@@ -21,8 +21,9 @@ make -C /lib/modules/$(uname -r)/build M=$PWD modules
 
 Produces `omnia_kmod.ko`. Builds warning-clean.
 
-**You do not need to be running the kernel you build for.** The module targets
-Ubuntu 24.04's 6.8 kernel, and `linux-headers-generic` installs those headers on
+**You do not need to be running the kernel you build for.** The module builds
+against Ubuntu 24.04's 6.8 kernel and its newer HWE kernel (7.0, which the
+image runs), and `linux-headers-generic` installs the 6.8 headers on
 any machine. Building against them proves the C is correct against the real
 kernel API; *loading* it is the separate step that needs a matching machine.
 

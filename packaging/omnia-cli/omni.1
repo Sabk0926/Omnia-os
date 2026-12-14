@@ -74,6 +74,26 @@ and first-boot setup's progress while it runs. Needs no model. With
 .BR \-\-brief ,
 the small panel shown after login.
 .TP
+.B wifi
+The network in one line (wired, or the Wi-Fi network joined, or how to get
+online), and the Wi-Fi networks in range, strongest first, with their
+security.
+.TP
+.BI "wifi connect " name
+Join a Wi-Fi network. Asks for its password without echo, or reads it from
+the first line of standard input; it is never taken on the command line. It is
+written into a NetworkManager profile only root can read,
+.IR /etc/NetworkManager/system-connections/omnia\-wifi\-*.nmconnection ,
+and the machine joins the network on every boot after. A profile that does not
+connect is removed again.
+.B \-\-hidden
+for a network that does not announce its name. Needs root.
+.TP
+.BI "wifi forget " name
+Leave the network and delete its profiles, including ones made with
+.BR nmtui " or " nmcli .
+Needs root.
+.TP
 .B omni
 What happened, and what needs a decision.
 .TP

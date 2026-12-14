@@ -275,7 +275,14 @@ fn protected_unit(kind: Kind, unit: &str) -> Option<String> {
         "user@",
         "omnia-guard",
     ];
-    let not_stopped = ["ssh", "sshd", "systemd-networkd", "systemd-resolved"];
+    let not_stopped = [
+        "ssh",
+        "sshd",
+        "NetworkManager",
+        "wpa_supplicant",
+        "systemd-networkd",
+        "systemd-resolved",
+    ];
     let stopping = matches!(
         kind,
         Kind::ServiceStop | Kind::ServiceDisable | Kind::ServiceRestart
@@ -936,6 +943,13 @@ mod tests {
             resolve(Kind::ServiceRestart, Some("ssh"), &m).is_ok(),
             "restarting ssh after a config change is ordinary"
         );
+        let mut m = Fake::typical();
+        m.units.push("NetworkManager.service");
+        assert!(
+            resolve(Kind::ServiceStop, Some("NetworkManager"), &m).is_err(),
+            "a session over Wi-Fi or SSH would lose its network"
+        );
+        assert!(resolve(Kind::ServiceRestart, Some("NetworkManager"), &m).is_ok());
     }
 
     #[test]

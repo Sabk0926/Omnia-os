@@ -1524,6 +1524,104 @@ decisions_stop_cleanly() {
 	echo "stopped; its socket went with it"
 }
 
+# --- Wi-Fi -----------------------------------------------------------------
+#
+# QEMU's machine has no Wi-Fi, so mac80211_hwsim makes two radios that hear
+# each other. NetworkManager runs a WPA2 hotspot on one, as a phone would, and
+# `omni wifi` joins it from the other, the way a person does: a wrong password
+# first, which must leave nothing behind, then the right one, read from
+# standard input as the installer passes it, then forgetting it again.
+
+WIFI_SSID="Omnia Self Test"
+WIFI_AP_CON=omnia-selftest-ap
+WIFI_STATE=/run/omnia-selftest.wifi
+wifi_devices() { nmcli -t -f DEVICE,TYPE device | awk -F: '$2 == "wifi" {print $1}'; }
+wifi_client() { sed -n 1p "$WIFI_STATE" 2>/dev/null; }
+wifi_ap() { sed -n 2p "$WIFI_STATE" 2>/dev/null; }
+wifi_profiles() { ls /etc/NetworkManager/system-connections/omnia-wifi-*.nmconnection 2>/dev/null; }
+
+networkmanager_runs_the_network() {
+	systemctl is-active --quiet NetworkManager.service ||
+		{ systemctl status NetworkManager --no-pager 2>&1 | tail -5; return 1; }
+	if systemctl is-active --quiet systemd-networkd.service; then
+		echo "systemd-networkd runs beside it"
+		return 1
+	fi
+	out=$(omni wifi 2>&1)
+	printf '%s' "$out" | grep -q '^Network: wired' || { printf '%s\n' "$out"; nmcli device; return 1; }
+	echo "NetworkManager manages the wired link: $(printf '%s' "$out" | head -1)"
+}
+
+wifi_hotspot_is_up() {
+	modprobe mac80211_hwsim radios=2 || { echo "no mac80211_hwsim"; return 1; }
+	for _ in $(seq 30); do
+		[ "$(wifi_devices | wc -l)" -ge 2 ] && break
+		sleep 1
+	done
+	client=$(wifi_devices | sed -n 1p)
+	ap=$(wifi_devices | sed -n 2p)
+	[ -n "$client" ] && [ -n "$ap" ] || { nmcli device; return 1; }
+	printf '%s\n%s\n' "$client" "$ap" > "$WIFI_STATE"
+	nmcli connection add type wifi ifname "$ap" con-name "$WIFI_AP_CON" autoconnect no \
+		ssid "$WIFI_SSID" 802-11-wireless.mode ap 802-11-wireless.band bg \
+		ipv4.method shared wifi-sec.key-mgmt wpa-psk wifi-sec.proto rsn \
+		wifi-sec.pairwise ccmp wifi-sec.psk selftest-password >/dev/null || return 1
+	nmcli --wait 30 connection up "$WIFI_AP_CON" >/dev/null ||
+		{ journalctl -u NetworkManager --no-pager -n 20; return 1; }
+	for _ in $(seq 20); do
+		nmcli -t -f SSID device wifi list ifname "$client" --rescan yes 2>/dev/null |
+			grep -qx "$WIFI_SSID" && break
+		sleep 1
+	done
+	nmcli -t -f SSID device wifi list ifname "$client" | grep -qx "$WIFI_SSID" ||
+		{ nmcli device wifi list; return 1; }
+	echo "two radios; a WPA2 hotspot on $ap, seen from $client"
+}
+
+wifi_wrong_password_leaves_nothing() {
+	rc=0
+	out=$(printf 'not-the-password\n' | omni wifi connect "$WIFI_SSID" 2>&1) || rc=$?
+	[ "$rc" != 0 ] || { echo "it joined with the wrong password"; printf '%s\n' "$out"; return 1; }
+	[ -z "$(wifi_profiles)" ] || { echo "it left a profile: $(wifi_profiles)"; return 1; }
+	echo "refused, and no profile left: $(printf '%s' "$out" | tail -1)"
+}
+
+wifi_joins_with_the_password() {
+	client=$(wifi_client)
+	out=$(printf 'selftest-password\n' | omni wifi connect "$WIFI_SSID" 2>&1) ||
+		{ printf '%s\n' "$out"; journalctl -u NetworkManager --no-pager -n 20; return 1; }
+	nmcli -t -f DEVICE,STATE device | grep -qx "$client:connected" || { nmcli device; return 1; }
+	address=$(ip -4 -o addr show dev "$client" | awk '{print $4}')
+	case $address in 10.42.0.*) ;; *) echo "no address from the hotspot: '$address'"; return 1 ;; esac
+	profile=$(wifi_profiles)
+	[ "$(stat -c '%U:%a' "$profile")" = root:600 ] || { ls -l "$profile"; return 1; }
+	grep -q '^psk=selftest-password$' "$profile" || { echo "the password is not in its profile"; return 1; }
+	omni wifi | grep -q "^Network: wired" || { omni wifi; return 1; }
+	omni wifi | grep -q "\* $WIFI_SSID" || { omni wifi; return 1; }
+	echo "joined $WIFI_SSID on $client, $address; its password is root's alone ($(basename "$profile"))"
+}
+
+wifi_forget_leaves_it() {
+	client=$(wifi_client)
+	omni wifi forget "$WIFI_SSID" || return 1
+	[ -z "$(wifi_profiles)" ] || { echo "its profile is still there"; return 1; }
+	nmcli -t -f DEVICE,STATE device | grep -q "^$client:connected$" && { nmcli device; return 1; }
+	echo "forgotten: $client left it, and the profile is gone"
+}
+
+wifi_tidy() {
+	nmcli connection delete "$WIFI_AP_CON" >/dev/null 2>&1
+	rm -f "$WIFI_STATE" /etc/NetworkManager/system-connections/omnia-wifi-*.nmconnection
+	modprobe -r mac80211_hwsim 2>/dev/null
+}
+
+check networkmanager_runs_the_network networkmanager_runs_the_network
+check wifi_hotspot_is_up wifi_hotspot_is_up
+check wifi_wrong_password_leaves_nothing wifi_wrong_password_leaves_nothing
+check wifi_joins_with_the_password wifi_joins_with_the_password
+check wifi_forget_leaves_it wifi_forget_leaves_it
+wifi_tidy
+
 # --- the GPU ---------------------------------------------------------------
 #
 # QEMU's machine has no GPU, so vgem, the kernel's virtual GPU, stands in for
