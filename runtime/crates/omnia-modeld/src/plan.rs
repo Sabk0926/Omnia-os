@@ -193,8 +193,9 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
 
     let size = std::fs::metadata(&model).map(|m| m.len()).unwrap_or(0);
     let headroom = modeld.memory_headroom_mb.saturating_mul(1 << 20);
+    let compute = gpu::decide(&gpu_settings, &server, &machine.gpu);
     if let Some(memory) = machine.memory {
-        if memory < size.saturating_add(headroom) {
+        if memory < needs_memory(size, headroom, compute.is_gpu()) {
             return Err(Refusal::Misconfigured(format!(
                 "this machine has {} of memory, and {} needs {} for itself plus {} for \
                  everything else ([modeld] memory_headroom_mb). Serving it would push the \
@@ -207,7 +208,6 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         }
     }
 
-    let compute = gpu::decide(&gpu_settings, &server, &machine.gpu);
     Ok(Plan {
         tier,
         server,
@@ -298,6 +298,31 @@ impl Plan {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// The memory a model needs beside everything else. On a GPU the weights
+/// are on the GPU, or in memory as far as llama.cpp's `--fit` puts them there
+/// because the GPU could not hold them; it checks that against what is free,
+/// and a server that cannot load there starts again on the CPU (serve.rs).
+pub fn needs_memory(size: u64, headroom: u64, on_gpu: bool) -> u64 {
+    if on_gpu {
+        headroom
+    } else {
+        size.saturating_add(headroom)
+    }
+}
+
+/// Whether the language model would run on a GPU here: given one, with the
+/// backend, and `[modeld] gpu` not off. For checks made outside the server.
+pub fn on_gpu(settings: &Settings) -> bool {
+    gpu::Settings::from_config(&settings.modeld).is_ok_and(|gpu_settings| {
+        gpu::decide(
+            &gpu_settings,
+            Path::new(&settings.modeld.server),
+            &gpu::View::this_one(),
+        )
+        .is_gpu()
+    })
 }
 
 fn is_loopback(host: &str) -> bool {

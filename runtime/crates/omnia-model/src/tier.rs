@@ -15,6 +15,11 @@ pub enum Tier {
     Orchestrator,
     /// 7B+, loaded on demand. Harder planning, driver generation.
     Desktop,
+    /// 12B, dense. For a machine with a GPU that holds it whole.
+    Large,
+    /// 26B, a mixture of experts with about 4B active per token. For a
+    /// machine with a large GPU, or the memory to keep the experts beside one.
+    XLarge,
     /// Off-box. Opt-in, off by default.
     Cloud,
 }
@@ -25,6 +30,8 @@ impl Tier {
             Tier::Micro => "micro",
             Tier::Orchestrator => "orchestrator",
             Tier::Desktop => "desktop",
+            Tier::Large => "large",
+            Tier::XLarge => "xlarge",
             Tier::Cloud => "cloud",
         }
     }
@@ -35,7 +42,9 @@ impl Tier {
         match self {
             Tier::Micro => Some(Tier::Orchestrator),
             Tier::Orchestrator => Some(Tier::Desktop),
-            Tier::Desktop => Some(Tier::Cloud),
+            Tier::Desktop => Some(Tier::Large),
+            Tier::Large => Some(Tier::XLarge),
+            Tier::XLarge => Some(Tier::Cloud),
             Tier::Cloud => None,
         }
     }
@@ -61,9 +70,12 @@ impl FromStr for Tier {
             "micro" => Ok(Tier::Micro),
             "orchestrator" => Ok(Tier::Orchestrator),
             "desktop" => Ok(Tier::Desktop),
+            "large" => Ok(Tier::Large),
+            "xlarge" => Ok(Tier::XLarge),
             "cloud" => Ok(Tier::Cloud),
             other => Err(format!(
-                "unknown tier '{other}' (expected micro, orchestrator, desktop or cloud)"
+                "unknown tier '{other}' (expected micro, orchestrator, desktop, large, \
+                 xlarge or cloud)"
             )),
         }
     }
@@ -77,7 +89,9 @@ mod tests {
     fn escalation_walks_up_and_stops() {
         assert_eq!(Tier::Micro.escalate(), Some(Tier::Orchestrator));
         assert_eq!(Tier::Orchestrator.escalate(), Some(Tier::Desktop));
-        assert_eq!(Tier::Desktop.escalate(), Some(Tier::Cloud));
+        assert_eq!(Tier::Desktop.escalate(), Some(Tier::Large));
+        assert_eq!(Tier::Large.escalate(), Some(Tier::XLarge));
+        assert_eq!(Tier::XLarge.escalate(), Some(Tier::Cloud));
         assert_eq!(
             Tier::Cloud.escalate(),
             None,
@@ -90,11 +104,14 @@ mod tests {
         assert!(!Tier::Micro.leaves_the_machine());
         assert!(!Tier::Orchestrator.leaves_the_machine());
         assert!(!Tier::Desktop.leaves_the_machine());
+        assert!(!Tier::XLarge.leaves_the_machine());
         assert!(Tier::Cloud.leaves_the_machine());
     }
 
     #[test]
     fn tiers_order_by_capability() {
+        assert!(Tier::XLarge > Tier::Large);
+        assert!(Tier::Large > Tier::Desktop);
         assert!(Tier::Desktop > Tier::Orchestrator);
         assert!(Tier::Orchestrator > Tier::Micro);
     }

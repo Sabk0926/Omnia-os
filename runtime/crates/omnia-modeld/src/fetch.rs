@@ -49,7 +49,9 @@ impl Wanted {
 }
 
 /// Download, check and install a pinned model. Returns the process exit code.
-pub fn run(wanted: &Wanted, models_dir: &Path, headroom: u64) -> i32 {
+/// `on_gpu`: the language model will run on a GPU, so memory need not hold
+/// the weights (see `plan::needs_memory`).
+pub fn run(wanted: &Wanted, models_dir: &Path, headroom: u64, on_gpu: bool) -> i32 {
     let pin = wanted.pin;
     let what = &wanted.what;
     let target = models_dir.join(pin.file);
@@ -80,7 +82,7 @@ pub fn run(wanted: &Wanted, models_dir: &Path, headroom: u64) -> i32 {
     }
 
     if let Some(memory) = crate::plan::total_memory() {
-        let needed = pin.size.saturating_add(headroom);
+        let needed = crate::plan::needs_memory(pin.size, headroom, on_gpu);
         if memory < needed {
             eprintln!(
                 "omnia-modeld: this machine has {} of memory; {what} needs {} \

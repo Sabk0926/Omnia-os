@@ -140,6 +140,9 @@ elif [ -z "$MODELS" ]; then
 	say "Omnia can download its models on the first boot, in the background:"
 	say "Laya, its decision engine (0.4 GB), and on a machine with 8 GB of memory"
 	say "or more, Gemma, which writes answers and plans (3.3 GB; 5.2 GB with 16 GB)."
+	say "With an NVIDIA or AMD GPU it sets that up too, and fetches a larger Gemma"
+	say "(up to 14.4 GB) sized to it. For NVIDIA that means NVIDIA's own driver,"
+	say "which is proprietary, and one restart before the GPU is used."
 	say "It needs a network. Without them, sudo omnia-modeld setup does it later."
 	printf 'Download the models on the first boot? [Y/n] '
 	read -r answer

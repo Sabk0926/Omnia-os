@@ -57,7 +57,7 @@ done
 [ -d /usr/lib/grub/i386-pc ] || die "missing grub-pc-bin (BIOS boot)"
 [ -d /usr/lib/grub/x86_64-efi ] || die "missing grub-efi-amd64-bin (UEFI boot)"
 
-for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest omnia-installer; do
+for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest omnia-installer omnia-llama-vulkan; do
 	ls "$DEBS"/${package}_"$VERSION"_*.deb >/dev/null 2>&1 ||
 		die "no $package $VERSION in $DEBS; run packaging/build-debs.sh first"
 done
@@ -108,8 +108,9 @@ if [ -n "${APT_CACHE:-}" ]; then
 		--customize-hook="sync-out /var/cache/apt/archives $APT_CACHE"
 fi
 
-# omnia-llama-vulkan is left out: first-boot setup installs it on a machine
-# with a GPU, from the signed repository.
+# omnia-llama-vulkan is not installed: it is kept beside the rest in
+# /var/cache/omnia/packages, and first-boot setup installs it from there on a
+# machine with a GPU, so it is always this build's.
 #
 # Omnia's own .debs are installed from /tmp/omnia-debs and then kept in
 # /var/cache/omnia/packages: omni update refuses to replace a package it has
@@ -125,6 +126,7 @@ mmdebstrap "$@" \
 	--customize-hook='chroot "$1" sh -c "apt-get install -y --no-install-recommends /tmp/omnia-debs/*.deb"' \
 	--customize-hook='mkdir -p "$1/var/cache/omnia/packages"' \
 	--customize-hook='mv "$1"/tmp/omnia-debs/*.deb "$1/var/cache/omnia/packages/"' \
+	--customize-hook="copy-in $(ls "$DEBS"/omnia-llama-vulkan_"$VERSION"_*.deb) /var/cache/omnia/packages" \
 	--customize-hook='rm -rf "$1/tmp/omnia-debs"' \
 	"$SUITE" "$ROOTFS" \
 	"deb $MIRROR $SUITE main restricted universe" \

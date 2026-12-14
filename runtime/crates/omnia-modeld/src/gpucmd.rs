@@ -61,6 +61,20 @@ fn status(settings: &Settings) -> i32 {
     } else {
         println!("    backend     not installed: sudo apt install omnia-llama-vulkan");
     }
+    let pci = crate::gpusetup::gpus(Path::new("/sys"));
+    if pci.is_empty() {
+        println!(
+            "    gpus        none that setup would use (NVIDIA's, or AMD's with memory of its own)"
+        );
+    }
+    for g in &pci {
+        println!(
+            "    gpus        {:?} at {}, driven by {}",
+            g.vendor,
+            g.slot,
+            g.driver.as_deref().unwrap_or("nothing yet")
+        );
+    }
     let found = gpu::nodes(&view.dev);
     println!(
         "    devices     {}",
@@ -86,7 +100,7 @@ fn status(settings: &Settings) -> i32 {
 }
 
 /// `llama-server --list-devices`, the lines that name one.
-fn vulkan_devices(server: &Path) -> Vec<String> {
+pub(crate) fn vulkan_devices(server: &Path) -> Vec<String> {
     let Ok(output) = Command::new(server)
         .arg("--list-devices")
         .stdin(Stdio::null())
@@ -116,7 +130,7 @@ fn root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-fn on(settings: &Settings, files: &[&str]) -> i32 {
+pub(crate) fn on(settings: &Settings, files: &[&str]) -> i32 {
     if !root() {
         eprintln!("omnia-modeld: gpu on changes the model server's sandbox; run it with sudo");
         return EX_NOPERM;

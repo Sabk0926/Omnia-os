@@ -85,6 +85,24 @@ pub const CATALOG: &[PinnedModel] = &[
         sha256: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
         licence: "Apache-2.0",
     },
+    PinnedModel {
+        purpose: Purpose::Tier(Tier::Large),
+        repo: "google/gemma-4-12B-it-qat-q4_0-gguf",
+        revision: "29d097773436b69ff9feafd636ab4cf873786537",
+        file: "gemma-4-12b-it-qat-q4_0.gguf",
+        size: 6_975_879_296,
+        sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+        licence: "Apache-2.0",
+    },
+    PinnedModel {
+        purpose: Purpose::Tier(Tier::XLarge),
+        repo: "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
+        revision: "d1c082be9cf3c8a514acf63b8761f4b41935842e",
+        file: "gemma-4-26B_q4_0-it.gguf",
+        size: 14_439_363_584,
+        sha256: "3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d",
+        licence: "Apache-2.0",
+    },
 ];
 
 /// Decision 25: Laya, a ModernBERT-large classifier (421M parameters,
@@ -145,7 +163,7 @@ mod tests {
 
     #[test]
     fn each_local_tier_has_exactly_one_pin_and_the_rest_have_none() {
-        for tier in [Tier::Orchestrator, Tier::Desktop] {
+        for tier in [Tier::Orchestrator, Tier::Desktop, Tier::Large, Tier::XLarge] {
             assert_eq!(
                 CATALOG
                     .iter()
