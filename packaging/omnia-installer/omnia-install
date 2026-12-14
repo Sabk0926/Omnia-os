@@ -280,7 +280,13 @@ in_target useradd --create-home --shell /bin/bash --groups adm,sudo \
 printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | in_target chpasswd
 
 # Live-boot is for the medium, and the installer for the live session.
+# Removing casper would rebuild the boot image at once, and it is rebuilt
+# below anyway: on a USB drive each build takes minutes, so only once.
+conf=$T/etc/initramfs-tools/update-initramfs.conf
+cp "$conf" "$conf.omnia-install"
+sed -i 's/^update_initramfs=.*/update_initramfs=no/' "$conf"
 in_target dpkg --purge casper omnia-installer >/dev/null
+mv "$conf.omnia-install" "$conf"
 
 say "Installing the bootloader"
 lsm=$(sed -n 's/.*\blsm=\([^ ]*\).*/\1/p' /proc/cmdline)
