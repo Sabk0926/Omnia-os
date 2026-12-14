@@ -360,6 +360,17 @@ welcome_panel_is_omnias() {
 	echo "Omnia's panel, with the models' state; Ubuntu's welcome off"
 }
 
+# nouveau never loads: it can hang the newest NVIDIA GPUs' screens at boot,
+# and a text console needs none of it. Kept out on the kernel's command line,
+# which covers the initrd, and in modprobe's configuration, which covers later.
+nouveau_is_kept_out() {
+	grep -qw 'modprobe.blacklist=nouveau' /proc/cmdline || { cat /proc/cmdline; return 1; }
+	modprobe --showconfig 2>/dev/null | grep -qx 'blacklist nouveau' ||
+		{ echo "modprobe's configuration does not keep it out"; return 1; }
+	grep -q '^nouveau ' /proc/modules && { echo "nouveau is loaded"; return 1; }
+	echo "on the command line and in modprobe.d; not loaded"
+}
+
 # On the live session, the medium checks out against the ISO's own list: the
 # check that tells someone their stick was written badly. It runs once the
 # system is up, reading the whole medium at idle priority.
@@ -1040,6 +1051,7 @@ check decisions_skipped_without_a_model decisions_skipped_without_a_model
 check login_screen_is_omnias login_screen_is_omnias
 check welcome_panel_is_omnias welcome_panel_is_omnias
 check firstboot_waits_to_be_asked firstboot_waits_to_be_asked
+check nouveau_is_kept_out nouveau_is_kept_out
 if live_boot; then
 	check medium_checks_out medium_checks_out
 fi
@@ -1800,6 +1812,7 @@ installer_puts_omnia_on_a_disk() {
 	wrong=
 	grep -q "root=UUID=$(blkid -s UUID -o value "$root") " "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong root-not-by-uuid"
 	grep -q 'lsm=[^ ]*bpf' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong no-bpf-lsm"
+	grep -q 'modprobe.blacklist=nouveau' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong nouveau-not-kept-out"
 	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
 	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
 	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"

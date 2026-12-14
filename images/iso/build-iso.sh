@@ -197,6 +197,18 @@ chmod 600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
 chroot "$ROOTFS" systemctl disable systemd-networkd.service >/dev/null 2>&1 || true
 chroot "$ROOTFS" systemctl enable NetworkManager.service systemd-resolved.service >/dev/null 2>&1
 
+# nouveau stays out. Omnia draws no desktop, so it gains nothing from it, and on
+# the newest NVIDIA GPUs (RTX 50) it can hang the screen at boot; the firmware's
+# framebuffer is enough for a console, and first-boot setup installs NVIDIA's
+# own driver, which keeps it out too. The kernel's command line says the same
+# for the live session and the installed system's first boot, whose initrd was
+# made before this file.
+cat > "$ROOTFS/etc/modprobe.d/omnia-no-nouveau.conf" <<'EOF'
+# Omnia: a text console needs no nouveau, and it can hang new NVIDIA GPUs.
+blacklist nouveau
+options nouveau modeset=0
+EOF
+
 # The module must have been built for the image's kernel, not the build host's.
 KVER=$(ls "$ROOTFS/lib/modules" | sort -V | tail -1)
 [ -f "$ROOTFS/lib/modules/$KVER/updates/dkms/omnia_kmod.ko" ] ||
@@ -235,17 +247,27 @@ set timeout=5
 set default=0
 
 menuentry "Omnia OS $VERSION (live)" {
-	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 ---
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau console=ttyS0,115200 console=tty0 ---
 	initrd /casper/initrd
 }
 
 menuentry "Install Omnia OS $VERSION" {
-	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 omnia.install ---
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau console=ttyS0,115200 console=tty0 omnia.install ---
+	initrd /casper/initrd
+}
+
+menuentry "Omnia OS $VERSION (live, safe graphics)" {
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau nomodeset console=ttyS0,115200 console=tty0 ---
+	initrd /casper/initrd
+}
+
+menuentry "Install Omnia OS $VERSION (safe graphics)" {
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau nomodeset console=ttyS0,115200 console=tty0 omnia.install ---
 	initrd /casper/initrd
 }
 
 menuentry "Omnia OS $VERSION (live) - run the self-test" {
-	linux /casper/vmlinuz boot=casper lsm=$LSM console=ttyS0,115200 console=tty0 omnia.selftest ---
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau console=ttyS0,115200 console=tty0 omnia.selftest ---
 	initrd /casper/initrd
 }
 EOF

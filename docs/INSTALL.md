@@ -317,6 +317,7 @@ remove them.
 | Symptom | Cause |
 |---|---|
 | The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
+| The screen freezes or goes black while booting | Choose the boot menu's "safe graphics" entry. It boots with `nomodeset`, a basic display, which is all a text console needs |
 | No network | `omni wifi` says what the machine has and what is in range. A Wi-Fi chip that does not show up has no driver in this kernel; `omni devices` lists it |
 | `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |
 | A sentence at the prompt just says "command not found" | It starts with a command's name, or isn't two or more words. Start it with a word like "is", "what", "how" or "show", or use `omni chat` |
