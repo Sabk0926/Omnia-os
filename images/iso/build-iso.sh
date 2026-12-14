@@ -250,6 +250,12 @@ menuentry "Omnia OS $VERSION (live) - run the self-test" {
 }
 EOF
 
+# The list casper-md5check checks the medium against at every live boot, so a
+# stick that was written badly says so. Without it the check has nothing to
+# compare and reports a failure that means nothing.
+(cd "$ISO" && find . -type f ! -name md5sum.txt -print0 | sort -z |
+	xargs -0 md5sum > md5sum.txt)
+
 log "writing $OUT"
 grub-mkrescue -o "$OUT" "$ISO" -- -volid "OMNIA_$(echo "$VERSION" | tr . _)" 2>&1 |
 	grep -v '^xorriso\|^Drive\|^Media\|^Added\|^$' >&2 || true
