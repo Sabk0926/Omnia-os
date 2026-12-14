@@ -107,6 +107,8 @@ pub enum Command {
     Start {
         brief: bool,
     },
+    /// Wi-Fi: what is in range, joining and forgetting networks.
+    Wifi(crate::wifi::WifiCommand),
     /// Ask the decision model which of the given options fits a text.
     Decide(Decide),
     /// Ask the machine a question. Empty: a conversation at the terminal.
@@ -209,13 +211,14 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 25] = [
+const SUBCOMMANDS: [&str; 26] = [
     "agent",
     "events",
     "ask",
     "why",
     "chat",
     "start",
+    "wifi",
     "decide",
     "intent",
     "act",
@@ -570,6 +573,7 @@ fn command_from(
             None => Err("undo which change? omni changes lists them".into()),
         },
         "start" => Ok(Command::Start { brief: false }),
+        "wifi" | "wi-fi" => crate::wifi::parse(rest).map(Command::Wifi),
         "decide" => Ok(Command::Decide(Decide {
             text: rest.to_vec(),
             ..Decide::default()
@@ -736,6 +740,10 @@ USAGE
                                 daemon; Omnia's part is taken back if any is
                                 worse. Needs root; asks first unless --yes
   omni update --check           what would be updated, changing nothing
+  omni wifi                     the network, and the Wi-Fi networks in range
+  omni wifi connect NAME        join a Wi-Fi network; asks for its password.
+                                --hidden for one that does not show. Needs root
+  omni wifi forget NAME         leave it, and forget its password. Needs root
 
 ASK THE MACHINE
   omni chat                     a conversation about this machine: disk, memory,

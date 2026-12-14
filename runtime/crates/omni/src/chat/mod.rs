@@ -532,6 +532,7 @@ mod tests {
             gemma,
             tier: "orchestrator".into(),
             setup: None,
+            network: None,
         };
         let shell = without_model(&models(Model::Missing), true);
         assert!(shell.starts_with("Read as a question."), "{shell}");

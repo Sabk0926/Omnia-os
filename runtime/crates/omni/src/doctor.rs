@@ -30,6 +30,7 @@ pub fn run(context: &Context, offline: bool, json: bool) -> Result<i32> {
         decisions(context, &mut report);
     }
     kernel(&mut report);
+    network(&mut report);
     workspace(context, &mut report);
     packages(context, &mut report);
     let failures = capabilities(context, &mut report);
@@ -204,6 +205,31 @@ fn queue_rows(queue: &serde_json::Value) -> Vec<(String, String)> {
         }
     }
     rows
+}
+
+/// The network: whether the machine is online, and each device's state.
+fn network(report: &mut Report) {
+    let devices = crate::wifi::devices();
+    if devices.is_empty() {
+        report.section(
+            "network",
+            vec![(
+                "status".into(),
+                "unknown: NetworkManager is not answering".into(),
+            )],
+        );
+        return;
+    }
+    let mut rows = vec![("status".into(), crate::wifi::summary(&devices))];
+    for d in &devices {
+        let what = if d.connection.is_empty() {
+            format!("{}, {}", d.kind, d.state)
+        } else {
+            format!("{}, {}, {}", d.kind, d.state, d.connection)
+        };
+        rows.push((d.name.clone(), what));
+    }
+    report.section("network", rows);
 }
 
 fn kernel(report: &mut Report) {

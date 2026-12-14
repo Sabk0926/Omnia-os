@@ -39,6 +39,18 @@ pub struct Models {
     pub tier: String,
     /// First-boot setup's one line, while it has one to say.
     pub setup: Option<String>,
+    /// The network, in one line (`wifi::summary`). `None` where it could not
+    /// be read (no NetworkManager).
+    pub network: Option<String>,
+}
+
+impl Models {
+    /// Whether the line about the network says it is down.
+    fn offline(&self) -> Option<&str> {
+        self.network
+            .as_deref()
+            .filter(|n| n.starts_with("not connected") || n.starts_with("no network"))
+    }
 }
 
 impl Models {
@@ -64,6 +76,10 @@ impl Models {
             gemma,
             tier,
             setup: setup_line(&omnia_core::paths::firstboot_dir()),
+            network: {
+                let devices = crate::wifi::devices();
+                (!devices.is_empty()).then(|| crate::wifi::summary(&devices))
+            },
         }
     }
 }
@@ -220,6 +236,11 @@ pub fn guide(models: &Models, colour: bool) -> String {
     if let Some(setup) = &models.setup {
         out.push_str(&format!("  First-boot setup                     {setup}\n"));
     }
+    if let Some(network) = &models.network {
+        out.push_str(&format!(
+            "  Network                              {network}\n"
+        ));
+    }
     out.push_str(&format!(
         "\n{}\n",
         paint(
@@ -256,6 +277,10 @@ pub fn panel(models: &Models, colour: bool) -> String {
     ];
     if let Some(setup) = &models.setup {
         lines.push((format!("First-boot setup: {setup}"), false));
+    }
+    if let Some(offline) = models.offline() {
+        // First-boot setup and updates need it, so say so where it is seen.
+        lines.push((format!("Network: {offline}"), false));
     }
     let width = lines
         .iter()
@@ -345,6 +370,7 @@ mod tests {
             gemma: Model::Downloading(42),
             tier: "orchestrator".into(),
             setup: Some("downloading Gemma".into()),
+            network: Some("wired (enp3s0)".into()),
         };
         let panel = panel(&models, false);
         let lines: Vec<&str> = panel.lines().collect();
@@ -354,5 +380,21 @@ mod tests {
         assert!(panel.contains("Laya ready · Gemma downloading 42%"));
         assert!(panel.contains("omni start"));
         assert!(guide(&models, false).contains("First-boot setup"));
+        assert!(guide(&models, false).contains("Network                              wired"));
+        assert!(!panel.contains("Network"), "connected: nothing to say");
+        let offline = Models {
+            network: Some(crate::wifi::summary(&[crate::wifi::Device {
+                name: "wlp2s0".into(),
+                kind: "wifi".into(),
+                state: "disconnected".into(),
+                connection: String::new(),
+            }])),
+            ..models
+        };
+        let shown = super::panel(&offline, false);
+        assert!(shown.contains("Network: not connected"), "{shown}");
+        let lines: Vec<&str> = shown.lines().collect();
+        let width = lines[0].chars().count();
+        assert!(lines.iter().all(|l| l.chars().count() == width), "{shown}");
     }
 }

@@ -3,7 +3,7 @@
 #
 #   sudo omnia-install [--disk DISK] [--user NAME] [--password-file FILE]
 #                      [--hostname NAME] [--kernel-args ARGS] [--models | --no-models]
-#                      [--yes] [--reboot]
+#                      [--wifi NAME [--wifi-password-file FILE]] [--yes] [--reboot]
 #
 # Run from the live session. What it installs is the image exactly as it was
 # built (the ISO's filesystem.squashfs), not whatever this live session has
@@ -26,6 +26,12 @@
 # boot (omnia-firstboot.service): Laya always, and Gemma on a machine with the
 # memory for it. Models are fetched only when someone asks, and this is where
 # they ask. --yes alone means yes; --no-models says no.
+#
+# With no network cable connected, it offers to join a Wi-Fi network first
+# (`omni wifi connect`), checks that the password works, and gives the
+# installed system that network, so its first boot can download what it
+# needs. --wifi NAME joins that one, with the password from the first line of
+# --wifi-password-file or asked for; like the user's, never on the command line.
 set -eu
 
 LSM_DEFAULT=landlock,lockdown,yama,integrity,apparmor,bpf
@@ -40,6 +46,7 @@ usage() {
 }
 
 DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT= MODELS=
+WIFI= WIFI_PASSWORD_FILE=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--disk) DISK=${2:?--disk needs a disk}; shift ;;
@@ -49,6 +56,8 @@ while [ $# -gt 0 ]; do
 	--kernel-args) KERNEL_ARGS=$2; shift ;;
 	--models) MODELS=yes ;;
 	--no-models) MODELS=no ;;
+	--wifi) WIFI=${2:?--wifi needs a network name}; shift ;;
+	--wifi-password-file) WIFI_PASSWORD_FILE=${2:?--wifi-password-file needs a file}; shift ;;
 	--yes) YES=1 ;;
 	--reboot) REBOOT=1 ;;
 	-h | --help) usage 0 ;;
@@ -149,6 +158,43 @@ elif [ -z "$MODELS" ]; then
 	case $answer in [nN]*) MODELS=no ;; *) MODELS=yes ;; esac
 fi
 
+# --- the network -------------------------------------------------------------
+#
+# The installed system's first boot downloads drivers and models, and later
+# updates. With no cable connected, offer Wi-Fi now: joined here, so the
+# password is known to work, and carried over below.
+online() { [ -n "$(ip route show default 2>/dev/null)" ]; }
+has_wifi() { nmcli -t -f TYPE device 2>/dev/null | grep -qx wifi; }
+WIFI_JOINED=
+join_wifi() {
+	if [ -n "$WIFI_PASSWORD_FILE" ]; then
+		head -n 1 "$WIFI_PASSWORD_FILE" | omni wifi connect "$1"
+	else
+		omni wifi connect "$1"
+	fi
+}
+if [ -n "$WIFI" ]; then
+	has_wifi || die "--wifi $WIFI: this machine has no Wi-Fi device, or its driver is not loaded"
+	join_wifi "$WIFI" || die "could not join $WIFI; nothing was changed"
+	WIFI_JOINED=$WIFI
+elif [ -z "$YES" ] && ! online && has_wifi; then
+	say ""
+	say "No network cable is connected. The installed system needs a network on its"
+	say "first boot, for drivers, models and updates. Join a Wi-Fi network now, and it"
+	say "will have it too."
+	while [ -z "$WIFI_JOINED" ]; do
+		omni wifi || true
+		printf 'Wi-Fi network to join (Enter to skip): '
+		read -r name
+		[ -n "$name" ] || break
+		if join_wifi "$name"; then
+			WIFI_JOINED=$name
+		else
+			say "That did not work; try again, or press Enter to skip."
+		fi
+	done
+fi
+
 if [ -z "$YES" ]; then
 	say ""
 	say "Everything on $(describe "$DISK") will be erased."
@@ -209,6 +255,15 @@ printf '127.0.0.1\tlocalhost\n127.0.1.1\t%s\n' "$HOST" > "$T/etc/hosts"
 rm -f "$T/etc/casper.conf"
 # The live session's login hint ("log in as omnia, no password").
 rm -f "$T/etc/issue.d/90-omnia-live.issue"
+# The Wi-Fi network joined above, so the installed system has it from its
+# first boot. Only the profile `omni wifi connect` wrote: root's alone.
+if [ -n "$WIFI_JOINED" ]; then
+	mkdir -p "$T/etc/NetworkManager/system-connections"
+	for profile in /etc/NetworkManager/system-connections/omnia-wifi-*.nmconnection; do
+		[ -e "$profile" ] || continue
+		install -m 600 -o root -g root "$profile" "$T/etc/NetworkManager/system-connections/"
+	done
+fi
 # What omnia-firstboot.service needs to see before it downloads anything.
 if [ "$MODELS" = yes ]; then
 	mkdir -p "$T/var/lib/omnia/firstboot"
@@ -265,6 +320,9 @@ sync
 
 say ""
 say "Omnia OS is installed on $DISK. Log in as $USER_NAME after restarting."
+if [ -n "$WIFI_JOINED" ]; then
+	say "It joins the Wi-Fi network $WIFI_JOINED by itself."
+fi
 if [ "$MODELS" = yes ]; then
 	say "On its first boot with a network it downloads the models in the background;"
 	say "omni start shows how far it has got."

@@ -42,6 +42,7 @@ mod router;
 mod start;
 mod update;
 mod why;
+mod wifi;
 
 use args::{Command, Invocation};
 use context::Context;
@@ -87,6 +88,7 @@ fn run() -> i32 {
         Command::Chat { ref question } => Some(chat::run(question, invocation.json)),
         Command::Decide(ref decide) => Some(decide::run(decide, invocation.json)),
         Command::Start { brief } => Some(start::run(brief)),
+        Command::Wifi(ref wifi) => Some(wifi::run(wifi, invocation.json)),
         Command::Intent { ref words } => Some(router::run(words)),
         Command::Act {
             ref id,
@@ -162,6 +164,7 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         | Command::Chat { .. }
         | Command::Decide(_)
         | Command::Start { .. }
+        | Command::Wifi(_)
         | Command::Intent { .. }
         | Command::Act { .. }
         | Command::Actions

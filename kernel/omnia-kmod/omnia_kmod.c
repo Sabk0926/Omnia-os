@@ -40,6 +40,11 @@
 
 #include "omnia_abi.h"
 
+/* from_timer() became timer_container_of() in 6.16, and is gone in 7.0. */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 16, 0)
+#define timer_container_of(var, timer, field) from_timer(var, timer, field)
+#endif
+
 #define OMNIA_WATCHDOG_SECS	30
 
 MODULE_LICENSE("GPL");
@@ -176,7 +181,7 @@ EXPORT_SYMBOL_GPL(omnia_post_event);
 
 static void omnia_watchdog_fn(struct timer_list *t)
 {
-	struct omnia_dev *dev = from_timer(dev, t, watchdog);
+	struct omnia_dev *dev = timer_container_of(dev, t, watchdog);
 	u64 now = omnia_now_ns();
 	bool stalled;
 
@@ -450,7 +455,11 @@ static const struct file_operations omnia_fops = {
 	.poll		= omnia_poll,
 	.unlocked_ioctl	= omnia_ioctl,
 	.compat_ioctl	= compat_ptr_ioctl,
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+	/* Not seekable. From 6.12 that is what no .llseek means, and
+	 * no_llseek is gone. */
 	.llseek		= no_llseek,
+#endif
 };
 
 static struct miscdevice omnia_misc = {
@@ -500,7 +509,7 @@ static int __init omnia_init(void)
 	return 0;
 
 err_timer:
-	del_timer_sync(&omnia->watchdog);
+	timer_delete_sync(&omnia->watchdog);
 	kfifo_free(&omnia->fifo);
 err_free:
 	kfree(omnia);
@@ -511,7 +520,7 @@ err_free:
 static void __exit omnia_exit(void)
 {
 	misc_deregister(&omnia_misc);
-	del_timer_sync(&omnia->watchdog);
+	timer_delete_sync(&omnia->watchdog);
 	if (omnia->executor)
 		put_pid(omnia->executor);
 	kfifo_free(&omnia->fifo);
