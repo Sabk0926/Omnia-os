@@ -84,6 +84,8 @@ USAGE
 TIERS
   orchestrator   Gemma 4 E2B, 3.3 GB. The default, and the floor
   desktop        Gemma 4 E4B, 5.2 GB
+  large          Gemma 4 12B, 7.0 GB: for a GPU that holds it
+  xlarge         Gemma 4 26B-A4B, 14.4 GB: 4B of it active per token
   decisions      Laya, 0.4 GB: not a tier, a classifier that picks among
                  answers and says how sure it is
 

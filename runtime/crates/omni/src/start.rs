@@ -125,13 +125,17 @@ pub fn gemma_says(model: &Model, tier: &str) -> String {
         Model::Stopped => "downloaded, not running: sudo systemctl start omnia-modeld".into(),
         Model::Downloading(p) => format!("downloading, {p}%"),
         Model::Missing => {
-            let size = tier
-                .parse::<Tier>()
-                .ok()
-                .and_then(omnia_model::pinned)
+            let tier = tier.parse::<Tier>().unwrap_or(Tier::Orchestrator);
+            let size = omnia_model::pinned(tier)
                 .map(|p| p.size_gb())
                 .unwrap_or_else(|| "3.3 GB".into());
-            format!("not downloaded: sudo omnia-modeld fetch  ({size}, needs 8 GB of memory)")
+            let needs = match tier {
+                Tier::Desktop => "needs 16 GB of memory",
+                Tier::Large => "needs a GPU that holds it",
+                Tier::XLarge => "needs a large GPU, or 32 GB of memory beside one",
+                _ => "needs 8 GB of memory",
+            };
+            format!("not downloaded: sudo omnia-modeld fetch  ({size}, {needs})")
         }
     }
 }
@@ -326,6 +330,8 @@ mod tests {
         assert!(laya_says(&Model::Stopped).contains("systemctl start omnia-decisions"));
         assert!(gemma_says(&Model::Missing, "orchestrator").contains("3.3 GB"));
         assert!(gemma_says(&Model::Missing, "desktop").contains("5.2 GB"));
+        assert!(gemma_says(&Model::Missing, "large").contains("7.0 GB, needs a GPU"));
+        assert!(gemma_says(&Model::Missing, "xlarge").contains("14.4 GB"));
         assert_eq!(
             gemma_says(&Model::Downloading(42), "desktop"),
             "downloading, 42%"

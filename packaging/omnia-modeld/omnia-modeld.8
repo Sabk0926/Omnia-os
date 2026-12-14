@@ -198,8 +198,20 @@ Omnia depends on must work with it.
 .TP
 .B desktop
 Gemma 4 E4B, quantization-aware q4_0, 5.2 GB.
+.TP
+.B large
+Gemma 4 12B, quantization-aware q4_0, 7.0 GB. Dense: for a machine with a GPU
+that holds it whole.
+.TP
+.B xlarge
+Gemma 4 26B-A4B, quantization-aware q4_0, 14.4 GB. A mixture of experts with
+about 4B of its 26B parameters active per token, so it answers about as fast
+as a 4B model while knowing what a 26B one does. For a large GPU, or a smaller
+one with the memory to keep the experts beside it
+.RB ( "gpu_layers auto"
+puts them in system memory when the GPU cannot hold them).
 .PP
-Both are Apache-2.0 and need no account or token to download.
+All are Apache-2.0 and need no account or token to download.
 .SH THE DECISION MODEL
 Laya, a ModernBERT-large classifier converted to GGUF by ggml-org, Q8_0,
 0.4 GB, Apache-2.0. Not a tier: it writes nothing, it chooses. The router asks
