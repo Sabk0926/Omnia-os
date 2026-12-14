@@ -360,6 +360,31 @@ welcome_panel_is_omnias() {
 	echo "Omnia's panel, with the models' state; Ubuntu's welcome off"
 }
 
+# nouveau never loads: it can hang the newest NVIDIA GPUs' screens at boot,
+# and a text console needs none of it. Kept out on the kernel's command line,
+# which covers the initrd, and in modprobe's configuration, which covers later.
+nouveau_is_kept_out() {
+	grep -qw 'modprobe.blacklist=nouveau' /proc/cmdline || { cat /proc/cmdline; return 1; }
+	modprobe --showconfig 2>/dev/null | grep -qx 'blacklist nouveau' ||
+		{ echo "modprobe's configuration does not keep it out"; return 1; }
+	grep -q '^nouveau ' /proc/modules && { echo "nouveau is loaded"; return 1; }
+	echo "on the command line and in modprobe.d; not loaded"
+}
+
+# On the live session, the medium checks out against the ISO's own list: the
+# check that tells someone their stick was written badly. It runs once the
+# system is up, reading the whole medium at idle priority.
+medium_checks_out() {
+	for _ in $(seq 120); do
+		[ -s /run/casper-md5check.json ] && break
+		sleep 5
+	done
+	result=$(cat /run/casper-md5check.json 2>/dev/null)
+	printf '%s' "$result" | grep -q '"result": *"pass"' ||
+		{ echo "casper-md5check: ${result:-no result}"; systemctl status casper-md5check --no-pager 2>&1 | tail -5; return 1; }
+	echo "every file on the medium matches md5sum.txt"
+}
+
 # First-boot setup downloads nothing unless someone asked: never on the live
 # session, and not on CI's install, which says --no-models.
 firstboot_waits_to_be_asked() {
@@ -1026,6 +1051,10 @@ check decisions_skipped_without_a_model decisions_skipped_without_a_model
 check login_screen_is_omnias login_screen_is_omnias
 check welcome_panel_is_omnias welcome_panel_is_omnias
 check firstboot_waits_to_be_asked firstboot_waits_to_be_asked
+check nouveau_is_kept_out nouveau_is_kept_out
+if live_boot; then
+	check medium_checks_out medium_checks_out
+fi
 check chat_without_a_model_shows_evidence chat_without_a_model_shows_evidence
 prepare_model
 check modeld_serves_through_its_unit modeld_serves_through_its_unit
@@ -1783,6 +1812,7 @@ installer_puts_omnia_on_a_disk() {
 	wrong=
 	grep -q "root=UUID=$(blkid -s UUID -o value "$root") " "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong root-not-by-uuid"
 	grep -q 'lsm=[^ ]*bpf' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong no-bpf-lsm"
+	grep -q 'modprobe.blacklist=nouveau' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong nouveau-not-kept-out"
 	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
 	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
 	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"

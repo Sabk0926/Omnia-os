@@ -295,7 +295,7 @@ GRUB_DISABLE_OS_PROBER=true
 GRUB_TERMINAL="console serial"
 GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
 # bpf in the LSM list is what lets Omnia's guard enforce (DESIGN.md, the guard).
-GRUB_CMDLINE_LINUX="lsm=${lsm:-$LSM_DEFAULT}"
+GRUB_CMDLINE_LINUX="lsm=${lsm:-$LSM_DEFAULT} modprobe.blacklist=nouveau"
 GRUB_CMDLINE_LINUX_DEFAULT="$KERNEL_ARGS"
 GRUB
 in_target update-initramfs -u -k all >/dev/null
