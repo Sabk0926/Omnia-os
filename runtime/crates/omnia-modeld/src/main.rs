@@ -39,6 +39,7 @@ mod fetch;
 mod front;
 mod gpu;
 mod gpucmd;
+mod gpusetup;
 mod plan;
 mod queue;
 mod serve;
@@ -152,6 +153,7 @@ fn run() -> i32 {
                 &fetch::Wanted::decisions(),
                 &omnia_core::paths::models_dir(),
                 headroom,
+                false,
             )
         }
         ["fetch", tier] => fetch(settings, tier),
@@ -289,7 +291,12 @@ fn fetch(settings: &Settings, tier: &str) -> i32 {
         return 2;
     };
     let headroom = settings.modeld.memory_headroom_mb.saturating_mul(1 << 20);
-    fetch::run(&wanted, &omnia_core::paths::models_dir(), headroom)
+    fetch::run(
+        &wanted,
+        &omnia_core::paths::models_dir(),
+        headroom,
+        plan::on_gpu(settings),
+    )
 }
 
 fn serve_decisions(settings: &Settings) -> i32 {

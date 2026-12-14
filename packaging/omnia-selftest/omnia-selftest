@@ -1531,8 +1531,9 @@ decisions_stop_cleanly() {
 # enough to prove the exception to the model server's sandbox: given that node
 # by `omnia-modeld gpu on`, the server sees it and nothing else, can open it
 # as itself, says plainly that it found no Vulkan GPU there and serves on the
-# CPU, and has it taken back by `gpu off`. The Vulkan backend comes from the
-# test disk's gpu repository, as it would from Omnia's.
+# CPU, and has it taken back by `gpu off`. The Vulkan backend is installed
+# from the image's own copy, as first-boot setup does, with libvulkan1 from
+# the test disk's gpu repository in Ubuntu's place.
 
 GPU_DROPIN=/etc/systemd/system/omnia-modeld.service.d/50-omnia-gpu.conf
 GPU_BACKEND=/usr/lib/omnia/llama/libggml-vulkan.so
@@ -1552,11 +1553,21 @@ gpu_waits_for_its_backend() {
 	echo "no backend: the CPU, and gpu on refuses, saying how to get it"
 }
 
-gpu_backend_installs_from_a_repository() {
+# QEMU's display adapter is no GPU to set up, and first-boot setup says so.
+gpu_setup_finds_none_here() {
+	out=$(omnia-modeld gpu status 2>&1)
+	printf '%s' "$out" | grep -q 'gpus .*none that setup would use' || { printf '%s\n' "$out"; return 1; }
+	echo "no NVIDIA or AMD GPU: setup sizes Gemma to memory, as before"
+}
+
+gpu_backend_installs_from_the_image() {
+	version=$(dpkg-query -W -f '${Version}' omnia-llama)
+	deb=$(ls /var/cache/omnia/packages/omnia-llama-vulkan_"$version"_*.deb 2>/dev/null | head -1)
+	[ -n "$deb" ] || { ls /var/cache/omnia/packages; echo "the image has no omnia-llama-vulkan $version"; return 1; }
 	[ -f "$UPDATES/gpu/InRelease" ] || { echo "the test disk has no gpu repository"; return 1; }
 	use_repository gpu
 	out=$( (apt-get update && DEBIAN_FRONTEND=noninteractive \
-		apt-get install -y --no-install-recommends omnia-llama-vulkan) 2>&1) ||
+		apt-get install -y --no-install-recommends "$deb") 2>&1) ||
 		{ printf '%s\n' "$out" | tail -8; return 1; }
 	[ -f "$GPU_BACKEND" ] || { echo "no $GPU_BACKEND"; return 1; }
 	echo "omnia-llama-vulkan $(dpkg-query -W -f '${Version}' omnia-llama-vulkan)," \
@@ -1635,7 +1646,8 @@ check router_eval_runs_with_the_decision_model router_eval_runs_with_the_decisio
 check decisions_stop_cleanly decisions_stop_cleanly
 prepare_model
 check gpu_waits_for_its_backend gpu_waits_for_its_backend
-check gpu_backend_installs_from_a_repository gpu_backend_installs_from_a_repository
+check gpu_setup_finds_none_here gpu_setup_finds_none_here
+check gpu_backend_installs_from_the_image gpu_backend_installs_from_the_image
 check gpu_is_given_its_device_file_and_no_other gpu_is_given_its_device_file_and_no_other
 check gpu_off_takes_it_back gpu_off_takes_it_back
 gpu_tidy

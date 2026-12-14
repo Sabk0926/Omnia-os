@@ -51,7 +51,7 @@ software emulation when there's no KVM.
 |---|---|
 | `omnia-cli` | `/usr/bin/omni` and its man page |
 | `omnia-llama` | llama.cpp's `llama-server` from release b12868 (commit checked), built for every x86-64 CPU level, in `/usr/lib/omnia/llama/`. No TLS, model downloading or web UI |
-| `omnia-llama-vulkan` | the same release's Vulkan backend, which `llama-server` loads from its directory when installed: AMD and Intel GPUs through Mesa, NVIDIA through NVIDIA's driver. Not in the image; first-boot setup installs it where it finds a GPU |
+| `omnia-llama-vulkan` | the same release's Vulkan backend, which `llama-server` loads from its directory when installed: AMD and Intel GPUs through Mesa, NVIDIA through NVIDIA's driver. Not installed in the image, but kept in it, in `/var/cache/omnia/packages`, for first-boot setup to install where it finds a GPU |
 | `omnia-modeld` | `/usr/sbin/omnia-modeld` and `omnia-modeld.service`, which runs that server on loopback, sandboxed, as a dynamic user |
 | `omnia-daemon` | `/usr/sbin/omniad` and `omniad.service`, which runs in `omnia.slice`, reads the module's event ring, watches failed units, disk, memory pressure and heat, and claims the executor role only while the guard is active |
 | `omnia-kmod-dkms` | the kernel module as DKMS source, rebuilt for every installed kernel |
