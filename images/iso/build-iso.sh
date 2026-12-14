@@ -88,6 +88,9 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #                                and nftables let it share a connection as a
 #                                hotspot (addresses, and the NAT behind them)
 #   systemd-resolved, iproute2   names and addresses
+#   zstd                         what initramfs-tools compresses the boot image
+#                                with; without it, it falls back to gzip, which
+#                                is several times slower: minutes, on a USB drive
 #   sudo                         the live user administers the machine
 #   apt                          not in mmdebstrap's minbase on Ubuntu, where it
 #                                is Priority: important rather than required --
@@ -102,7 +105,7 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #   squashfs-tools               copies with
 PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
 ca-certificates systemd-resolved
-network-manager wpasupplicant wireless-regdb dnsmasq-base nftables
+network-manager wpasupplicant wireless-regdb dnsmasq-base nftables zstd
 linux-image-generic-hwe-24.04 linux-headers-generic-hwe-24.04 linux-tools-generic-hwe-24.04
 casper initramfs-tools dkms
 grub2-common grub-pc-bin grub-efi-amd64-bin

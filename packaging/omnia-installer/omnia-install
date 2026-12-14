@@ -298,6 +298,7 @@ GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
 GRUB_CMDLINE_LINUX="lsm=${lsm:-$LSM_DEFAULT} modprobe.blacklist=nouveau"
 GRUB_CMDLINE_LINUX_DEFAULT="$KERNEL_ARGS"
 GRUB
+say "Building the boot image (a few minutes; longer on a USB drive)"
 in_target update-initramfs -u -k all >/dev/null
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
