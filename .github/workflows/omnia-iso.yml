@@ -19,11 +19,16 @@
 
 name: Omnia ISO
 
+# A change that touches only Markdown or docs/ builds nothing: no package or
+# image contains them. GitHub ignores paths-ignore on tag pushes, so a release
+# always builds.
 on:
   push:
     branches: [main]
     tags: ['omnia-v*']
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+    paths-ignore: ['**.md', 'docs/**']
   workflow_dispatch:
 
 permissions:
