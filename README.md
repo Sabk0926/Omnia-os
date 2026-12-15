@@ -15,11 +15,35 @@ a sandboxed userspace driver, keeping it only if the device returns sane data.
 
 This isn't Ubuntu with a chatbot in the dock.
 
-**Try it:** download the live ISO from the
-[0.8.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.0), then
-follow [docs/INSTALL.md](docs/INSTALL.md) to run it in a VM or from USB, or to install
-the packages on an Ubuntu 24.04 you already have.
-[images/BUILDING.md](images/BUILDING.md) covers building the ISO.
+## Install it
+
+Download **[omnia-0.8.0-amd64.iso](https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.0/omnia-0.8.0-amd64.iso)**
+(1.1 GB) from the [0.8.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.0),
+then pick one way to run it:
+
+| You want to | Do this | Your own disks |
+|---|---|---|
+| Try it safely on the PC you have | [Run it in a virtual machine](docs/INSTALL.md#2-run-it-in-a-virtual-machine): VMware, VirtualBox, Hyper-V or QEMU | Untouched |
+| Run it on a real PC, without installing | [Boot it from a USB stick](docs/INSTALL.md#3-or-boot-a-pc-from-usb) | Untouched |
+| Keep it, on a spare PC or a USB drive | [Install it on a disk](docs/INSTALL.md#4-install-it-on-a-disk) | Only the disk you choose is erased |
+| Add it to an Ubuntu 24.04 you have | [Install the packages](docs/INSTALL.md#6-install-the-packages-on-an-existing-ubuntu-2404) with apt | Kept |
+
+Every way needs an x86-64 (amd64) machine with **Secure Boot turned off**, and 8 GB of
+memory to run the local model. A GPU is optional; a VM's models run on the CPU.
+
+**Quickest: VMware Workstation on Windows or Linux**
+
+1. **Create a New Virtual Machine** → Typical → **I will install the operating system
+   later** → Linux, **Ubuntu 64-bit** → a 32 GB disk.
+2. **Customize Hardware:** Memory **8 GB**, Processors **4**, and under CD/DVD choose
+   **Use ISO image file** and pick the ISO.
+3. **Power on**, choose **Omnia OS 0.8.0 (live)**, and log in as `omnia`, with no
+   password.
+4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.8.0** instead.
+
+The [full guide](docs/INSTALL.md) has every way step by step, what to do the first time,
+and a [list of fixes](docs/INSTALL.md#when-something-goes-wrong) for when something goes
+wrong. [images/BUILDING.md](images/BUILDING.md) covers building the ISO yourself.
 
 ## For AI agents: they propose, a person decides
 
