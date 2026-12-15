@@ -14,6 +14,11 @@ omnia-install \- install Omnia OS from the live session to a disk
 .RB [ \-\-kernel\-args
 .IR args ]
 .RB [ \-\-models | \-\-no\-models ]
+.RB [ \-\-wifi
+.IR name
+.RB [ \-\-wifi\-password\-file
+.IR file ]]
+.RB [ \-\-no\-boot\-entry ]
 .RB [ \-\-yes ]
 .RB [ \-\-reboot ]
 .SH DESCRIPTION
@@ -25,7 +30,13 @@ The whole disk is used and everything on it is erased. It gets a GPT with a
 BIOS boot partition, a 512 MiB EFI system partition and an ext4 root, and
 GRUB for both BIOS and UEFI firmware. The UEFI bootloader is installed on the
 removable-media path, so the disk boots without a firmware boot entry, in a
-virtual machine, or after moving to another machine. The kernel command line
+virtual machine, or after moving to another machine. On a UEFI machine it
+also adds
+.B Omnia OS
+to the firmware's boot menu, last in its boot order, so the machine still
+starts what it started before, and the disk can be chosen by name: some
+firmware lists a USB drive only by its model, or not at all. The kernel
+command line
 keeps
 .B bpf
 in its list of security modules, so Omnia's guard enforces on the installed
@@ -85,6 +96,16 @@ Download the models on the first boot, without asking.
 .TP
 .B \-\-no\-models
 Do not download them, and do not ask.
+.TP
+.BI \-\-wifi " name"
+Join this Wi-Fi network first, and give the installed system the same. The
+password is asked for, or read from the first line of
+.BR \-\-wifi\-password\-file ;
+never taken on the command line. Without it, and with no network cable
+connected, the installer offers to join one.
+.TP
+.B \-\-no\-boot\-entry
+Leave the firmware's boot menu alone: for a disk meant for another machine.
 .TP
 .B \-\-yes
 Do not ask before erasing the disk. Without
