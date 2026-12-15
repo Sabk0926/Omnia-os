@@ -11,6 +11,20 @@ Omnia is alpha. Today there are three ways to run it:
 What none has yet: a desktop, Secure Boot, and an arm64 image for boards. See
 [Status](../README.md#status).
 
+**Which way?**
+
+| You have | Read |
+|---|---|
+| Windows, Linux or an Intel Mac, and want to try it without touching your disks | [1. Get the ISO](#1-get-the-iso), then [2. Run it in a virtual machine](#2-run-it-in-a-virtual-machine) |
+| A PC to boot from a USB stick, without installing | [1](#1-get-the-iso), then [3. Boot a PC from USB](#3-or-boot-a-pc-from-usb) |
+| A spare PC, a spare disk or a USB drive to keep Omnia on | [1](#1-get-the-iso), [3](#3-or-boot-a-pc-from-usb), then [4. Install it on a disk](#4-install-it-on-a-disk) |
+| Ubuntu 24.04 already installed | [6. Install the packages](#6-install-the-packages-on-an-existing-ubuntu-2404) |
+
+**Every way needs:** an x86-64 (amd64) machine; **Secure Boot turned off**, in the PC's
+firmware or the VM's settings; and 8 GB of memory to run the local model (4 GB runs
+everything else). A GPU is optional: an NVIDIA or AMD GPU makes the model faster on an
+installed PC, and in a VM the model runs on the CPU.
+
 ## 1. Get the ISO
 
 **Download it** from the release:
@@ -27,7 +41,7 @@ On Windows, `certutil -hashfile omnia-0.8.0-amd64.iso SHA256` prints the hash to
 compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
 `sha256sum -c`.
 
-The released ISO is the image that booted in CI and passed all 80 self-test checks, not a
+The released ISO is the image that booted in CI and passed every self-test check, not a
 rebuild of it. Newer releases are listed on the
 [releases page](https://github.com/Sabk0926/Omnia-os/releases).
 
@@ -44,18 +58,77 @@ To run something newer than the latest release, get an image another way:
 
 ## 2. Run it in a virtual machine
 
-This is the easiest way to try it. Any x86-64 hypervisor works.
+This is the easiest and safest way to try it: nothing outside the VM changes. Any x86-64
+hypervisor works. Whichever you use, the VM wants:
 
 | Setting | Value |
 |---|---|
 | Guest type | Ubuntu 64-bit, or Linux 64-bit |
-| CPUs | 2 or more. The model runs on the CPU, and more cores make it faster |
-| Memory | 4 GB, or **8 GB to try the local model**. On a live system the 3.3 GB model file is held in RAM |
-| Disk | none needed |
-| Firmware | BIOS or UEFI, both work. **Turn Secure Boot off** |
-| Network | the default NAT. The image configures any wired interface by DHCP |
+| CPUs | 4 if you can, 2 at least. The model runs on the CPU, and more cores make it faster |
+| Memory | **8 GB** to run the local model; 4 GB runs everything else. On a live system the 3.3 GB model file is held in RAM too |
+| Disk | 32 GB. The live system doesn't use it; installing does |
+| Firmware | BIOS or UEFI, both work. **Secure Boot off** |
+| Network | the default NAT. The image connects any wired interface by DHCP |
 
-**QEMU** on Linux, with KVM:
+A VM can't use the PC's GPU for the model (VMware, VirtualBox and Hyper-V don't pass
+NVIDIA GPUs through), so the model is sized to the VM's memory and runs on its CPUs.
+That's fine for trying Omnia; install it on a real PC for the GPU.
+
+### VMware Workstation (Windows or Linux)
+
+VMware Workstation Pro is free for personal use; download it from Broadcom's site.
+
+1. **File → New Virtual Machine**, and choose **Typical**.
+2. Choose **I will install the operating system later**. (Pointing the wizard at the ISO
+   here starts VMware's "Easy Install", which doesn't know Omnia.)
+3. Guest operating system: **Linux**, version **Ubuntu 64-bit**.
+4. Name it, for example `Omnia`, and give it a **32 GB** disk. Either disk option is fine.
+5. Click **Customize Hardware**:
+   - **Memory:** 8 GB (8192 MB).
+   - **Processors:** 4.
+   - **New CD/DVD:** choose **Use ISO image file** and browse to
+     `omnia-0.8.0-amd64.iso`. Leave **Connect at power on** ticked.
+   - **Network Adapter:** NAT.
+6. Click **Close**, then **Finish**. If you changed the firmware to UEFI (VM Settings →
+   Options → Advanced), leave **Enable secure boot** unticked.
+7. **Power on this virtual machine.** Click inside the window to type in it; Ctrl+Alt
+   gives the mouse and keyboard back to your PC.
+8. The boot menu appears. Choose **Omnia OS 0.8.0 (live)** to try it, or **Install Omnia
+   OS 0.8.0** to install it on the VM's disk (section 4).
+9. Log in and carry on at [5. First steps](#5-first-steps).
+
+After installing: in **VM → Settings → CD/DVD**, untick **Connected** so the VM starts
+from its disk. VMware Workstation Player and older versions have the same steps. On an
+Intel Mac, VMware Fusion works the same way: **Create a custom virtual machine**, Linux,
+Ubuntu 64-bit, then the memory, processors and ISO above.
+
+### VirtualBox (Windows, Linux or an Intel Mac)
+
+1. **Machine → New.** Name `Omnia`, ISO Image: pick `omnia-0.8.0-amd64.iso`, Type
+   **Linux**, Version **Ubuntu (64-bit)**, and tick **Skip Unattended Installation**.
+2. **Hardware:** Base Memory 8192 MB, Processors 4. **Enable EFI** can be off or on.
+3. **Hard Disk:** create one of 32 GB.
+4. **Finish**, then **Start**, and carry on from step 8 of the VMware steps.
+
+After installing, remove the ISO from the optical drive in **Settings → Storage**.
+
+### Hyper-V (Windows Pro or Enterprise)
+
+1. **New → Virtual Machine.** Generation 1 boots by BIOS and needs no other change. For
+   Generation 2, open the VM's **Settings → Security** afterwards and untick **Enable
+   Secure Boot**.
+2. Memory 8192 MB; untick **Use Dynamic Memory**, which starves the model.
+3. Networking: **Default Switch**. Disk: 32 GB.
+4. Installation options: **Install an operating system from a bootable image file**, and
+   pick the ISO.
+5. **Connect**, **Start**, then carry on from step 8 of the VMware steps.
+
+### virt-manager or GNOME Boxes (Linux)
+
+Create a VM from the ISO, choose **Ubuntu 24.04** as the OS, and give it the memory,
+CPUs and disk above.
+
+### QEMU (Linux, with KVM)
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G \
@@ -74,29 +147,29 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G -machine q35 \
     -nic user,model=virtio-net-pci
 ```
 
-**Other hypervisors:**
+To install, add a disk: `qemu-img create -f qcow2 omnia.qcow2 32G` and
+`-drive file=omnia.qcow2,if=virtio`.
 
-- **virt-manager or GNOME Boxes:** create a VM from the ISO and choose "Ubuntu 24.04"
-  as the OS.
-- **VirtualBox:** create a VM of type Linux / Ubuntu (64-bit), with no disk, and attach
-  the ISO as the optical drive.
-- **VMware:** the same as VirtualBox.
-- **Hyper-V:** a Generation 2 VM needs Secure Boot turned off in its settings. A
-  Generation 1 VM boots through BIOS and doesn't need that.
+### Apple Silicon Macs
 
-**Apple Silicon Macs** can only emulate x86-64, for example in UTM. Omnia boots there,
-but slowly, and the model is too slow to be useful. An arm64 image isn't built yet.
+They can only emulate x86-64, for example in UTM. Omnia boots there, but slowly, and the
+model is too slow to be useful. An arm64 image isn't built yet.
 
 ## 3. Or boot a PC from USB
 
 1. Write the ISO to a USB stick of at least 2 GB. This erases the stick.
    - **Linux:** `sudo dd if=omnia-0.8.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
      Check `/dev/sdX` with `lsblk` first: `dd` overwrites whatever device you name.
-   - **Windows:** use Rufus and choose DD image mode when it asks.
+   - **Windows:** use [Rufus](https://rufus.ie). Choose the stick under Device, click
+     SELECT and pick the ISO, click START, and choose **Write in DD Image mode** when it
+     asks.
    - **macOS, Windows or Linux:** balenaEtcher also works.
 2. In the PC's firmware settings, **turn off Secure Boot**. The image's GRUB isn't signed
    yet.
-3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc.
+3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc as they
+   start. Choose **Omnia OS 0.8.0 (live)**, or **Install Omnia OS 0.8.0** to install
+   (section 4). If the screen freezes or goes black, restart and choose the same entry
+   with **(safe graphics)**.
 4. **Get online.** A network cable works at once. For Wi-Fi, `omni wifi` lists the
    networks in range and `sudo omni wifi connect NAME` joins one (it asks for the
    password). The installer offers the same when no cable is connected, and the
@@ -113,19 +186,30 @@ Windows or another system.
 
 1. Boot the ISO as above, and pick **Install Omnia OS** from the boot menu. Or, from the
    live session, run `sudo omnia-install`.
-2. Choose the disk. The disk you booted from is never offered, and a disk smaller than
-   8 GB is refused; 32 GB leaves room for the model.
+2. Choose the disk. Each is listed by name, size and model, for example
+   `/dev/sdb  119.5G  USB Flash Disk`; tell them apart by size. The disk you booted from is
+   never offered, and a disk smaller than 8 GB is refused; 32 GB leaves room for the
+   model.
 3. Choose your user name and password. You'll use them to log in and for `sudo`.
    Then say whether to download Omnia's models on the first boot (the default is yes):
    Laya, the decision engine (0.4 GB), and with 8 GB of memory or more Gemma, which writes
-   answers and plans (3.3 GB, or 5.2 GB with 16 GB). They download in the background once
-   the network is up; `omni start` shows how far it has got.
+   answers and plans (3.3 GB, or 5.2 GB with 16 GB). With an NVIDIA or AMD GPU it sets
+   that up too and fetches a larger Gemma sized to it: 7.0 GB from 8 GB of GPU memory,
+   14.4 GB from 16 GB. For NVIDIA that installs NVIDIA's driver, and `omni start` asks you
+   to restart once before the GPU is used. They download in the background once the
+   network is up; `omni start` shows how far it has got.
 4. Type the disk's name (for example `sda`) to confirm. Nothing is written before this.
 5. When it says it's done, remove the ISO or USB stick and press Enter. The machine
    restarts into the installed system. On a UEFI PC the installer also adds **Omnia OS**
    to the firmware's boot menu (often F12, F11 or Esc): choose it there. It goes last
    in the boot order, so the PC still starts Windows, or whatever it started before, by
    default.
+
+**Installing onto a USB drive** works too, for example to carry Omnia between PCs and
+leave their own disks alone. You need two drives: a small stick with the ISO on it to
+boot from, and the drive to install onto, at least 32 GB. Plug both in, boot the small
+stick, and choose the other drive in step 2. A fast USB 3 drive matters: a slow one
+makes every start and every model load slow.
 
 It installs the image exactly as it was built, not anything you changed in the live
 session. The disk gets GRUB for both BIOS and UEFI, so it boots either way; Secure Boot
@@ -137,8 +221,16 @@ everything you do, the model included, stays across reboots.
 
 ## 5. First steps
 
-The boot menu has two entries: **Omnia OS (live)** and **run the self-test**. Choose
-the first.
+The ISO's boot menu has these entries:
+
+| Entry | What it does |
+|---|---|
+| **Omnia OS 0.8.0 (live)** | Runs Omnia from the ISO. Choose this to try it |
+| **Install Omnia OS 0.8.0** | Starts the installer (section 4) |
+| **… (safe graphics)** | The same two, with a basic display, for a screen that freezes or goes black |
+| **… run the self-test** | Checks that Omnia works on this machine, then stops |
+
+An installed system boots straight into Omnia.
 
 The machine boots to Omnia's login screen: its logo, its version, the machine's network
 address and where to start. On the live session, log in as **`omnia`**, which has no
@@ -211,7 +303,7 @@ model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of 
 and you are always served before it. Copy the example's directory to write your own
 (`man omni`, AGENTS AS APPLICATIONS).
 
-The second boot entry runs the same 79-check self-test that CI runs, and prints
+The **run the self-test** entry runs the same self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether
 Omnia works on a particular PC.
 
@@ -320,6 +412,10 @@ remove them.
 | Symptom | Cause |
 |---|---|
 | The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
+| The ISO's medium check fails, or a file is corrupt | The download or the stick is damaged. Check the ISO's SHA-256 (section 1), and write the stick again in DD mode |
+| The installer doesn't offer the drive you want | The drive the ISO booted from is never offered. Put the ISO on a second, small stick, boot that, and choose the drive |
+| After installing, the installed disk isn't in the boot menu | Shut the PC down fully and start it again, rather than restarting; turn off Fast Boot in the firmware; and choose **Omnia OS** in the boot menu |
+| Installing seems stuck at "Building the boot image" | It takes a few minutes, and longer on a USB drive. Leave it running |
 | The screen freezes or goes black while booting | Choose the boot menu's "safe graphics" entry. It boots with `nomodeset`, a basic display, which is all a text console needs |
 | No network | `omni wifi` says what the machine has and what is in range. A Wi-Fi chip that does not show up has no driver in this kernel; `omni devices` lists it |
 | `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |
