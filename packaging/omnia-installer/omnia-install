@@ -111,7 +111,7 @@ NOT_FROM_MEMORY="To install onto the drive this session started from, restart an
 candidates() {
 	lsblk -dnpo NAME,TYPE,RO | while read -r name type ro; do
 		[ "$type" = disk ] && [ "$ro" = 0 ] || continue
-		case $name in /dev/zram* | /dev/loop*) continue ;; esac
+		case $name in /dev/zram* | /dev/loop* | /dev/fd[0-9]*) continue ;; esac
 		[ "$name" = "$LIVE_DISK" ] && continue
 		echo "$name"
 	done
