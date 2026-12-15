@@ -3,7 +3,8 @@
 #
 #   sudo omnia-install [--disk DISK] [--user NAME] [--password-file FILE]
 #                      [--hostname NAME] [--kernel-args ARGS] [--models | --no-models]
-#                      [--wifi NAME [--wifi-password-file FILE]] [--yes] [--reboot]
+#                      [--wifi NAME [--wifi-password-file FILE]] [--no-boot-entry]
+#                      [--yes] [--reboot]
 #
 # Run from the live session. What it installs is the image exactly as it was
 # built (the ISO's filesystem.squashfs), not whatever this live session has
@@ -32,6 +33,13 @@
 # installed system that network, so its first boot can download what it
 # needs. --wifi NAME joins that one, with the password from the first line of
 # --wifi-password-file or asked for; like the user's, never on the command line.
+#
+# On a UEFI machine it also adds "Omnia OS" to the firmware's boot menu, so the
+# disk shows up there by name; some firmware lists a USB drive only by its
+# model, or not at all. The machine's default stays as it was: the entry goes
+# last in the boot order, so Windows, or whatever started first, still does.
+# --no-boot-entry leaves the firmware alone, for a disk meant for another
+# machine.
 set -eu
 
 LSM_DEFAULT=landlock,lockdown,yama,integrity,apparmor,bpf
@@ -41,12 +49,12 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'omnia-install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-	sed -n '4,6p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
 DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT= MODELS=
-WIFI= WIFI_PASSWORD_FILE=
+WIFI= WIFI_PASSWORD_FILE= BOOT_ENTRY=yes
 while [ $# -gt 0 ]; do
 	case $1 in
 	--disk) DISK=${2:?--disk needs a disk}; shift ;;
@@ -58,6 +66,7 @@ while [ $# -gt 0 ]; do
 	--no-models) MODELS=no ;;
 	--wifi) WIFI=${2:?--wifi needs a network name}; shift ;;
 	--wifi-password-file) WIFI_PASSWORD_FILE=${2:?--wifi-password-file needs a file}; shift ;;
+	--no-boot-entry) BOOT_ENTRY= ;;
 	--yes) YES=1 ;;
 	--reboot) REBOOT=1 ;;
 	-h | --help) usage 0 ;;
@@ -280,7 +289,13 @@ in_target useradd --create-home --shell /bin/bash --groups adm,sudo \
 printf '%s:%s\n' "$USER_NAME" "$PASSWORD" | in_target chpasswd
 
 # Live-boot is for the medium, and the installer for the live session.
+# Removing casper would rebuild the boot image at once, and it is rebuilt
+# below anyway: on a USB drive each build takes minutes, so only once.
+conf=$T/etc/initramfs-tools/update-initramfs.conf
+cp "$conf" "$conf.omnia-install"
+sed -i 's/^update_initramfs=.*/update_initramfs=no/' "$conf"
 in_target dpkg --purge casper omnia-installer >/dev/null
+mv "$conf.omnia-install" "$conf"
 
 say "Installing the bootloader"
 lsm=$(sed -n 's/.*\blsm=\([^ ]*\).*/\1/p' /proc/cmdline)
@@ -298,6 +313,7 @@ GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
 GRUB_CMDLINE_LINUX="lsm=${lsm:-$LSM_DEFAULT} modprobe.blacklist=nouveau"
 GRUB_CMDLINE_LINUX_DEFAULT="$KERNEL_ARGS"
 GRUB
+say "Building the boot image (a few minutes; longer on a USB drive)"
 in_target update-initramfs -u -k all >/dev/null
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
@@ -305,6 +321,25 @@ in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
 	--removable --no-nvram >/dev/null ||
 	die "GRUB for UEFI did not install"
 in_target update-grub >/dev/null || die "GRUB's menu could not be written"
+
+# "Omnia OS" in the firmware's boot menu, last in its boot order. Not fatal:
+# the disk still boots from the firmware's own list of drives without it.
+# Its entries' numbers: "Boot0003* Omnia OS<tab>HD(...)", or without the "*"
+# when inactive, and named exactly that.
+omnia_entries() { efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)[* ] Omnia OS\(\t.*\)\{0,1\}$/\1/p'; }
+if [ -n "$BOOT_ENTRY" ] && [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null; then
+	for old in $(omnia_entries); do efibootmgr -q -b "$old" -B 2>/dev/null || true; done
+	order=$(efibootmgr | sed -n 's/^BootOrder: //p')
+	if efibootmgr -q -c -d "$DISK" -p 2 -L "Omnia OS" -l '\EFI\BOOT\BOOTX64.EFI' 2>/dev/null; then
+		new=$(omnia_entries | head -1)
+		if [ -n "$order" ] && [ -n "$new" ]; then
+			efibootmgr -q -o "$order,$new" 2>/dev/null || true
+		fi
+		BOOT_ENTRY_ADDED=1
+	else
+		say "The firmware would not take a boot entry; choose the disk itself in its boot menu."
+	fi
+fi
 # grub-mkconfig names the root by UUID only if udev has already made the new
 # filesystem's /dev/disk/by-uuid link; a device name would break the first
 # time the disks are numbered differently. Its later runs, on the installed
@@ -320,6 +355,9 @@ sync
 
 say ""
 say "Omnia OS is installed on $DISK. Log in as $USER_NAME after restarting."
+if [ -n "${BOOT_ENTRY_ADDED:-}" ]; then
+	say "To start it, choose \"Omnia OS\" in this machine's boot menu (often F12, F11 or Esc)."
+fi
 if [ -n "$WIFI_JOINED" ]; then
 	say "It joins the Wi-Fi network $WIFI_JOINED by itself."
 fi

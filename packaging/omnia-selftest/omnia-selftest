@@ -1813,6 +1813,7 @@ installer_puts_omnia_on_a_disk() {
 	grep -q "root=UUID=$(blkid -s UUID -o value "$root") " "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong root-not-by-uuid"
 	grep -q 'lsm=[^ ]*bpf' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong no-bpf-lsm"
 	grep -q 'modprobe.blacklist=nouveau' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong nouveau-not-kept-out"
+	command -v efibootmgr >/dev/null || wrong="$wrong no-efibootmgr-for-the-boot-entry"
 	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
 	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
 	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"

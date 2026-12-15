@@ -122,7 +122,10 @@ Windows or another system.
    the network is up; `omni start` shows how far it has got.
 4. Type the disk's name (for example `sda`) to confirm. Nothing is written before this.
 5. When it says it's done, remove the ISO or USB stick and press Enter. The machine
-   restarts into the installed system.
+   restarts into the installed system. On a UEFI PC the installer also adds **Omnia OS**
+   to the firmware's boot menu (often F12, F11 or Esc): choose it there. It goes last
+   in the boot order, so the PC still starts Windows, or whatever it started before, by
+   default.
 
 It installs the image exactly as it was built, not anything you changed in the live
 session. The disk gets GRUB for both BIOS and UEFI, so it boots either way; Secure Boot
