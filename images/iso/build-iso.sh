@@ -241,6 +241,12 @@ chroot "$ROOTFS" dpkg-query -W --showformat='${Package} ${Version}\n' \
 
 echo "Omnia OS $VERSION \"live\" - amd64 ($(date -u +%Y%m%d))" > "$ISO/.disk/info"
 
+# The Install entries copy the medium into memory first (casper's toram), so
+# that nothing reads the drive it booted from and Omnia can be installed onto
+# that drive itself: one USB stick, no second disk. Without the memory for it
+# casper says so and boots from the drive as usual, and the installer then
+# leaves that drive out.
+#
 # Serial as well as screen, so a headless board or a VM can be driven and
 # logged. tty0 comes last, which makes the screen /dev/console on a normal
 # machine; the kernel still writes its messages to both.
@@ -257,7 +263,7 @@ menuentry "Omnia OS $VERSION (live)" {
 }
 
 menuentry "Install Omnia OS $VERSION" {
-	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau console=ttyS0,115200 console=tty0 omnia.install ---
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau console=ttyS0,115200 console=tty0 toram omnia.install ---
 	initrd /casper/initrd
 }
 
@@ -267,7 +273,7 @@ menuentry "Omnia OS $VERSION (live, safe graphics)" {
 }
 
 menuentry "Install Omnia OS $VERSION (safe graphics)" {
-	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau nomodeset console=ttyS0,115200 console=tty0 omnia.install ---
+	linux /casper/vmlinuz boot=casper lsm=$LSM modprobe.blacklist=nouveau nomodeset console=ttyS0,115200 console=tty0 toram omnia.install ---
 	initrd /casper/initrd
 }
 

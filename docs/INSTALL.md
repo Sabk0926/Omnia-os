@@ -186,10 +186,14 @@ Windows or another system.
 
 1. Boot the ISO as above, and pick **Install Omnia OS** from the boot menu. Or, from the
    live session, run `sudo omnia-install`.
-2. Choose the disk. Each is listed by name, size and model, for example
-   `/dev/sdb  119.5G  USB Flash Disk`; tell them apart by size. The disk you booted from is
-   never offered, and a disk smaller than 8 GB is refused; 32 GB leaves room for the
-   model.
+2. Choose the disk. Each is listed with its size, its kind, its model and what it
+   holds, for example:
+   ```
+   1) /dev/nvme0n1  953.9G  NVMe  Samsung SSD 990 PRO 1TB  (has Windows)
+   2) /dev/sdb  119.5G  USB  USB Flash Disk  (holds the Omnia ISO)
+   ```
+   A disk smaller than 8 GB is refused; 32 GB leaves room for the model.
+   `omnia-install --list-disks` prints the same list and changes nothing.
 3. Choose your user name and password. You'll use them to log in and for `sudo`.
    Then say whether to download Omnia's models on the first boot (the default is yes):
    Laya, the decision engine (0.4 GB), and with 8 GB of memory or more Gemma, which writes
@@ -199,17 +203,30 @@ Windows or another system.
    to restart once before the GPU is used. They download in the background once the
    network is up; `omni start` shows how far it has got.
 4. Type the disk's name (for example `sda`) to confirm. Nothing is written before this.
-5. When it says it's done, remove the ISO or USB stick and press Enter. The machine
-   restarts into the installed system. On a UEFI PC the installer also adds **Omnia OS**
+5. When it says it's done, remove the ISO or USB stick and press Enter; if you
+   installed onto the stick itself, leave it in. The machine restarts into the installed
+   system. On a UEFI PC the installer also adds **Omnia OS**
    to the firmware's boot menu (often F12, F11 or Esc): choose it there. It goes last
    in the boot order, so the PC still starts Windows, or whatever it started before, by
    default.
 
 **Installing onto a USB drive** works too, for example to carry Omnia between PCs and
-leave their own disks alone. You need two drives: a small stick with the ISO on it to
-boot from, and the drive to install onto, at least 32 GB. Plug both in, boot the small
-stick, and choose the other drive in step 2. A fast USB 3 drive matters: a slow one
-makes every start and every model load slow.
+leave their own disks alone. **One drive is enough:** write the ISO to a USB drive of
+32 GB or more, boot it, choose **Install Omnia OS**, and choose that same drive, the one
+that says `(holds the Omnia ISO)`, in step 2. The Install entry copies the live system
+into memory as it starts (about 1.2 GB, so the machine needs 4 GB of memory or more),
+and from then on nothing reads the drive, so the installer can erase it and put Omnia on
+it. Afterwards the drive starts the installed Omnia; to reinstall, write the ISO to it
+again. A fast USB 3 drive matters: a slow one makes every start and every model load
+slow.
+
+Omnia 0.8 and earlier don't copy themselves into memory yet, so add it by hand: at the
+boot menu, highlight **Install Omnia OS**, press **e**, type ` toram` just before the
+`---` at the end of the `linux` line, and press **Ctrl+X**.
+
+The **(live)** entries don't copy themselves into memory, so they start faster, and the
+installer started from one of them leaves out the drive the system is running from. It
+says so, and how to free it: restart and choose **Install Omnia OS**.
 
 It installs the image exactly as it was built, not anything you changed in the live
 session. The disk gets GRUB for both BIOS and UEFI, so it boots either way; Secure Boot
@@ -413,7 +430,7 @@ remove them.
 |---|---|
 | The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
 | The ISO's medium check fails, or a file is corrupt | The download or the stick is damaged. Check the ISO's SHA-256 (section 1), and write the stick again in DD mode |
-| The installer doesn't offer the drive you want | The drive the ISO booted from is never offered. Put the ISO on a second, small stick, boot that, and choose the drive |
+| The installer doesn't offer the drive you want | It is the drive the system is running from. Restart and choose **Install Omnia OS**, which copies the system into memory first so that drive can be used. If it is still left out, the machine has too little free memory for the copy; put the ISO on a second, small stick, boot that, and choose the drive |
 | After installing, the installed disk isn't in the boot menu | Shut the PC down fully and start it again, rather than restarting; turn off Fast Boot in the firmware; and choose **Omnia OS** in the boot menu |
 | Installing seems stuck at "Building the boot image" | It takes a few minutes, and longer on a USB drive. Leave it running |
 | The screen freezes or goes black while booting | Choose the boot menu's "safe graphics" entry. It boots with `nomodeset`, a basic display, which is all a text console needs |

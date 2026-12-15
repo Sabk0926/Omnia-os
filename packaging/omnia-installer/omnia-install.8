@@ -21,6 +21,8 @@ omnia-install \- install Omnia OS from the live session to a disk
 .RB [ \-\-no\-boot\-entry ]
 .RB [ \-\-yes ]
 .RB [ \-\-reboot ]
+.br
+.B omnia\-install \-\-list\-disks
 .SH DESCRIPTION
 Puts the Omnia OS image this live session booted from onto a disk, so the
 machine boots from that disk. It installs the image exactly as it was built,
@@ -42,13 +44,37 @@ keeps
 in its list of security modules, so Omnia's guard enforces on the installed
 system as it does live.
 .PP
-Asked for anything not given as an option: the disk, from those that are not
-the live medium; the user name; and the password, twice, without echo. The
+Asked for anything not given as an option: the disk; the user name; and the password, twice, without echo. The
 user it creates may use
 .BR sudo .
 Unless given
 .BR \-\-yes ,
 it asks for the disk's name to be typed before erasing it.
+.PP
+Each disk is listed with its size, its kind
+.RB ( USB ,
+.BR NVMe ,
+.BR SATA ),
+its model, and what it holds: Windows (a Microsoft reserved partition, or
+BitLocker), NTFS, or the Omnia ISO. For example:
+.PP
+.nf
+.RS
+/dev/nvme0n1  953.9G  NVMe  Samsung SSD 990 PRO 1TB  (has Windows)
+/dev/sdb  119.5G  USB  USB Flash Disk  (holds the Omnia ISO)
+.RE
+.fi
+.PP
+The drive the live session runs from is not offered, because erasing it would
+pull the system out from under itself, unless the session was copied into
+memory when it started. The
+.B Install Omnia OS
+boot entries do that (casper's
+.BR toram ,
+about 1.2 GB), so Omnia can be installed onto the very USB drive it started
+from, with no second drive: the ISO on it is erased, and the drive then
+starts the installed system. Without the memory to copy it, the session runs
+from the drive as usual and the installer says how to free it.
 .PP
 It also asks whether to download Omnia's models on the installed system's
 first boot: Laya, the decision engine (0.4 GB), and on a machine with 8 GB of
@@ -70,8 +96,8 @@ entry in the live medium's boot menu runs it on the first virtual terminal.
 .BI \-\-disk " disk"
 The disk to install to, such as
 .IR /dev/sda .
-Refused if it is the live medium, has mounted partitions, or is smaller than
-8 GiB.
+Refused if the live session is running from it (see above), it has mounted
+partitions, or it is smaller than 8 GiB.
 .TP
 .BI \-\-user " name"
 The account to create.
@@ -113,7 +139,12 @@ Do not ask before erasing the disk. Without
 the models are downloaded on the first boot.
 .TP
 .B \-\-reboot
-When done, wait for the installation medium to be removed and restart.
+When done, wait for the installation medium to be removed, or for Enter when
+Omnia was installed onto that medium itself, and restart.
+.TP
+.B \-\-list\-disks
+List the disks it would offer, described as above, and change nothing. Needs
+no root.
 .SH EXIT STATUS
 0 when installed; 1 when anything failed or was not confirmed. Nothing on the
 disk is touched before the confirmation.

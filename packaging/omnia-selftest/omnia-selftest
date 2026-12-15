@@ -263,8 +263,12 @@ guard_keeps_its_pins() {
 }
 
 # The boot disk: the live medium when booted live, the disk holding / when
-# installed (omnia-install).
+# installed (omnia-install). None when the live session was copied into
+# memory (toram, as the Install entries do): then no disk is in use.
 boot_disk() {
+	if [ "$(findmnt -no FSTYPE /cdrom 2>/dev/null)" = tmpfs ]; then
+		return 0
+	fi
 	src=$(findmnt -no SOURCE /cdrom 2>/dev/null) || src=$(findmnt -no SOURCE /)
 	parent=$(lsblk -no PKNAME "$src" 2>/dev/null | head -1)
 	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$src"; fi
@@ -1044,7 +1048,9 @@ check guard_report_is_sealed guard_report_is_sealed
 check guard_keeps_the_ways_back_in guard_keeps_the_ways_back_in
 check guard_keeps_the_ledger guard_keeps_the_ledger
 check guard_keeps_its_pins guard_keeps_its_pins
-check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
+if [ -n "$(boot_disk)" ]; then
+	check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
+fi
 check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check decisions_skipped_without_a_model decisions_skipped_without_a_model
@@ -1782,17 +1788,32 @@ tear_down_updates
 
 # --- installing to a disk --------------------------------------------------
 #
-# tests/iso-boot/run.sh gives the live boot a blank disk whose serial is
-# omnia-target. omnia-install puts the image on it, and run.sh then boots that
-# disk on its own, on BIOS and on UEFI, and runs this self-test there. Only
-# when booted live with that disk attached: an installed system has nothing to
-# install from, and a self-test on a real PC must not touch its disks.
+# tests/iso-boot/run.sh boots the live session from a USB drive whose serial
+# is omnia-target, with the ISO written on it, and copied into memory as the
+# Install entries do (toram). omnia-install puts Omnia onto that same drive,
+# as someone with one USB stick would, and run.sh then boots it on its own, on
+# BIOS and on UEFI, and runs this self-test there. Only when booted live with
+# that drive attached: an installed system has nothing to install from, and a
+# self-test on a real PC must not touch its disks.
 
-INSTALL_TARGET=/dev/disk/by-id/virtio-omnia-target
+INSTALL_TARGET=
+for id in /dev/disk/by-id/*omnia-target*; do
+	case $id in *-part[0-9]*) continue ;; esac
+	[ -e "$id" ] && { INSTALL_TARGET=$id; break; }
+done
 INSTALLED=/run/omnia-selftest.installed
 
 installer_puts_omnia_on_a_disk() {
 	umask 077
+	disk=$(readlink -f "$INSTALL_TARGET")
+	# From memory, the drive the session started from is offered, and is
+	# described so it can be told apart from the machine's own disks.
+	if [ "$(findmnt -no FSTYPE /cdrom)" = tmpfs ]; then
+		findmnt -rno SOURCE | grep -q "^$disk" && { echo "$disk is still mounted"; findmnt -rn | grep "$disk"; return 1; }
+		listed=$(omnia-install --list-disks 2>&1) || { printf '%s\n' "$listed"; return 1; }
+		printf '%s\n' "$listed" | grep -q "^$disk  [^ ]*  USB  .*(holds the Omnia ISO)\$" ||
+			{ echo "omnia-install --list-disks does not offer $disk as the USB drive holding the ISO:"; printf '%s\n' "$listed"; return 1; }
+	fi
 	password=/run/omnia-selftest.password
 	printf 'installed-selftest\n' > "$password"
 	if ! out=$(omnia-install --disk "$INSTALL_TARGET" --user omnia --password-file "$password" \
@@ -1803,7 +1824,10 @@ installer_puts_omnia_on_a_disk() {
 		return 1
 	fi
 	rm -f "$password"
-	disk=$(readlink -f "$INSTALL_TARGET")
+	if [ "$(findmnt -no FSTYPE /cdrom)" = tmpfs ]; then
+		printf '%s\n' "$out" | grep -q "leave it plugged in" ||
+			{ echo "installed onto the ISO's own drive, but did not say to leave it in:"; printf '%s\n' "$out" | tail -3; return 1; }
+	fi
 	root=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "omnia" {print $1}')
 	esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "efi" {print $1}')
 	mkdir -p "$INSTALLED"
@@ -1826,10 +1850,12 @@ installer_puts_omnia_on_a_disk() {
 	[ -e "$INSTALLED/etc/issue.d/90-omnia-live.issue" ] && wrong="$wrong live-hint-left"
 	umount "$INSTALLED/boot/efi" "$INSTALLED"
 	[ -z "$wrong" ] || { echo "wrong on the installed disk:$wrong"; return 1; }
-	echo "installed to $disk: GRUB for BIOS and UEFI, root by UUID, bpf in the LSM list, user omnia in sudo, no live-boot left"
+	from=
+	[ "$(findmnt -no FSTYPE /cdrom)" = tmpfs ] && from=", the drive it started from,"
+	echo "installed to $disk$from: GRUB for BIOS and UEFI, root by UUID, bpf in the LSM list, user omnia in sudo, no live-boot left"
 }
 
-if [ -d /cdrom/casper ] && [ -e "$INSTALL_TARGET" ]; then
+if [ -d /cdrom/casper ] && [ -n "$INSTALL_TARGET" ]; then
 	check installer_puts_omnia_on_a_disk installer_puts_omnia_on_a_disk
 fi
 

@@ -134,7 +134,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `guard_keeps_the_ways_back_in` | **from inside `omnia.slice`, `/etc/sudoers` cannot be opened for writing or re-moded, nothing can be added to `/etc/sudoers.d`, and PAM cannot be moved away; the same open succeeds outside the slice** |
 | `guard_keeps_the_ledger` | **the change ledger is append-only: a guarded process can append, and cannot truncate, remove or rename it** |
 | `guard_keeps_its_pins` | a guarded process cannot remove the guard's pinned links or unmount bpffs |
-| `guard_keeps_the_boot_disk` | the boot disk (the live medium, `/dev/sr0`, or on the installed system the disk holding `/`) is in the guard's plan, and a guarded process cannot open it for writing |
+| `guard_keeps_the_boot_disk` | the boot disk (on the installed system, the disk holding `/`; live, the medium, unless the session was copied into memory and uses no disk) is in the guard's plan, and a guarded process cannot open it for writing |
 | `omniad_records_a_unit_failure` | **a unit that fails reaches `omni events` through the kernel: the daemon's sensor posts it into the module's ring, and its reader writes it down** |
 | `modeld_skipped_without_a_model` | with nothing fetched, the model server's unit was skipped at boot, not failed |
 | `chat_without_a_model_shows_evidence` | with no model, `omni chat` still shows what it read from the machine, and exits 5 |
@@ -188,7 +188,7 @@ About 15 minutes end to end without KVM. The self-test boot is most of it.
 | `update_takes_a_signed_release` | **from a signed repository on a disk QEMU attaches, `omni update` moves every Omnia package to `+update1` together, `omniad` runs after, the new packages are kept for the next undo, and an undo is offered** |
 | `an_update_that_breaks_omniad_is_taken_back` | **an update whose `omniad` crash-loops is noticed by its restart count and taken back by `omni update` itself: every package is at `+update1` again and `omniad` runs** |
 | `an_update_signed_by_anyone_else_is_refused` | a repository signed by a key the machine does not trust is refused while the lists refresh, and nothing changes |
-| `installer_puts_omnia_on_a_disk` | **live only: `omnia-install` installs onto a blank disk QEMU attaches. The disk has GRUB for BIOS and UEFI, a root named by UUID, `bpf` in the kernel's LSM list, the user in `sudo` with a hashed password, Omnia's kernel module, and no live-boot or installer left. The next boot runs from that disk** |
+| `installer_puts_omnia_on_a_disk` | **live only: the session started from the ISO written on a USB drive and was copied into memory (`toram`, as the Install entries do). `omnia-install --list-disks` offers that same drive as `USB` and `(holds the Omnia ISO)`, nothing still has it mounted, and `omnia-install` installs onto it and says to leave it plugged in. The disk has GRUB for BIOS and UEFI, a root named by UUID, `bpf` in the kernel's LSM list, the user in `sudo` with a hashed password, Omnia's kernel module, and no live-boot or installer left. The next boot runs from that disk** |
 | `undo_takes_the_update_back` | `omni undo` on the first update puts every Omnia package back to the version the image shipped, from the image's own cache |
 
 ### What it found

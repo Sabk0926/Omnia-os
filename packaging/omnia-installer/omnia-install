@@ -5,6 +5,7 @@
 #                      [--hostname NAME] [--kernel-args ARGS] [--models | --no-models]
 #                      [--wifi NAME [--wifi-password-file FILE]] [--no-boot-entry]
 #                      [--yes] [--reboot]
+#   omnia-install --list-disks
 #
 # Run from the live session. What it installs is the image exactly as it was
 # built (the ISO's filesystem.squashfs), not whatever this live session has
@@ -14,6 +15,13 @@
 #   1  BIOS boot partition  1 MiB    GRUB's core, for BIOS machines
 #   2  EFI system partition 512 MiB  GRUB for UEFI, as EFI/BOOT/BOOTX64.EFI
 #   3  root                 the rest ext4, labelled "omnia"
+#
+# The drive the live session runs from is never offered, unless the session
+# was copied into memory first: the "Install Omnia OS" boot entries do that
+# (casper's toram), so nothing reads the drive any more and Omnia can be
+# installed onto the very USB stick it started from. Each disk is listed with
+# its size, its kind (USB, NVMe, SATA), its model, and whether it holds
+# Windows or this ISO, so the right one is easy to tell apart.
 #
 # Both bootloaders go on, so the disk boots on either kind of firmware, and
 # EFI's is the removable-media path, so it boots without an NVRAM entry: in a
@@ -49,12 +57,12 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'omnia-install: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-	sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'
 	exit "${1:-0}"
 }
 
 DISK= USER_NAME= PASSWORD_FILE= HOST=omnia KERNEL_ARGS=quiet YES= REBOOT= MODELS=
-WIFI= WIFI_PASSWORD_FILE= BOOT_ENTRY=yes
+WIFI= WIFI_PASSWORD_FILE= BOOT_ENTRY=yes LIST=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--disk) DISK=${2:?--disk needs a disk}; shift ;;
@@ -67,6 +75,7 @@ while [ $# -gt 0 ]; do
 	--wifi) WIFI=${2:?--wifi needs a network name}; shift ;;
 	--wifi-password-file) WIFI_PASSWORD_FILE=${2:?--wifi-password-file needs a file}; shift ;;
 	--no-boot-entry) BOOT_ENTRY= ;;
+	--list-disks) LIST=1 ;;
 	--yes) YES=1 ;;
 	--reboot) REBOOT=1 ;;
 	-h | --help) usage 0 ;;
@@ -75,7 +84,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-[ "$(id -u)" = 0 ] || die "it erases a disk, so it needs root: sudo omnia-install"
+[ -n "$LIST" ] || [ "$(id -u)" = 0 ] || die "it erases a disk, so it needs root: sudo omnia-install"
 
 # --- what to install, and from where -----------------------------------------
 
@@ -85,12 +94,19 @@ for dir in /cdrom /run/live/medium; do
 done
 [ -n "$SQUASHFS" ] || die "this is not a live Omnia session: there is no image to install"
 
-# The disk the live session runs from is never offered.
+# The disk the live session runs from is never offered. When the boot entry
+# copied the medium into memory, the medium is a tmpfs and no disk is in use.
 whole_disk() {
 	parent=$(lsblk -no PKNAME "$1" 2>/dev/null | head -1)
 	if [ -n "$parent" ]; then echo "/dev/$parent"; else echo "$1"; fi
 }
-LIVE_DISK=$(whole_disk "$(findmnt -no SOURCE "$MEDIUM")")
+if [ "$(findmnt -no FSTYPE "$MEDIUM")" = tmpfs ]; then
+	LIVE_DISK=
+else
+	LIVE_DISK=$(whole_disk "$(findmnt -no SOURCE "$MEDIUM")")
+fi
+# What to do about it: the Install entry copies the session into memory.
+NOT_FROM_MEMORY="To install onto the drive this session started from, restart and choose \"Install Omnia OS\" in its boot menu: that copies the session into memory first (it needs about 2 GB free), so the drive can be erased."
 
 candidates() {
 	lsblk -dnpo NAME,TYPE,RO | while read -r name type ro; do
@@ -100,16 +116,55 @@ candidates() {
 		echo "$name"
 	done
 }
+# "/dev/sdb  119.5G  USB  USB Flash Disk  (holds the Omnia ISO)". Windows is a
+# Microsoft reserved partition, which Windows makes on the disk it is
+# installed on, or BitLocker; NTFS alone may just be a data drive.
+MS_RESERVED=e3c9e316-0b5c-4db8-817d-f92df00215ae
 describe() {
-	printf '%s  %s  %s\n' "$1" "$(lsblk -dno SIZE "$1" | tr -d ' ')" "$(lsblk -dno MODEL "$1" | sed 's/ *$//')"
+	case $(lsblk -dno TRAN "$1" | tr -d ' ') in
+	usb) kind=USB ;;
+	nvme) kind=NVMe ;;
+	sata | ata) kind=SATA ;;
+	sas) kind=SAS ;;
+	mmc) kind="SD card" ;;
+	*) kind= ;;
+	esac
+	parts=$(lsblk -nlo FSTYPE,PARTTYPE,LABEL "$1" 2>/dev/null)
+	notes=
+	if printf '%s\n' "$parts" | grep -qi "$MS_RESERVED\|^BitLocker"; then
+		notes="$notes, has Windows"
+	elif printf '%s\n' "$parts" | grep -q '^ntfs'; then
+		notes="$notes, has NTFS"
+	fi
+	printf '%s\n' "$parts" | grep -q '^iso9660 .*OMNIA_' && notes="$notes, holds the Omnia ISO"
+	printf '%s  %s  %s%s%s\n' "$1" "$(lsblk -dno SIZE "$1" | tr -d ' ')" "${kind:+$kind  }" \
+		"$(lsblk -dno MODEL "$1" | sed 's/ *$//')" "${notes:+  (${notes#, })}"
 }
+holds_the_iso() { lsblk -nlo FSTYPE,LABEL "$1" 2>/dev/null | grep -q '^iso9660 .*OMNIA_'; }
+# The drive the session started from, when it is a disk and not a CD.
+skipped_live_disk() {
+	[ -n "$LIVE_DISK" ] && [ "$(lsblk -dno TYPE "$LIVE_DISK" 2>/dev/null)" = disk ]
+}
+
+if [ -n "$LIST" ]; then
+	for d in $(candidates); do describe "$d"; done
+	skipped_live_disk && say "Not listed: $(describe "$LIVE_DISK"), which this session runs from."
+	exit 0
+fi
 
 if [ -z "$DISK" ]; then
 	set -- $(candidates)
-	[ $# -gt 0 ] || die "there is no disk to install to (the live medium, $LIVE_DISK, is never offered)"
+	if [ $# -eq 0 ]; then
+		skipped_live_disk && die "there is no other disk to install to. $NOT_FROM_MEMORY"
+		die "there is no disk to install to"
+	fi
 	say "Disks:"
 	n=0
 	for d in "$@"; do n=$((n + 1)); printf '  %d) %s\n' "$n" "$(describe "$d")"; done
+	if skipped_live_disk; then
+		say "Not listed: $(describe "$LIVE_DISK"), which this session runs from."
+		say "$NOT_FROM_MEMORY"
+	fi
 	printf 'Install to which disk? [1-%d] ' "$n"
 	read -r choice
 	case $choice in '' | *[!0-9]*) die "no disk chosen; nothing was changed" ;; esac
@@ -120,10 +175,13 @@ fi
 DISK=$(readlink -f "$DISK")
 [ -b "$DISK" ] || die "$DISK is not a block device"
 [ "$(lsblk -dno TYPE "$DISK")" = disk ] || die "$DISK is a $(lsblk -dno TYPE "$DISK"), not a whole disk"
-[ "$DISK" != "$LIVE_DISK" ] || die "$DISK is the disk this live session is running from"
+[ "$DISK" != "$LIVE_DISK" ] || die "$DISK is the disk this live session is running from. $NOT_FROM_MEMORY"
 lsblk -no MOUNTPOINTS "$DISK" | grep -q . && die "$DISK has mounted partitions; unmount them first"
 size=$(lsblk -bdno SIZE "$DISK")
 [ "$size" -ge "$MIN_BYTES" ] || die "$DISK is $(lsblk -dno SIZE "$DISK" | tr -d ' '); Omnia needs at least 8G (32G leaves room for the model)"
+# Installing onto the stick the ISO is on: it stays in once installed.
+ONTO_THE_ISO=
+holds_the_iso "$DISK" && ONTO_THE_ISO=1
 
 # --- who will use it ---------------------------------------------------------
 
@@ -207,6 +265,10 @@ fi
 if [ -z "$YES" ]; then
 	say ""
 	say "Everything on $(describe "$DISK") will be erased."
+	if [ -n "$ONTO_THE_ISO" ]; then
+		say "That includes the Omnia ISO on it. Once installed, the drive starts the"
+		say "installed Omnia instead; to install again, write the ISO to it again."
+	fi
 	printf 'Type %s to go on: ' "$(basename "$DISK")"
 	read -r answer
 	[ "$answer" = "$(basename "$DISK")" ] || die "not confirmed; nothing was changed"
@@ -365,10 +427,15 @@ if [ "$MODELS" = yes ]; then
 	say "On its first boot with a network it downloads the models in the background;"
 	say "omni start shows how far it has got."
 fi
+if [ -n "$ONTO_THE_ISO" ]; then
+	medium="Omnia is installed on $(basename "$DISK") itself, so leave it plugged in"
+else
+	medium="Remove the installation medium"
+fi
 if [ -n "$REBOOT" ]; then
-	printf 'Remove the installation medium, then press Enter to restart. '
+	printf '%s, then press Enter to restart. ' "$medium"
 	read -r _
 	systemctl reboot
 else
-	say "Remove the installation medium and restart."
+	say "$medium and restart."
 fi
