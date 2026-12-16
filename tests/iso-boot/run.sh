@@ -11,8 +11,10 @@
 #   selftest The ISO's own kernel, initrd and squashfs, booted directly so the
 #            command line can carry omnia.selftest=poweroff. Runs the
 #            omnia-selftest checks inside the booted system, then powers off.
-#            Passes on "OMNIA-SELFTEST: RESULT PASS". One of the checks runs
-#            omnia-install onto a blank disk attached for it.
+#            Passes on "OMNIA-SELFTEST: RESULT PASS". The ISO is written on
+#            a USB drive, as Rufus or dd would, and the session is copied
+#            into memory (toram), as the Install entries do; one of the
+#            checks then runs omnia-install onto that same drive.
 #   installed      That disk on its own, no ISO, booted by SeaBIOS through the
 #                  GRUB omnia-install put on it; runs the same self-test on
 #                  the installed system.
@@ -23,6 +25,8 @@
 # rather than restating it here, so what gets tested is what ships. It changes
 # one thing: the serial console is moved last, which makes it /dev/console, so
 # the self-test's output lands in the log instead of on a screen nobody has.
+# And it adds toram from the Install entries, so that installing onto the
+# drive the session started from is what gets tested.
 #
 # Without KVM this runs under TCG, which is slow: allow ten minutes or more.
 set -eu
@@ -71,7 +75,7 @@ boot_until() {
 	serial=$LOGS/$name.log
 	: > "$serial"
 	# shellcheck disable=SC2086
-	qemu-system-x86_64 $ACCEL -smp 4 -m 4096 -display none -no-reboot \
+	qemu-system-x86_64 $ACCEL -smp 4 -m "${MEMORY:-4096}" -display none -no-reboot \
 		-serial "file:$serial" "$@" > "$LOGS/$name.qemu.log" 2>&1 &
 	QEMU_PID=$!
 	elapsed=0
@@ -146,7 +150,10 @@ cmdline=$(sed -n '/run the self-test/,/}/s/^[[:space:]]*linux \/casper\/vmlinuz 
 [ -n "$cmdline" ] || die "no self-test entry in the ISO's grub.cfg"
 cmdline=$(printf '%s' "$cmdline" |
 	sed 's/ console=ttyS0,115200 console=tty0/ console=tty0 console=ttyS0,115200/;
-	     s/omnia\.selftest\( \|$\)/omnia.selftest=poweroff\1/')
+	     s/omnia\.selftest\( \|$\)/omnia.selftest=poweroff\1/;
+	     s/ ---/ toram ---/')
+grep -q 'toram omnia\.install' "$WORK/grub.cfg" || die "the ISO's Install entries do not copy it into memory (toram)"
+case $cmdline in *" toram "*) ;; *) die "no toram on the self-test's command line: $cmdline" ;; esac
 log "selftest: kernel command line: $cmdline"
 
 # A USB smart-card reader, which no kernel driver drives: card readers are
@@ -184,21 +191,28 @@ if ! matches "$tinylaya"; then
 fi
 cp "$tinylaya" "$WORK/updates/tinylaya.gguf"
 #
-# And a blank disk for omnia-install, found in the guest by its serial.
+# And the ISO written on a 20 GB USB drive, as Rufus's DD mode or dd would
+# write it: the medium the session boots from, and the drive omnia-install
+# puts Omnia on, found in the guest by its serial. No CD: once copied into
+# memory, the session reads nothing from the drive.
 DISK=$WORK/installed.qcow2
-qemu-img create -q -f qcow2 "$DISK" 20G
+qemu-img convert -q -f raw -O qcow2 "$ISO" "$DISK"
+qemu-img resize -q "$DISK" 20G
 rc=0
+# 6 GB: the session holds a copy of the ISO in memory beside the model.
+MEMORY=6144
 boot_until selftest 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
 	-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
+	-drive "if=none,id=stick,format=qcow2,file=$DISK" \
+	-device "usb-storage,bus=xhci.0,drive=stick,serial=omnia-target" \
 	-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
 	-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
 	-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" \
-	-drive "if=none,id=target,format=qcow2,file=$DISK" \
-	-device "virtio-blk-pci,drive=target,serial=omnia-target" \
-	-cdrom "$ISO" -kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
+	-kernel "$WORK/vmlinuz" -initrd "$WORK/initrd" -append "$cmdline" || rc=$?
 # Give it a moment to power off on its own, then make sure it is gone.
 sleep 5
 stop_qemu
+MEMORY=
 
 grep 'OMNIA-SELFTEST' "$LOGS/selftest.log" | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
 if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/selftest.log"; then
