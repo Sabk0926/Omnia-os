@@ -17,8 +17,8 @@ This isn't Ubuntu with a chatbot in the dock.
 
 ## Install it
 
-Download **[omnia-0.8.0-amd64.iso](https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.0/omnia-0.8.0-amd64.iso)**
-(1.1 GB) from the [0.8.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.0),
+Download **[omnia-0.8.1-amd64.iso](https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.1/omnia-0.8.1-amd64.iso)**
+(1.1 GB) from the [0.8.1 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.1),
 then pick one way to run it:
 
 | You want to | Do this | Your own disks |
@@ -37,9 +37,9 @@ memory to run the local model. A GPU is optional; a VM's models run on the CPU.
    later** → Linux, **Ubuntu 64-bit** → a 32 GB disk.
 2. **Customize Hardware:** Memory **8 GB**, Processors **4**, and under CD/DVD choose
    **Use ISO image file** and pick the ISO.
-3. **Power on**, choose **Omnia OS 0.8.0 (live)**, and log in as `omnia`, with no
+3. **Power on**, choose **Omnia OS 0.8.1 (live)**, and log in as `omnia`, with no
    password.
-4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.8.0** instead.
+4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.8.1** instead.
 
 The [full guide](docs/INSTALL.md) has every way step by step, what to do the first time,
 and a [list of fixes](docs/INSTALL.md#when-something-goes-wrong) for when something goes

@@ -28,16 +28,16 @@ installed PC, and in a VM the model runs on the CPU.
 ## 1. Get the ISO
 
 **Download it** from the release:
-[Omnia OS 0.8.0](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.0).
+[Omnia OS 0.8.1](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.1).
 Download both files: the ISO (about 1.1 GB) and its `.sha256` checksum.
 
 ```bash
-curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.0/omnia-0.8.0-amd64.iso
-curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.0/omnia-0.8.0-amd64.iso.sha256
-sha256sum -c omnia-0.8.0-amd64.iso.sha256    # prints "omnia-0.8.0-amd64.iso: OK"
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.1/omnia-0.8.1-amd64.iso
+curl -LO https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.1/omnia-0.8.1-amd64.iso.sha256
+sha256sum -c omnia-0.8.1-amd64.iso.sha256    # prints "omnia-0.8.1-amd64.iso: OK"
 ```
 
-On Windows, `certutil -hashfile omnia-0.8.0-amd64.iso SHA256` prints the hash to
+On Windows, `certutil -hashfile omnia-0.8.1-amd64.iso SHA256` prints the hash to
 compare with the one in the `.sha256` file. On macOS, use `shasum -a 256 -c` in place of
 `sha256sum -c`.
 
@@ -49,7 +49,7 @@ To run something newer than the latest release, get an image another way:
 
 - **Build it yourself** on Ubuntu 24.04, as root. It takes three commands; see
   [images/BUILDING.md](../images/BUILDING.md). It produces
-  `images/iso/out/omnia-0.8.0-amd64.iso`.
+  `images/iso/out/omnia-0.8.1-amd64.iso`.
 - **Have GitHub build it.** In the repository, open Actions → Omnia ISO → Run workflow.
   That needs write access to the repository. When the run finishes, download the
   `omnia-iso` artifact from the run's page. You have to be signed in to GitHub to
@@ -87,14 +87,14 @@ VMware Workstation Pro is free for personal use; download it from Broadcom's sit
    - **Memory:** 8 GB (8192 MB).
    - **Processors:** 4.
    - **New CD/DVD:** choose **Use ISO image file** and browse to
-     `omnia-0.8.0-amd64.iso`. Leave **Connect at power on** ticked.
+     `omnia-0.8.1-amd64.iso`. Leave **Connect at power on** ticked.
    - **Network Adapter:** NAT.
 6. Click **Close**, then **Finish**. If you changed the firmware to UEFI (VM Settings →
    Options → Advanced), leave **Enable secure boot** unticked.
 7. **Power on this virtual machine.** Click inside the window to type in it; Ctrl+Alt
    gives the mouse and keyboard back to your PC.
-8. The boot menu appears. Choose **Omnia OS 0.8.0 (live)** to try it, or **Install Omnia
-   OS 0.8.0** to install it on the VM's disk (section 4).
+8. The boot menu appears. Choose **Omnia OS 0.8.1 (live)** to try it, or **Install Omnia
+   OS 0.8.1** to install it on the VM's disk (section 4).
 9. Log in and carry on at [5. First steps](#5-first-steps).
 
 After installing: in **VM → Settings → CD/DVD**, untick **Connected** so the VM starts
@@ -104,7 +104,7 @@ Ubuntu 64-bit, then the memory, processors and ISO above.
 
 ### VirtualBox (Windows, Linux or an Intel Mac)
 
-1. **Machine → New.** Name `Omnia`, ISO Image: pick `omnia-0.8.0-amd64.iso`, Type
+1. **Machine → New.** Name `Omnia`, ISO Image: pick `omnia-0.8.1-amd64.iso`, Type
    **Linux**, Version **Ubuntu (64-bit)**, and tick **Skip Unattended Installation**.
 2. **Hardware:** Base Memory 8192 MB, Processors 4. **Enable EFI** can be off or on.
 3. **Hard Disk:** create one of 32 GB.
@@ -132,7 +132,7 @@ CPUs and disk above.
 
 ```bash
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G \
-    -cdrom omnia-0.8.0-amd64.iso -boot d \
+    -cdrom omnia-0.8.1-amd64.iso -boot d \
     -nic user,model=virtio-net-pci
 ```
 
@@ -143,7 +143,7 @@ cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
 qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 8G -machine q35 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file=vars.fd \
-    -cdrom omnia-0.8.0-amd64.iso \
+    -cdrom omnia-0.8.1-amd64.iso \
     -nic user,model=virtio-net-pci
 ```
 
@@ -158,7 +158,7 @@ model is too slow to be useful. An arm64 image isn't built yet.
 ## 3. Or boot a PC from USB
 
 1. Write the ISO to a USB stick of at least 2 GB. This erases the stick.
-   - **Linux:** `sudo dd if=omnia-0.8.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
+   - **Linux:** `sudo dd if=omnia-0.8.1-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync`.
      Check `/dev/sdX` with `lsblk` first: `dd` overwrites whatever device you name.
    - **Windows:** use [Rufus](https://rufus.ie). Choose the stick under Device, click
      SELECT and pick the ISO, click START, and choose **Write in DD Image mode** when it
@@ -167,7 +167,7 @@ model is too slow to be useful. An arm64 image isn't built yet.
 2. In the PC's firmware settings, **turn off Secure Boot**. The image's GRUB isn't signed
    yet.
 3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc as they
-   start. Choose **Omnia OS 0.8.0 (live)**, or **Install Omnia OS 0.8.0** to install
+   start. Choose **Omnia OS 0.8.1 (live)**, or **Install Omnia OS 0.8.1** to install
    (section 4). If the screen freezes or goes black, restart and choose the same entry
    with **(safe graphics)**.
 4. **Get online.** A network cable works at once. For Wi-Fi, `omni wifi` lists the
@@ -220,7 +220,7 @@ it. Afterwards the drive starts the installed Omnia; to reinstall, write the ISO
 again. A fast USB 3 drive matters: a slow one makes every start and every model load
 slow.
 
-Omnia 0.8 and earlier don't copy themselves into memory yet, so add it by hand: at the
+Omnia 0.8.0 and earlier don't copy themselves into memory yet, so add it by hand: at the
 boot menu, highlight **Install Omnia OS**, press **e**, type ` toram` just before the
 `---` at the end of the `linux` line, and press **Ctrl+X**.
 
@@ -242,8 +242,8 @@ The ISO's boot menu has these entries:
 
 | Entry | What it does |
 |---|---|
-| **Omnia OS 0.8.0 (live)** | Runs Omnia from the ISO. Choose this to try it |
-| **Install Omnia OS 0.8.0** | Starts the installer (section 4) |
+| **Omnia OS 0.8.1 (live)** | Runs Omnia from the ISO. Choose this to try it |
+| **Install Omnia OS 0.8.1** | Starts the installer (section 4) |
 | **… (safe graphics)** | The same two, with a basic display, for a screen that freezes or goes black |
 | **… run the self-test** | Checks that Omnia works on this machine, then stops |
 
@@ -340,8 +340,8 @@ repository. Installing `omnia-archive-keyring` trusts Omnia's key and adds the r
 and `sudo omni update` then keeps the machine current:
 
 ```bash
-wget https://github.com/Sabk0926/Omnia-os/releases/latest/download/omnia-archive-keyring_0.8.0_all.deb
-sudo apt install ./omnia-archive-keyring_0.8.0_all.deb
+wget https://github.com/Sabk0926/Omnia-os/releases/latest/download/omnia-archive-keyring_0.8.1_all.deb
+sudo apt install ./omnia-archive-keyring_0.8.1_all.deb
 sudo apt update
 sudo apt install linux-headers-generic omnia
 ```
