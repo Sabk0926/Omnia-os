@@ -253,72 +253,24 @@ The machine boots to Omnia's login screen: its logo, its version, the machine's 
 address and where to start. On the live session, log in as **`omnia`**, which has no
 password; on an installed system, as the user you created. Both can use `sudo`.
 
-```bash
-omni start                            # what Omnia is, what to try, and whether its models are here
-omni                                  # the inbox: what happened, what needs you
-omni doctor --offline                 # check the machine without the model
-
-cat /etc/hostnmae                     # fails...
-why                                   # ...and why explains it, with no model
-
-mkdir -p ~/Pictures && echo hello > ~/Pictures/first.txt
-sudo omni ask "back up my photos every night" --planner=stub
-                                      # builds, tests and installs a real capability
-omni capabilities                     # what the machine has taught itself
-```
-
-An installed system downloads its models on the first boot if you said yes to the
-installer's question. Otherwise, and on the live session, fetch them yourself. They need
-network access to `huggingface.co`, and Gemma needs 8 GB of memory:
+Your first five minutes:
 
 ```bash
-sudo omnia-modeld fetch               # downloads Gemma 4 E2B (3.3 GB) and checks it
-omni doctor --benchmark               # how fast the model is on this machine
-sudo omnia-modeld fetch decisions     # Laya (0.4 GB): routes what you type, fast
-sudo omnia-modeld setup               # or both, sized to this machine, as the first boot does
-omni eval router --decider decisions  # how it routes typed lines, against the set
-omni decide "the package never arrived" --choose billing,shipping,technical
+omni start                  # what Omnia is, what to try, and whether its models are ready
+omni wifi                   # the network; sudo omni wifi connect NAME joins one
+is my disk full             # a question, straight at the prompt, once Gemma is ready
+omni chat                   # a conversation about this machine; exit to leave
+cat /etc/hostnmae           # fails...
+why                         # ...and why explains it
 ```
 
-Now ask the machine things, straight at the prompt:
+An installed system downloads its models on its first boot, if you said yes in the
+installer. On the live session, or if you said no, `sudo omnia-modeld setup` does the same.
+They need network access to `huggingface.co`, and Gemma needs 8 GB of memory.
 
-```bash
-is my disk full                       # it reads df first, then answers and cites it
-what is listening on port 22
-how much memory is free
-please install htop                   # an action: shows the command, runs on a yes
-set the timezone to Berlin
-back up my documents every night     # something to build: shows the command, builds on a yes
-omni actions                          # every action you can ask for, and what was done
-omni chat                             # a conversation, for follow-up questions
-```
-
-An action is recorded, and `sudo omni undo <id>` takes it back; the id is printed when
-it runs, and `omni actions` lists them.
-
-A line only gets an answer when it reads like a sentence and isn't a command, so `ls`
-and typos behave as they always have. Leave out apostrophes at the prompt (`whats`, not
-`what's`): an apostrophe opens a quote in the shell. In `omni chat` you can type anything.
-Without a model, a question still shows what the machine looked at.
-
-`omni ask` now plans with the model instead of the stub. Ask for the backup again and it
-says the machine already has one, rather than building a second.
-
-**Run an agent.** Agents are installed like applications. One ships as an example: with
-the model fetched, it asks for a sentence once a minute.
-
-```bash
-sudo omni agent install /usr/share/omnia/examples/agents/hello --start
-omni agent list                       # version, state, model tokens today
-sudo omni agent pause hello           # frozen where it stands; resume thaws it
-omni agent logs hello
-sudo omni agent remove hello
-```
-
-It runs as its own user with no privileges, inside the guard, within the memory, CPU and
-model budget its `agent.toml` declares; `omnia-modeld queue` shows its share of the model,
-and you are always served before it. Copy the example's directory to write your own
-(`man omni`, AGENTS AS APPLICATIONS).
+**Next: the [user guide](USER-GUIDE.md)** covers first setup, talking to the machine,
+everyday workflows (actions and undo, building capabilities, drivers, the GPU, agents,
+MCP) and every command.
 
 The **run the self-test** entry runs the same self-test that CI runs, and prints
 `OMNIA-SELFTEST: RESULT PASS` or the checks that failed. It's a quick way to see whether

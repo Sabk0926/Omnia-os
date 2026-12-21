@@ -40,10 +40,19 @@ memory to run the local model. A GPU is optional; a VM's models run on the CPU.
 3. **Power on**, choose **Omnia OS 0.8.1 (live)**, and log in as `omnia`, with no
    password.
 4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.8.1** instead.
+5. **Chat with it.** When `omni start` shows Gemma as ready, type a question straight at
+   the prompt, or open a conversation with `omni chat`:
+   ```
+   $ is my disk full
+   $ omni chat
+   › what is using the most memory
+   › exit
+   ```
 
-The [full guide](docs/INSTALL.md) has every way step by step, what to do the first time,
-and a [list of fixes](docs/INSTALL.md#when-something-goes-wrong) for when something goes
-wrong. [images/BUILDING.md](images/BUILDING.md) covers building the ISO yourself.
+The [install guide](docs/INSTALL.md) has every way step by step, and a
+[list of fixes](docs/INSTALL.md#when-something-goes-wrong) for when something goes wrong.
+**Then read the [user guide](docs/USER-GUIDE.md)**: first setup, talking to the machine,
+everyday workflows, and every command. [images/BUILDING.md](images/BUILDING.md) covers building the ISO yourself.
 
 ## For AI agents: they propose, a person decides
 
@@ -199,7 +208,21 @@ task: try it on your own examples before trusting it.
 
 `omni chat` opens a conversation instead, for follow-up questions and for sentences the
 shell would mangle: an apostrophe in `what's` opens a quote, and zsh treats a trailing `?`
-as a pattern. Scripts are never affected: the handler is only there in an interactive
+as a pattern.
+
+```
+$ omni chat
+› what's using the most memory?
+Looked at [E1] overview (/proc) · [E2] memory (/proc/meminfo) · [E3] programs using the most memory (/proc)
+...
+› and is it still growing?
+› exit
+```
+
+`omni chat what is listening on port 22` asks one question and returns to the prompt. The
+[user guide](docs/USER-GUIDE.md#2-talking-to-your-machine) has more.
+
+Scripts are never affected: the handler is only there in an interactive
 shell at a terminal, so a typo in a build script still fails the way it should.
 `OMNIA_INTENT=0` turns it off.
 
