@@ -88,6 +88,11 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #                                and nftables let it share a connection as a
 #                                hotspot (addresses, and the NAT behind them)
 #   systemd-resolved, iproute2   names and addresses
+#   systemd-timesyncd            sets the clock from the network. Without it the
+#                                clock is whatever the hardware says, and a PC
+#                                that also runs Windows keeps it in local time:
+#                                apt then refuses Ubuntu's archive as "not valid
+#                                yet", and first boot cannot install drivers
 #   efibootmgr                   the installer's "Omnia OS" entry in the
 #                                firmware's boot menu (UEFI machines)
 #   zstd                         what initramfs-tools compresses the boot image
@@ -106,7 +111,7 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #   fdisk, dosfstools, e2fsprogs, what omnia-install partitions, formats and
 #   squashfs-tools               copies with
 PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
-ca-certificates systemd-resolved
+ca-certificates systemd-resolved systemd-timesyncd
 network-manager wpasupplicant wireless-regdb dnsmasq-base nftables zstd efibootmgr
 linux-image-generic-hwe-24.04 linux-headers-generic-hwe-24.04 linux-tools-generic-hwe-24.04
 casper initramfs-tools dkms
