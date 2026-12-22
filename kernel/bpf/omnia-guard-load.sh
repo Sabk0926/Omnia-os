@@ -25,6 +25,21 @@ POPULATE=/usr/lib/omnia/omnia-guard-populate
 
 log() { echo "omnia-guard: $*" >&2; }
 
+# Ubuntu's /usr/sbin/bpftool runs the copy linux-tools has for the running
+# kernel, and fails when that kernel came without its tools, as one can when
+# a driver brings in a newer kernel. bpftool is a userspace program, not tied
+# to the kernel it was packaged with: then take the newest copy installed.
+BPFTOOL=bpftool
+if ! bpftool version >/dev/null 2>&1; then
+	BPFTOOL=$(ls -d /usr/lib/linux-tools/*/bpftool /usr/lib/linux-tools-*/bpftool 2>/dev/null |
+		sort -V | tail -n 1)
+	if [ -n "$BPFTOOL" ] && "$BPFTOOL" version >/dev/null 2>&1; then
+		log "no bpftool for kernel $(uname -r); using $BPFTOOL (install linux-tools-$(uname -r) for its own)"
+	else
+		BPFTOOL=bpftool
+	fi
+fi
+
 if [ -e "$PIN/guard" ]; then
 	log "the guard is already loaded this boot; reboot to load it again"
 	exit 0
@@ -64,14 +79,16 @@ mkdir -p "$PIN"
 chmod 0700 "$PIN"
 
 log "loading guard programs"
-bpftool prog loadall "$OBJ" "$PIN/guard" pinmaps "$PIN/maps" autoattach ||
+"$BPFTOOL" prog loadall "$OBJ" "$PIN/guard" pinmaps "$PIN/maps" autoattach ||
 	degraded "the guard programs did not load"
 
 # Telemetry is not part of the floor: losing it costs visibility, not safety.
 log "loading telemetry probes"
-bpftool prog loadall "$PROBES" "$PIN/probes" autoattach ||
+"$BPFTOOL" prog loadall "$PROBES" "$PIN/probes" autoattach ||
 	log "the telemetry probes did not load; continuing without them"
 
 # Fills the maps -- rules first, the guarded cgroup last -- counts the hooks,
 # and reports Active or Degraded itself.
+# The populator runs bpftool too: the same one.
+export BPFTOOL
 exec "$POPULATE"

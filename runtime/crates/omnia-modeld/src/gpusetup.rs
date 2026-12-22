@@ -12,6 +12,10 @@
 //!    GPU that cannot compute is no use to the model.
 //! 2. `omnia-llama-vulkan`: the image's copy of this build's, in
 //!    /var/cache/omnia/packages, or Omnia's repository's where there is none.
+//!    Its kernel modules come for Ubuntu's newest kernel, which it brings
+//!    in; that kernel's headers and tools come with it ([`companions`]), or
+//!    the next boot runs a kernel Omnia's own module was never built for and
+//!    the guard has no bpftool to load with.
 //! 3. NVIDIA's kernel module is loaded only from the next boot, so here setup
 //!    stops, says to restart, and does the rest on that boot. It never
 //!    restarts a machine itself: someone may be using it.
@@ -236,6 +240,18 @@ pub fn run(settings: &Settings, say: &dyn Fn(&str)) -> Outcome {
             return Outcome::TryLater(format!("could not install NVIDIA's driver: {e}"));
         }
     }
+    if nvidia {
+        // Also when the driver was there already: a setup that stopped after
+        // it, on an earlier boot, may have left the new kernel without them.
+        let wanted = companions(&package_installed);
+        if !wanted.is_empty() {
+            if let Err(e) = apt_install(&wanted) {
+                return Outcome::TryLater(format!(
+                    "could not install the new kernel's headers and tools: {e}"
+                ));
+            }
+        }
+    }
     if nvidia && !nvidia_loaded() {
         return Outcome::RestartFirst;
     }
@@ -312,6 +328,46 @@ fn cached_backend(dir: &Path, version: &str) -> Option<PathBuf> {
         })
 }
 
+/// The headers and tools that go with the kernel the machine boots.
+///
+/// NVIDIA's driver comes from Ubuntu as modules prebuilt for the newest
+/// kernel, and depends on that kernel's image metapackage, so installing it
+/// moves the machine to a newer kernel. The headers and tools metapackages
+/// stay behind: the next boot then has no headers to build omnia-kmod for
+/// (no /dev/omnia), and no bpftool for the guard. Installing the matching
+/// metapackages brings both up to the same kernel, and DKMS builds the
+/// module as the headers go in. Only for the image flavour this machine has.
+pub fn companions(installed: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
+    const FLAVOURS: [(&str, [&str; 2]); 2] = [
+        (
+            "linux-image-generic-hwe-24.04",
+            [
+                "linux-headers-generic-hwe-24.04",
+                "linux-tools-generic-hwe-24.04",
+            ],
+        ),
+        (
+            "linux-image-generic",
+            ["linux-headers-generic", "linux-tools-generic"],
+        ),
+    ];
+    FLAVOURS
+        .iter()
+        .find(|(image, _)| installed(image))
+        .map(|(_, with)| with.to_vec())
+        .unwrap_or_default()
+}
+
+/// A package is installed (dpkg says "install ok installed").
+fn package_installed(name: &str) -> bool {
+    Command::new("dpkg-query")
+        .args(["-W", "-f", "${Status}", name])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "install ok installed")
+}
+
 /// NVIDIA's kernel module is installed for the running kernel.
 fn nvidia_installed() -> bool {
     Command::new("modinfo")
@@ -366,6 +422,24 @@ fn run_quietly(command: &mut Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_new_kernel_gets_headers_and_tools_of_its_flavour() {
+        let hwe = |p: &str| p == "linux-image-generic-hwe-24.04" || p == "linux-image-generic";
+        assert_eq!(
+            companions(&hwe),
+            [
+                "linux-headers-generic-hwe-24.04",
+                "linux-tools-generic-hwe-24.04"
+            ]
+        );
+        let ga = |p: &str| p == "linux-image-generic";
+        assert_eq!(
+            companions(&ga),
+            ["linux-headers-generic", "linux-tools-generic"]
+        );
+        assert!(companions(&|_: &str| false).is_empty());
+    }
 
     struct Sys(PathBuf);
 
