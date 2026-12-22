@@ -486,7 +486,7 @@ After changing a setting, restart that service, for example
 | First-boot setup says a Release file "is not valid yet" | The clock is wrong, which happens on a PC that also runs Windows. Omnia 0.8.1 and earlier have no time sync: run `sudo apt-get -o Acquire::Check-Date=false update`, then `sudo apt-get install -y systemd-timesyncd`, then `sudo systemctl restart omnia-firstboot`. `timedatectl` should say *System clock synchronized: yes* |
 | `omnia-guard` fails after NVIDIA's driver was installed, with "bpftool not found for kernel" | The driver brought in a newer kernel without its headers and tools (Omnia 0.8.1 and earlier). Run `sudo apt-get install -y linux-headers-generic-hwe-24.04 linux-tools-generic-hwe-24.04`, then restart. `systemctl status omnia-guard` should say active |
 | `omni start` says restart | NVIDIA's driver was installed. Restart, and setup finishes |
-| A model download stopped | It tries again every ten minutes. `journalctl -b -u omnia-firstboot` says why; `sudo omnia-modeld setup` tries now |
+| A model download stopped | It resumes by itself, up to eight times, then tries again every ten minutes from where it stopped. `journalctl -b -u omnia-firstboot` says why; `sudo omnia-modeld setup` tries now. On Omnia 0.8.1 and earlier a download cut off cleanly could start again from zero |
 | `omnia-modeld fetch` says there isn't enough memory | The tier is too big for this machine. Fetch a smaller one, such as `orchestrator` |
 | The model is slow | `omnia-modeld gpu` says whether it is on the GPU. `omni doctor --benchmark` measures it |
 | `omni doctor --benchmark` says the context is too small | Raise `context` under `[modeld]` to 2048 or more, then `sudo systemctl restart omnia-modeld` |

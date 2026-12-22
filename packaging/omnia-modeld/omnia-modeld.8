@@ -106,8 +106,12 @@ Download the pinned model for
 .I tier
 (by default the one in
 .BR "[model] tier" ),
-resuming an interrupted download, and check its size and SHA-256. A file
-that does not match is deleted. On success the service is restarted to serve
+and check its size and SHA-256. A transfer that stops early, with an error
+or without one, or stalls under 1 KB/s for a minute, is resumed from the
+size of what is there, up to eight times in one run, waiting a little longer
+each time; what was downloaded is kept for the next run after that. Only a
+file of the full size whose SHA-256 does not match, or one larger than the
+pin, is deleted. On success the service is restarted to serve
 it. Writes to
 .IR /var/lib/omnia/models ,
 so it needs root.
