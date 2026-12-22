@@ -160,6 +160,10 @@ driver, as
 chooses it, with Ubuntu's signed kernel modules; and llama.cpp's Vulkan
 backend, from the image's copy in
 .IR /var/cache/omnia/packages .
+NVIDIA's driver comes as modules for Ubuntu's newest kernel, which it brings
+in, so setup also installs that kernel's headers and tools: the headers
+rebuild Omnia's kernel module for it, and the tools have the bpftool the
+guard loads with.
 NVIDIA's driver loads only from the next boot, so setup stops there and says
 to restart; it never restarts the machine itself, and finishes on the next
 boot. Then
