@@ -1587,6 +1587,17 @@ networkmanager_runs_the_network() {
 	echo "NetworkManager manages the wired link: $(printf '%s' "$out" | head -1)"
 }
 
+# The clock is set from the network: apt refuses an archive whose Release file
+# is dated in the clock's future, which is where a PC that also runs Windows
+# starts, its hardware clock in local time. Running is what is checked; CI's
+# network may not reach an NTP server.
+clock_is_set_from_the_network() {
+	systemctl is-active --quiet systemd-timesyncd.service ||
+		{ systemctl status systemd-timesyncd --no-pager 2>&1 | tail -5; return 1; }
+	[ "$(timedatectl show -p NTP --value)" = yes ] || { timedatectl; return 1; }
+	echo "systemd-timesyncd runs; synchronized: $(timedatectl show -p NTPSynchronized --value)"
+}
+
 wifi_hotspot_is_up() {
 	modprobe mac80211_hwsim radios=2 || { echo "no mac80211_hwsim"; return 1; }
 	for _ in $(seq 30); do
@@ -1651,6 +1662,7 @@ wifi_tidy() {
 }
 
 check networkmanager_runs_the_network networkmanager_runs_the_network
+check clock_is_set_from_the_network clock_is_set_from_the_network
 check wifi_hotspot_is_up wifi_hotspot_is_up
 check wifi_wrong_password_leaves_nothing wifi_wrong_password_leaves_nothing
 check wifi_joins_with_the_password wifi_joins_with_the_password

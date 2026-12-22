@@ -483,6 +483,7 @@ After changing a setting, restart that service, for example
 | A sentence says "command not found" | It starts with a command's name, or isn't two or more words. Start it with *is*, *what*, *how* or *show*, or use `omni chat` |
 | The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl+C and type it without the apostrophe |
 | "omnia-modeld is not answering" | Gemma isn't downloaded or isn't running. `omni start` says which, and the command that fixes it |
+| First-boot setup says a Release file "is not valid yet" | The clock is wrong, which happens on a PC that also runs Windows. Omnia 0.8.1 and earlier have no time sync: run `sudo apt-get -o Acquire::Check-Date=false update`, then `sudo apt-get install -y systemd-timesyncd`, then `sudo systemctl restart omnia-firstboot`. `timedatectl` should say *System clock synchronized: yes* |
 | `omni start` says restart | NVIDIA's driver was installed. Restart, and setup finishes |
 | A model download stopped | It tries again every ten minutes. `journalctl -b -u omnia-firstboot` says why; `sudo omnia-modeld setup` tries now |
 | `omnia-modeld fetch` says there isn't enough memory | The tier is too big for this machine. Fetch a smaller one, such as `orchestrator` |
