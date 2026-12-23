@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn reuse_comes_from_cache_n_where_the_server_reports_it() {
-        // llama.cpp b12868: tokens_evaluated is the whole prompt, and
+        // llama.cpp b12868 to b12881: tokens_evaluated is the whole prompt, and
         // tokens_cached is everything in the slot afterwards, generated tokens
         // included. Only the timings say what the cache saved.
         let body = r#"{

@@ -244,8 +244,12 @@ Description: ask the machine for a capability it does not have yet
 # machine without a GPU never carries it. It covers AMD and Intel through
 # Mesa, and NVIDIA through NVIDIA's driver.
 
-LLAMA_TAG=b12868
-LLAMA_COMMIT=3e23348afe000eb584a1536f2ee07edb01b01a26
+# b12881 is "vulkan: add fp8 and scaled matmul support" (#29791). Before it
+# the Vulkan backend refused every matmul whose weights carry a scale tensor,
+# and Gemma 4 26B-A4B's down-projection experts do (ffn_down_exps.scale): all
+# 4 GB of them ran on the CPU beside an RTX 5090 (DESIGN.md, decision 53).
+LLAMA_TAG=b12881
+LLAMA_COMMIT=779b413a673d8c05b3be7c7108bf5d5e45841f9b
 LLAMA_DIR=${LLAMA_CACHE:-$WORK/llama}
 mkdir -p "$LLAMA_DIR"
 if [ ! -d "$LLAMA_DIR/src/.git" ] ||
