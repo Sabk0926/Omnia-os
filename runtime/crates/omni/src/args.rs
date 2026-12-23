@@ -127,6 +127,9 @@ pub enum Command {
         yes: bool,
         /// What they typed, for the record.
         from: Option<String>,
+        /// omniad is running it, on its own: recorded as done by omniad, and
+        /// a service must stay up for longer before it counts as working.
+        daemon: bool,
     },
     /// The vetted actions, and the ones done here.
     Actions,
@@ -250,6 +253,7 @@ where
     let mut benchmark = false;
     let mut yes = false;
     let mut from: Option<String> = None;
+    let mut daemon = false;
     let mut check = false;
     let mut restore: Option<String> = None;
     let mut dry_run = false;
@@ -288,6 +292,7 @@ where
                         .ok_or_else(|| "--from needs the line that was typed".to_string())?,
                 );
             }
+            "--daemon" => daemon = true,
             "--check" => check = true,
             "--restore" => {
                 restore = Some(
@@ -376,16 +381,20 @@ where
     }
     match &mut command {
         Command::Act {
-            yes: y, from: f, ..
+            yes: y,
+            from: f,
+            daemon: d,
+            ..
         } => {
             *y = yes;
             *f = from;
+            *d = daemon;
         }
         Command::Update {
             check: c,
             yes: y,
             restore: r,
-        } if from.is_none() => {
+        } if from.is_none() && !daemon => {
             if check && (yes || restore.is_some()) {
                 return Err("--check only looks; it cannot be given --yes or --restore".into());
             }
@@ -393,8 +402,10 @@ where
             *y = yes;
             *r = restore;
         }
-        _ if yes || from.is_some() => {
-            return Err("--yes applies to omni act and omni update; --from to omni act".into());
+        _ if yes || from.is_some() || daemon => {
+            return Err(
+                "--yes applies to omni act and omni update; --from and --daemon to omni act".into(),
+            );
         }
         _ if check || restore.is_some() => {
             return Err("--check and --restore only apply to omni update".into());
@@ -542,6 +553,7 @@ fn command_from(
                 arg: rest.get(1..).filter(|r| !r.is_empty()).map(|r| r.join(" ")),
                 yes: false,
                 from: None,
+                daemon: false,
             }),
             None => Err("act on what? omni actions lists them".into()),
         },
@@ -1111,6 +1123,23 @@ mod tests {
         assert!(err.contains("offline"), "{err}");
         let err = parse_args(&["ask", "back up photos", "--benchmark"]).unwrap_err();
         assert!(err.contains("doctor"), "{err}");
+    }
+
+    #[test]
+    fn only_omni_act_takes_daemon() {
+        let parsed = |args: &[&str]| parse_args(args).map(|i| i.command);
+        assert_eq!(
+            parsed(&["act", "service.restart", "nginx", "--yes", "--daemon"]),
+            Ok(Command::Act {
+                id: "service.restart".into(),
+                arg: Some("nginx".into()),
+                yes: true,
+                from: None,
+                daemon: true,
+            })
+        );
+        assert!(parsed(&["update", "--daemon"]).is_err());
+        assert!(parsed(&["status", "--daemon"]).is_err());
     }
 
     #[test]

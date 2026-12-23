@@ -106,6 +106,10 @@ pub fn show(id: &str, json: bool) -> Result<i32> {
 /// installed should be what was tested just now, not what was tested when
 /// the agent asked.
 pub fn approve(id: &str, context: &mut Context, json: bool) -> Result<i32> {
+    // Something the daemon wrote down for a person to run.
+    if let Ok(record) = ledger().action(id) {
+        return crate::actions::run_suggestion(&record, json);
+    }
     require_root("approving a change")?;
     let ledger = ledger();
     let change = ledger.change(id).map_err(ledger_error)?;
@@ -491,6 +495,7 @@ pub fn describe_event(event: &Event) -> String {
                 format!("it failed: {detail}")
             }
         }
+        Event::Suggested { by, because, .. } => format!("{by} suggested it: {because}"),
         Event::Reverted {
             by,
             command,

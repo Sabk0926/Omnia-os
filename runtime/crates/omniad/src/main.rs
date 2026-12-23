@@ -1,26 +1,30 @@
 //! `omniad`: the Omnia daemon.
 //!
-//! It watches the machine and the kernel, and it may act on its own only when
-//! something below it can stop it from doing the unrecoverable: the BPF
-//! guard (DESIGN.md, Safety). This first part watches:
+//! It watches the machine and the kernel, and it fixes what it knows how to
+//! fix only when something below it can stop it from doing the
+//! unrecoverable: the BPF guard (DESIGN.md, Safety). It watches:
 //!
 //! * **the kernel**: it opens `/dev/omnia`, checks the module speaks this
 //!   ABI, reads the guard's state, and reads the module's event ring;
 //! * **the machine**: failed units, full disks, memory pressure and heat,
 //!   read every five seconds by [`sensors`] and posted into the ring, so the
 //!   kernel stamps them with who sent them, then read back;
-//! * **itself**: a status file for `omni doctor`, and the systemd watchdog.
+//! * **itself**: a status file for `omni doctor` and `omni`, and the systemd
+//!   watchdog.
 //!
 //! Everything seen goes to the event journal (`omni events`).
 //!
 //! The executor role -- the one process the kernel recognises as entitled
 //! to act, which it watches with a heartbeat -- is claimed only when the
-//! guard reports it is enforcing (see [`gate`]). Otherwise the daemon
-//! observes and says why. Nothing in this part acts on the machine.
+//! guard reports it is enforcing (see [`gate`]). With it, a service that
+//! failed is restarted through `omni act`, and recorded in the change ledger
+//! (see [`heal`]); without it, or on a server, the restart is written down
+//! for a person to run with `omni approve`.
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 mod gate;
+mod heal;
 mod journal;
 mod sensors;
 
@@ -29,14 +33,16 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use omnia_abi::{GuardStatus, Stats, DEVICE_PATH};
-use omnia_core::config::Config;
+use omnia_abi::{EventType, GuardStatus, Stats, DEVICE_PATH};
+use omnia_core::config::{Config, Settings};
 use omnia_core::{notify, paths};
 use omnia_kernel::OmniaDevice;
 use serde_json::json;
 
 use gate::{Kernel, Mode};
+use heal::Heal;
 use journal::Journal;
+use omnia_autonomy::Stance;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -52,9 +58,11 @@ USAGE
   omniad status     print what the running daemon last said about itself
 
 It watches the kernel module's event ring, failed units, disk space, memory
-pressure and temperature, and records what it sees for `omni events`. It
-claims the right to act on its own only while the guard is enforcing the
-never-list, and acts on nothing yet.
+pressure and temperature, and records what it sees for `omni events`. A
+service that fails is restarted, at most three times an hour, and recorded
+for `omni` and `omni undo`; it acts only while the guard is enforcing the
+never-list. On a server, or with [daemon] act = \"propose\", it writes the
+restart down for `sudo omni approve` instead.
 ";
 
 fn main() {
@@ -87,7 +95,7 @@ fn run() -> i32 {
                 }
             };
             omnia_core::log::init(&config.settings.general.log_level);
-            daemon(config.settings.daemon.autonomy)
+            daemon(&config.settings)
         }
         _ => {
             eprintln!("omniad: unknown arguments: {}\n\n{HELP}", args.join(" "));
@@ -129,7 +137,8 @@ fn look(device: Option<&OmniaDevice>, opened: &Option<String>) -> (Kernel, Optio
     }
 }
 
-fn daemon(autonomy_allowed: bool) -> i32 {
+fn daemon(settings: &Settings) -> i32 {
+    let autonomy_allowed = settings.daemon.autonomy;
     let journal = Arc::new(Mutex::new(Journal::open(&paths::events_journal())));
     let (device, open_error) = match OmniaDevice::open(Path::new(DEVICE_PATH)) {
         Ok(device) => (Some(device), None),
@@ -164,6 +173,7 @@ fn daemon(autonomy_allowed: bool) -> i32 {
 
     let started = omnia_registry::now_epoch_seconds();
     let mut sensors = sensors::all();
+    let mut heal = Heal::new();
     let mut claimed = false;
     let mut announced: Option<Mode> = None;
     loop {
@@ -186,8 +196,13 @@ fn daemon(autonomy_allowed: bool) -> i32 {
             announced = Some(mode.clone());
         }
 
+        let stance = heal::stance(settings, &mode, claimed);
+        heal.tick(&stance);
         for sensor in sensors.iter_mut() {
             for event in sensor.sense() {
+                if event.kind == EventType::UnitFail {
+                    heal.failed(&event.payload, &stance);
+                }
                 // Through the kernel when there is one, so the event is
                 // stamped with who sent it and counted where this daemon
                 // cannot rewrite the count. Straight to the journal if not.
@@ -221,6 +236,8 @@ fn daemon(autonomy_allowed: bool) -> i32 {
             stats: stats.as_ref(),
             journaled: written,
             sensors: &names,
+            stance: &stance,
+            inbox: heal.inbox(),
         });
 
         notify::send(&format!(
@@ -251,6 +268,8 @@ struct Status<'a> {
     stats: Option<&'a Stats>,
     journaled: u64,
     sensors: &'a [&'a str],
+    stance: &'a Stance,
+    inbox: &'a serde_json::Value,
 }
 
 fn status_json(status: &Status) -> serde_json::Value {
@@ -280,6 +299,12 @@ fn status_json(status: &Status) -> serde_json::Value {
         "events_journaled": status.journaled,
         "journal": paths::events_journal(),
         "sensors": status.sensors,
+        "acting": match status.stance {
+            Stance::Act => json!({"stance": "act", "reason": "it fixes what it can and records it"}),
+            Stance::Propose(why) => json!({"stance": "propose", "reason": why}),
+            Stance::Off(why) => json!({"stance": "off", "reason": why}),
+        },
+        "inbox": status.inbox,
     })
 }
 
@@ -312,6 +337,8 @@ mod tests {
             stats: Some(&Stats::default()),
             journaled: 3,
             sensors: &["failed units"],
+            stance: &Stance::Propose("the guard is not loaded".into()),
+            inbox: &json!({"did": [], "needs_you": []}),
         });
         assert_eq!(status["mode"], "observe");
         assert!(status["reason"]
@@ -321,6 +348,7 @@ mod tests {
         assert_eq!(status["guard"]["state"], "absent");
         assert_eq!(status["executor_claimed"], false);
         assert_eq!(status["kernel"]["executor_pid"], 0);
+        assert_eq!(status["acting"]["stance"], "propose");
     }
 
     #[test]

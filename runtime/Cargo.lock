@@ -250,6 +250,8 @@ name = "omniad"
 version = "0.8.2"
 dependencies = [
  "omnia-abi",
+ "omnia-audit",
+ "omnia-autonomy",
  "omnia-core",
  "omnia-kernel",
  "omnia-registry",

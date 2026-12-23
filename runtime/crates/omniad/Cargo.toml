@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 omnia-abi.workspace = true
+omnia-audit.workspace = true
+omnia-autonomy.workspace = true
 omnia-core.workspace = true
 omnia-kernel.workspace = true
 omnia-registry.workspace = true

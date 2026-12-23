@@ -142,8 +142,16 @@ timeout_seconds = 60
 [daemon]
 # omniad takes the executor role, and with it the right to act without asking,
 # only while the guard reports that the never-list is enforced. This setting
-# can only take that away: false keeps it observing whatever the guard says.
+# can only take that away: false keeps it from acting whatever the guard says,
+# and it writes down what it would have done for you to run instead.
 autonomy = true
+# What omniad does about a problem it knows how to fix, such as a service
+# that failed: "auto" fixes it, records it and shows it in `omni`; "propose"
+# writes down the exact fix for you to run with `sudo omni approve`; "off"
+# only watches. "profile" takes it from [general] profile: a server proposes,
+# every other profile fixes. Whatever this says, it acts only while the guard
+# is enforcing, and proposes otherwise.
+act = "profile"
 
 [router]
 # A sentence typed at the shell prompt is answered, run as a vetted action
@@ -254,6 +262,53 @@ pub struct ExplainConfig {
 #[serde(deny_unknown_fields)]
 pub struct DaemonConfig {
     pub autonomy: bool,
+    #[serde(default = "profile_default")]
+    pub act: String,
+}
+
+fn profile_default() -> String {
+    "profile".into()
+}
+
+/// What omniad does about a problem it knows how to fix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acting {
+    /// Fix it, then say so.
+    Auto,
+    /// Write the fix down for a person.
+    Propose,
+    /// Watch only.
+    Off,
+}
+
+impl Acting {
+    pub fn label(self) -> &'static str {
+        match self {
+            Acting::Auto => "auto",
+            Acting::Propose => "propose",
+            Acting::Off => "off",
+        }
+    }
+}
+
+impl Settings {
+    /// `[daemon] act`, with "profile" worked out. A server proposes rather
+    /// than restarting what hundreds of people may be using (DESIGN.md,
+    /// Machine profiles); `autonomy = false` takes acting away.
+    pub fn acting(&self) -> Acting {
+        let chosen = match self.daemon.act.as_str() {
+            "auto" => Acting::Auto,
+            "propose" => Acting::Propose,
+            "off" => Acting::Off,
+            _ if self.general.profile == "server" => Acting::Propose,
+            _ => Acting::Auto,
+        };
+        if chosen == Acting::Auto && !self.daemon.autonomy {
+            Acting::Propose
+        } else {
+            chosen
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -370,6 +425,14 @@ impl Config {
             return Err(Error::config_detail(
                 format!("unknown profile '{}'", self.settings.general.profile),
                 format!("valid profiles: {}", PROFILES.join(", ")),
+            ));
+        }
+
+        let act = self.settings.daemon.act.as_str();
+        if !["profile", "auto", "propose", "off"].contains(&act) {
+            return Err(Error::config_detail(
+                format!("unknown daemon.act '{act}'"),
+                "valid values: profile, auto, propose, off",
             ));
         }
 
@@ -653,6 +716,27 @@ mod tests {
             Value::Array(vec![Value::String("a".into()), Value::String("b".into())])
         );
         assert_eq!(coerce("orchestrator"), Value::String("orchestrator".into()));
+    }
+
+    #[test]
+    fn a_server_proposes_and_the_rest_act_unless_told_otherwise() {
+        let mut config = Config::builtin();
+        assert_eq!(config.settings.daemon.act, "profile");
+        assert_eq!(config.settings.acting(), Acting::Auto);
+        config.settings.general.profile = "server".into();
+        assert_eq!(config.settings.acting(), Acting::Propose);
+        config.settings.daemon.act = "auto".into();
+        assert_eq!(
+            config.settings.acting(),
+            Acting::Auto,
+            "an operator raises it"
+        );
+        config.settings.daemon.autonomy = false;
+        assert_eq!(config.settings.acting(), Acting::Propose);
+        config.settings.daemon.act = "off".into();
+        assert_eq!(config.settings.acting(), Acting::Off);
+        config.settings.daemon.act = "sometimes".into();
+        assert!(config.validate().is_err());
     }
 
     #[test]
