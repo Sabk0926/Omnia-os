@@ -108,7 +108,7 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<DecisionPlan, R
         pinned,
         socket,
         context: decisions.context,
-        threads: decisions.threads,
+        threads: crate::plan::threads(decisions.threads, machine),
     })
 }
 
@@ -190,6 +190,7 @@ mod tests {
                     dev: self.0.join("dev"),
                     drop_in: self.0.join("50-omnia-gpu.conf"),
                 },
+                math_cores: None,
             }
         }
     }

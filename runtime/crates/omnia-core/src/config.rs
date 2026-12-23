@@ -71,8 +71,9 @@ model_file = ""
 # Context window in tokens. Requests are a few thousand tokens of system state
 # and a short answer, and every token of window costs memory.
 context = 8192
-# CPU threads for generation. 0 lets llama.cpp choose, which is one per
-# physical core.
+# CPU threads for generation. 0 means one per physical core, and on a hybrid
+# Intel CPU only its performance cores, as omnia-modeld counts them; llama.cpp's
+# own count halves a CPU without hyperthreading.
 threads = 0
 # Where llama-server itself listens: a unix socket in a directory only
 # omnia-modeld can enter, so every request passes its queue. llama.cpp
@@ -106,7 +107,7 @@ model_file = ""
 # Tokens. The whole of a request is read in one batch, so this is also the
 # longest request it takes.
 context = 4096
-# CPU threads. 0 lets llama.cpp choose.
+# CPU threads. 0 counts them as [modeld] threads does.
 threads = 0
 # Seconds one request may take before it is given up on.
 timeout_seconds = 30

@@ -89,6 +89,9 @@ pub struct Machine {
     pub memory: Option<u64>,
     /// Its GPU device files, and the drop-in that gives them to the server.
     pub gpu: gpu::View,
+    /// CPU threads for matrix work, as Omnia counts them (cpu.rs), when the
+    /// cores could be read: what `threads = 0` means.
+    pub math_cores: Option<u32>,
 }
 
 impl Machine {
@@ -97,6 +100,7 @@ impl Machine {
             models_dir: omnia_core::paths::models_dir(),
             memory: total_memory(),
             gpu: gpu::View::this_one(),
+            math_cores: crate::cpu::math_cores(Path::new("/sys")),
         }
     }
 }
@@ -218,9 +222,19 @@ pub fn resolve(settings: &Settings, machine: &Machine) -> Result<Plan, Refusal> 
         socket,
         upstream,
         context: modeld.context,
-        threads: modeld.threads,
+        threads: threads(modeld.threads, machine),
         compute,
     })
+}
+
+/// The configured threads, or with 0 the ones Omnia counted (cpu.rs). Still 0
+/// when the cores could not be read, which leaves it to llama.cpp.
+pub fn threads(configured: u32, machine: &Machine) -> u32 {
+    if configured > 0 {
+        configured
+    } else {
+        machine.math_cores.unwrap_or(0)
+    }
 }
 
 impl Plan {
@@ -393,6 +407,7 @@ mod tests {
                     dev: self.0.join("dev"),
                     drop_in: self.0.join("50-omnia-gpu.conf"),
                 },
+                math_cores: None,
             }
         }
     }
@@ -457,7 +472,7 @@ mod tests {
         );
         assert!(
             !argv.contains(&"--threads".to_string()),
-            "0 leaves it to llama.cpp"
+            "0, with cores that could not be read, leaves it to llama.cpp"
         );
         assert!(
             argv.windows(2).any(|w| w == ["--device", "none"]),
@@ -551,6 +566,26 @@ mod tests {
         let refusal = resolve(&settings, &scratch.machine(512 << 20)).unwrap_err();
         assert!(refusal.to_string().contains("memory"), "{refusal}");
         assert!(resolve(&settings, &scratch.machine(2 << 30)).is_ok());
+    }
+
+    #[test]
+    fn threads_are_the_counted_cores_unless_configured() {
+        let scratch = Scratch::new("threads");
+        let mut settings = settings(&scratch.server());
+        let model = scratch.0.join("stories.gguf");
+        std::fs::write(&model, b"gguf").unwrap();
+        settings.modeld.model_file = model.display().to_string();
+        let mut machine = scratch.machine(PLENTY);
+        machine.math_cores = Some(8);
+        assert!(resolve(&settings, &machine)
+            .unwrap()
+            .command_line()
+            .contains("--threads 8"));
+        settings.modeld.threads = 3;
+        assert!(resolve(&settings, &machine)
+            .unwrap()
+            .command_line()
+            .contains("--threads 3"));
     }
 
     #[test]

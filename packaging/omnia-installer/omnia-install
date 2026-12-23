@@ -310,9 +310,29 @@ ROOT_PART=$3
 mkfs.vfat -F 32 -n EFI "$EFI_PART" >/dev/null
 mkfs.ext4 -q -F -L omnia "$ROOT_PART"
 
+# Copying lands in memory first: with plenty of it, unsquashfs is done in
+# seconds and the drive then writes the gigabytes out at its own speed, which
+# on a USB stick takes many minutes with nothing on the screen. Write it out
+# here, and show what is left, so the wait is the drive's and visible.
+write_out() {
+	sync -f "$1" &
+	pid=$!
+	if [ -t 1 ]; then
+		while kill -0 "$pid" 2>/dev/null; do
+			left=$(awk '/^(Dirty|Writeback):/ {kb += $2} END {printf "%d", kb / 1024}' /proc/meminfo)
+			printf '\r  %s MB left to write to %s   ' "$left" "$(basename "$DISK")"
+			sleep 2
+		done
+		printf '\r  written to %s%30s\n' "$(basename "$DISK")" ''
+	fi
+	wait "$pid" || die "writing to $DISK failed: the drive may be failing or full"
+}
+
 say "Copying the system (a few minutes)"
 mount "$ROOT_PART" "$T"
 unsquashfs -f -n -q -d "$T" "$SQUASHFS" >/dev/null
+say "Writing it to $(basename "$DISK") (minutes on a USB drive; it says how much is left)"
+write_out "$T"
 mkdir -p "$T/boot/efi"
 mount "$EFI_PART" "$T/boot/efi"
 
@@ -377,6 +397,7 @@ GRUB_CMDLINE_LINUX_DEFAULT="$KERNEL_ARGS"
 GRUB
 say "Building the boot image (a few minutes; longer on a USB drive)"
 in_target update-initramfs -u -k all >/dev/null
+write_out "$T"
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
 in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
