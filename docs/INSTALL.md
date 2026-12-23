@@ -384,7 +384,7 @@ remove them.
 | The ISO's medium check fails, or a file is corrupt | The download or the stick is damaged. Check the ISO's SHA-256 (section 1), and write the stick again in DD mode |
 | The installer doesn't offer the drive you want | It is the drive the system is running from. Restart and choose **Install Omnia OS**, which copies the system into memory first so that drive can be used. If it is still left out, the machine has too little free memory for the copy; put the ISO on a second, small stick, boot that, and choose the drive |
 | After installing, the installed disk isn't in the boot menu | Shut the PC down fully and start it again, rather than restarting; turn off Fast Boot in the firmware; and choose **Omnia OS** in the boot menu |
-| Installing seems stuck at "Building the boot image" | It takes a few minutes, and longer on a USB drive. Leave it running |
+| Installing seems stuck after "Copying the system" | The drive is writing it out. "Writing it to sdX" shows how many MB are left; a USB stick can take 10 to 30 minutes. Leave it running (Omnia 0.8.1 and earlier show nothing during this, often at "Building the boot image") |
 | The screen freezes or goes black while booting | Choose the boot menu's "safe graphics" entry. It boots with `nomodeset`, a basic display, which is all a text console needs |
 | No network | `omni wifi` says what the machine has and what is in range. A Wi-Fi chip that does not show up has no driver in this kernel; `omni devices` lists it |
 | `omnia-modeld fetch` says there isn't enough memory | The model needs 3.3 GB plus headroom. On a live system the file is in RAM too, so give a VM 8 GB |

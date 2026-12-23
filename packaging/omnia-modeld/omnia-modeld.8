@@ -268,7 +268,13 @@ and be in a directory of its own.
 Serve this file instead of the pinned one. It is not checked against any pin.
 .TP
 .BR "[modeld] context" ", " threads
-The context window in tokens, and CPU threads (0 lets llama.cpp choose).
+The context window in tokens, and CPU threads. With 0, the default,
+omnia-modeld passes one thread per physical core, counting only the
+performance cores of a hybrid Intel CPU
+.RI ( /sys/devices/cpu_core/cpus ),
+and no more than it may run on; llama.cpp's own count steps over every other
+CPU as if it were a hyperthread, and so gives a CPU without hyperthreading,
+such as Arrow Lake's, half its cores.
 .TP
 .B [modeld] memory_headroom_mb
 Memory left for everything else. The server refuses to start when the model
