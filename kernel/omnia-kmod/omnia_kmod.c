@@ -50,7 +50,7 @@
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Omnia OS");
 MODULE_DESCRIPTION("Omnia OS event ring and executor rendezvous device");
-MODULE_VERSION("0.8.1");
+MODULE_VERSION("0.8.2");
 
 static unsigned int ring_events = OMNIA_RING_EVENTS;
 module_param(ring_events, uint, 0444);
