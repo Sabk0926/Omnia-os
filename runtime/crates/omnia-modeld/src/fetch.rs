@@ -6,11 +6,15 @@
 //! model arrives when someone asks for it: `sudo omnia-modeld fetch`.
 //!
 //! The download goes to `<file>.part`, resumes if interrupted, and becomes the
-//! real file only after its size and SHA-256 match the pin. A file that does
-//! not match is deleted, not kept "in case".
+//! real file only after its size and SHA-256 match the pin. A short `.part`
+//! is never deleted: it is what was downloaded so far, and it is resumed, up
+//! to [`ATTEMPTS`] times in one run and again in the next. Only a file of the
+//! full size whose SHA-256 does not match (or one larger than the pin) is
+//! deleted, not kept "in case".
 
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use omnia_model::{PinnedModel, Tier};
 
@@ -162,13 +166,77 @@ pub fn run(wanted: &Wanted, models_dir: &Path, headroom: u64, on_gpu: bool) -> i
     restart_service(wanted)
 }
 
+/// How many times one run resumes a download that stopped.
+pub const ATTEMPTS: u32 = 8;
+
 fn download(pin: &PinnedModel, part: &Path) -> Result<(), String> {
+    download_with(pin, part, ATTEMPTS, &mut |p| curl(pin, p), &|d| {
+        std::thread::sleep(d)
+    })
+}
+
+/// Download until `part` is the pin's size, resuming from what is there each
+/// time. A transfer can stop early without an error: a server that closes a
+/// long connection cleanly, or answers a resumed range with 416, which curl
+/// takes for "already complete". So what counts is the file's size, not how
+/// curl exited. Between attempts it waits a little longer each time.
+pub fn download_with(
+    pin: &PinnedModel,
+    part: &Path,
+    attempts: u32,
+    fetch: &mut dyn FnMut(&Path) -> Result<(), String>,
+    wait: &dyn Fn(Duration),
+) -> Result<(), String> {
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut why = String::new();
+    for attempt in 1..=attempts {
+        let have = size(part);
+        if have == pin.size {
+            return Ok(());
+        }
+        if have > pin.size {
+            // Not this file, whatever it is: start again.
+            let _ = std::fs::remove_file(part);
+        }
+        if attempt > 1 {
+            eprintln!(
+                "omnia-modeld: {why}; resuming at {} (attempt {attempt} of {attempts})",
+                human_size(size(part))
+            );
+            wait(Duration::from_secs(5 * u64::from(attempt - 1).min(6)));
+        }
+        why = match fetch(part) {
+            Ok(()) if size(part) == pin.size => return Ok(()),
+            Ok(()) => format!(
+                "the server stopped sending at {} of {}",
+                human_size(size(part)),
+                human_size(pin.size)
+            ),
+            Err(e) => e,
+        };
+    }
+    Err(format!(
+        "{why}; {} of {} is kept, and the next try resumes from there",
+        human_size(size(part)),
+        human_size(pin.size)
+    ))
+}
+
+/// One transfer, resuming from the end of `part`. curl's own retries are left
+/// off: a retry in the middle of a transfer is what `download_with` does, from
+/// the file's real size. A connection that stalls under 1 KB/s for a minute is
+/// given up, so it can be resumed rather than waited on.
+fn curl(pin: &PinnedModel, part: &Path) -> Result<(), String> {
     let status = Command::new("curl")
         .args([
             "--fail",
             "--location",
-            "--retry",
-            "3",
+            "--connect-timeout",
+            "30",
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
             "--continue-at",
             "-",
             "--progress-bar",
@@ -181,7 +249,7 @@ fn download(pin: &PinnedModel, part: &Path) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(format!("the download failed ({status})"))
+        Err(format!("the download stopped ({status})"))
     }
 }
 
@@ -256,5 +324,102 @@ fn progress(label: &'static str, total: u64) -> impl FnMut(u64) {
 fn finish_progress() {
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         println!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::io::Write;
+
+    fn pin(size: u64) -> &'static PinnedModel {
+        Box::leak(Box::new(PinnedModel {
+            size,
+            ..omnia_model::DECISIONS
+        }))
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("omnia-fetch-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("model.gguf.part")
+    }
+
+    fn append(part: &Path, n: usize) {
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(part)
+            .unwrap();
+        f.write_all(&vec![7u8; n]).unwrap();
+    }
+
+    #[test]
+    fn a_transfer_that_stops_early_without_an_error_is_resumed_not_finished() {
+        let part = scratch("short-ok");
+        let calls = Cell::new(0);
+        // Every transfer "succeeds" after 40 bytes, as curl does on a clean
+        // close or a 416: three of them make the 100.
+        let mut fetch = |p: &Path| {
+            calls.set(calls.get() + 1);
+            append(
+                p,
+                40.min(100 - std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) as usize),
+            );
+            Ok(())
+        };
+        download_with(pin(100), &part, 8, &mut fetch, &|_| {}).unwrap();
+        assert_eq!(calls.get(), 3);
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 100);
+    }
+
+    #[test]
+    fn a_short_download_that_runs_out_of_attempts_is_kept() {
+        let part = scratch("kept");
+        append(&part, 10);
+        let mut fetch = |p: &Path| {
+            append(p, 5);
+            Err("the download stopped (exit status: 18)".to_string())
+        };
+        let err = download_with(pin(100), &part, 3, &mut fetch, &|_| {}).unwrap_err();
+        assert!(err.contains("is kept"), "{err}");
+        assert_eq!(
+            std::fs::metadata(&part).unwrap().len(),
+            25,
+            "nothing was thrown away"
+        );
+    }
+
+    #[test]
+    fn a_complete_part_is_not_downloaded_again() {
+        let part = scratch("complete");
+        append(&part, 100);
+        let mut fetch = |_: &Path| -> Result<(), String> { panic!("no transfer was needed") };
+        download_with(pin(100), &part, 3, &mut fetch, &|_| {}).unwrap();
+    }
+
+    #[test]
+    fn a_part_larger_than_the_pin_is_started_again() {
+        let part = scratch("larger");
+        append(&part, 150);
+        let mut fetch = |p: &Path| {
+            append(p, 100);
+            Ok(())
+        };
+        download_with(pin(100), &part, 3, &mut fetch, &|_| {}).unwrap();
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 100);
+    }
+
+    #[test]
+    fn it_waits_longer_between_attempts() {
+        let part = scratch("waits");
+        let waits = std::cell::RefCell::new(Vec::new());
+        let mut fetch = |_: &Path| Err("down".to_string());
+        let _ = download_with(pin(100), &part, 4, &mut fetch, &|d| {
+            waits.borrow_mut().push(d.as_secs())
+        });
+        assert_eq!(*waits.borrow(), [5, 10, 15]);
     }
 }
