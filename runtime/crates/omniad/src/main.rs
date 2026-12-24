@@ -66,6 +66,8 @@ restart down for `sudo omni approve` instead.
 ";
 
 fn main() {
+    // Before any thread: what it runs (omni, systemctl) must not inherit it.
+    notify::keep_to_self();
     std::process::exit(run());
 }
 

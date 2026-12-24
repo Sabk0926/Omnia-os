@@ -970,6 +970,20 @@ mod tests {
     }
 
     #[test]
+    fn an_action_record_serialises_in_the_order_it_is_declared() {
+        // The self-test finds records in `omni actions --json` by this order.
+        let ledger = Ledger::open(&scratch("order"));
+        ledger.record("ch-o", suggested()).unwrap();
+        let text = serde_json::to_string(&ledger.action("ch-o").unwrap()).unwrap();
+        let head = r#"{"id":"ch-o","state":"suggested","at":"#;
+        assert!(text.starts_with(head), "{text}");
+        assert!(
+            text.contains(r#","by":"omniad","line":"","action":"service.restart","argument":"nginx.service","command":["#),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_suggestion_can_be_declined_once() {
         let ledger = Ledger::open(&scratch("declined"));
         ledger.record("ch-d", suggested()).unwrap();

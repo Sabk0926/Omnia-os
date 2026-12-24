@@ -998,7 +998,21 @@ pub fn list(json: bool) -> Result<i32> {
             .iter()
             .map(|s| json!({"id": s.id, "summary": s.summary}))
             .collect();
-        println!("{}", json!({"catalogue": catalogue, "done": done}));
+        // Serialised straight from the records, so each keeps its fields in
+        // the order they are declared rather than sorted by name.
+        #[derive(serde::Serialize)]
+        struct Listing<'a> {
+            catalogue: Vec<serde_json::Value>,
+            done: &'a [ActionRecord],
+        }
+        let listing = Listing {
+            catalogue,
+            done: &done,
+        };
+        println!(
+            "{}",
+            serde_json::to_string(&listing).expect("action records serialise")
+        );
         return Ok(0);
     }
     println!("What you can ask for at the prompt, by saying it:\n");

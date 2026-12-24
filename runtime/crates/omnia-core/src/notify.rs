@@ -8,12 +8,29 @@
 //! loaded, `omniad` once it has looked at the kernel, and pets the watchdog.
 
 use std::os::unix::net::UnixDatagram;
+use std::sync::OnceLock;
+
+static KEPT: OnceLock<Option<String>> = OnceLock::new();
+
+/// Take `$NOTIFY_SOCKET` out of the environment, keeping it for [`send`]. A
+/// daemon that runs commands calls this first, before it starts any thread:
+/// a child that inherits the variable can speak for the daemon, and systemd
+/// logs every message from a process that is not the main one.
+pub fn keep_to_self() {
+    let target = std::env::var_os("NOTIFY_SOCKET").map(|t| t.to_string_lossy().into_owned());
+    std::env::remove_var("NOTIFY_SOCKET");
+    let _ = KEPT.set(target);
+}
 
 pub fn send(message: &str) {
-    let Some(target) = std::env::var_os("NOTIFY_SOCKET") else {
+    let target = match KEPT.get() {
+        Some(kept) => kept.clone(),
+        None => std::env::var_os("NOTIFY_SOCKET").map(|t| t.to_string_lossy().into_owned()),
+    };
+    let Some(target) = target else {
         return;
     };
-    if let Err(e) = send_to(&target.to_string_lossy(), message) {
+    if let Err(e) = send_to(&target, message) {
         crate::warn!("notify", "could not notify systemd: {e}");
     }
 }
