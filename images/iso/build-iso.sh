@@ -342,7 +342,9 @@ rm -f "$ROOTFS/tmp/omnia-core.img"
 # The list casper-md5check checks the medium against at every live boot, so a
 # stick that was written badly says so. Without it the check has nothing to
 # compare and reports a failure that means nothing.
-(cd "$ISO" && find . -type f ! -name md5sum.txt -print0 | sort -z |
+# Not eltorito.img: xorriso writes the boot information table into it as it
+# writes the medium, so its sum on the medium is not the one here.
+(cd "$ISO" && find . -type f ! -name md5sum.txt ! -path ./boot/grub/i386-pc/eltorito.img -print0 | sort -z |
 	xargs -0 md5sum > md5sum.txt)
 
 # The layout Ubuntu's own medium has: an MBR that boots BIOS from a stick, a

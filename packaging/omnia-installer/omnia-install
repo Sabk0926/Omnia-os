@@ -13,8 +13,8 @@
 # erased:
 #
 #   1  BIOS boot partition  1 MiB    GRUB's core, for BIOS machines
-#   2  EFI system partition 512 MiB  shim and signed GRUB for UEFI, from
-#                                    EFI/BOOT/BOOTX64.EFI, so Secure Boot can stay on
+#   2  EFI system partition 512 MiB  shim and signed GRUB for UEFI, in
+#                                    EFI/omnia and EFI/BOOT, so Secure Boot can stay on
 #   3  root                 the rest ext4, labelled "omnia"
 #
 # The drive the live session runs from is never offered, unless the session
@@ -402,16 +402,31 @@ write_out "$T"
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
 # For UEFI, Ubuntu's signed boot chain, so the disk boots with Secure Boot
-# on: shim, signed by Microsoft, as the removable-media path's BOOTX64.EFI,
-# Canonical's signed GRUB beside it, and shim's key manager. When shim or
-# GRUB is updated, their packages install them again (core.efi in
-# /boot/grub/x86_64-efi is how they know this disk boots that way), so a
-# revoked one is not left on the partition.
+# on: shim, signed by Microsoft, then Canonical's signed GRUB beside it, and
+# shim's key manager, in EFI/omnia (from GRUB_DISTRIBUTOR). That is where
+# updates to shim and GRUB reinstall them (core.efi in /boot/grub/x86_64-efi
+# is how their packages know this disk boots that way), so a revoked one is
+# not left behind, and where the firmware's "Omnia OS" entry points.
+#
+# The same files go on the removable-media path too, EFI/BOOT, which a
+# firmware with no entry for this disk starts: a USB drive moved to another
+# PC, or a VM. They are copied there rather than left to grub-install,
+# whose removable path puts the GRUB built for CDs there, which looks for
+# /.disk/info and stops at a prompt on a disk; and updates are told not to
+# write that path, for the same reason.
 in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
-	--removable --no-nvram --uefi-secure-boot >/dev/null ||
+	--bootloader-id=omnia --uefi-secure-boot --no-extra-removable --no-nvram >/dev/null ||
 	die "GRUB for UEFI did not install"
+ESP_DIR=$T/boot/efi/EFI/omnia
+for file in shimx64.efi grubx64.efi mmx64.efi grub.cfg; do
+	[ -s "$ESP_DIR/$file" ] || die "GRUB for UEFI left no $file in EFI/omnia"
+done
+mkdir -p "$T/boot/efi/EFI/BOOT"
+cp "$ESP_DIR/shimx64.efi" "$T/boot/efi/EFI/BOOT/BOOTX64.EFI"
+cp "$ESP_DIR/grubx64.efi" "$ESP_DIR/mmx64.efi" "$ESP_DIR/grub.cfg" "$T/boot/efi/EFI/BOOT/"
+echo "grub-efi-amd64 grub2/no_efi_extra_removable boolean true" | in_target debconf-set-selections
 cmp -s "$T/usr/lib/shim/shimx64.efi.signed" "$T/boot/efi/EFI/BOOT/BOOTX64.EFI" &&
-	[ -s "$T/boot/efi/EFI/BOOT/grubx64.efi" ] ||
+	cmp -s "$T/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" "$T/boot/efi/EFI/BOOT/grubx64.efi" ||
 	die "the EFI partition does not boot through Ubuntu's signed shim and GRUB"
 in_target update-grub >/dev/null || die "GRUB's menu could not be written"
 
@@ -423,7 +438,7 @@ omnia_entries() { efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)[*
 if [ -n "$BOOT_ENTRY" ] && [ -d /sys/firmware/efi/efivars ] && command -v efibootmgr >/dev/null; then
 	for old in $(omnia_entries); do efibootmgr -q -b "$old" -B 2>/dev/null || true; done
 	order=$(efibootmgr | sed -n 's/^BootOrder: //p')
-	if efibootmgr -q -c -d "$DISK" -p 2 -L "Omnia OS" -l '\EFI\BOOT\BOOTX64.EFI' 2>/dev/null; then
+	if efibootmgr -q -c -d "$DISK" -p 2 -L "Omnia OS" -l '\EFI\omnia\shimx64.efi' 2>/dev/null; then
 		new=$(omnia_entries | head -1)
 		if [ -n "$order" ] && [ -n "$new" ]; then
 			efibootmgr -q -o "$order,$new" 2>/dev/null || true

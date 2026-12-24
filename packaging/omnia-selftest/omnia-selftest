@@ -2040,9 +2040,13 @@ installer_puts_omnia_on_a_disk() {
 	grep -q 'modprobe.blacklist=nouveau' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong nouveau-not-kept-out"
 	command -v efibootmgr >/dev/null || wrong="$wrong no-efibootmgr-for-the-boot-entry"
 	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
-	cmp -s "$INSTALLED/usr/lib/shim/shimx64.efi.signed" "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ||
-		wrong="$wrong uefi-boots-without-the-signed-shim"
-	[ -f "$INSTALLED/boot/efi/EFI/BOOT/grubx64.efi" ] || wrong="$wrong no-signed-grub-beside-shim"
+	for dir in BOOT omnia; do
+		shim=$INSTALLED/boot/efi/EFI/$dir/$([ $dir = BOOT ] && echo BOOTX64.EFI || echo shimx64.efi)
+		cmp -s "$INSTALLED/usr/lib/shim/shimx64.efi.signed" "$shim" ||
+			wrong="$wrong EFI/$dir-boots-without-the-signed-shim"
+		cmp -s "$INSTALLED/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" \
+			"$INSTALLED/boot/efi/EFI/$dir/grubx64.efi" || wrong="$wrong EFI/$dir-has-no-signed-grub"
+	done
 	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
 	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"
 	grep -q '^sudo:.*omnia' "$INSTALLED/etc/group" || wrong="$wrong user-not-in-sudo"
