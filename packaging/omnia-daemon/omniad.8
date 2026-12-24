@@ -7,7 +7,8 @@ omniad \- the Omnia daemon
 .B omniad status
 .SH DESCRIPTION
 .B omniad
-watches the kernel and the machine, and records what it sees.
+watches the kernel and the machine, records what it sees, and restarts a
+service that failed.
 .PP
 It opens
 .IR /dev/omnia ,
@@ -40,19 +41,72 @@ once. Otherwise it observes and records why. It runs in
 the cgroup the guard keys on, so the never\-list binds it and everything it
 starts; see
 .BR omnia\-guard\-populate (8)
-for what that covers. This version acts on nothing either way.
-.B autonomy = false
+for what that covers.
+.SS What it fixes
+A service that fails is restarted. The restart runs as
+.BR "omni act service.restart" ,
+the same vetted action, checks and change ledger a person's restart goes
+through, recorded as done by
+.BR omniad ,
+with the failure that started it. It counts as working only if the service is
+still running ten seconds later.
+.PP
+Some failures go to a person instead, written into the ledger with the reason
+and the exact command, and shown under
+.B needs you
+by
+.BR omni :
+.IP \(bu 3
+a job that runs once
+.RB ( Type=oneshot ),
+which could repeat what it already did;
+.IP \(bu
+a service systemd itself stopped restarting
+.RB ( start\-limit\-hit );
+.IP \(bu
+a service it has restarted three times in the last hour, retried after 15
+seconds and then a minute when a restart does not hold;
+.IP \(bu
+anything once it has restarted ten services in an hour;
+.IP \(bu
+everything, while the guard is not enforcing, or when it may only propose.
+.PP
+.B sudo omni approve
+.I id
+runs one, after checking it again;
+.B sudo omni reject
+.I id
+declines it. One whose service is running again by itself is withdrawn.
+Mounts, sockets and timers are reported, not touched.
+.SS Settings
+.B act
 under
 .B [daemon]
 in
 .I /etc/omnia/config.toml
-keeps it observing whatever the guard says.
+is
+.BR auto ,
+fix and record;
+.BR propose ,
+write the fix down;
+.BR off ,
+only watch; or
+.BR profile ,
+the default: a
+.B server
+proposes, every other profile fixes.
+.B autonomy = false
+keeps it from claiming the executor role whatever the guard says, and so
+from acting.
 .SH COMMANDS
 .TP
 .B status
 Print the running daemon's own account of itself: whether it may act and why,
-the guard, the module's counters, and how much it has recorded. Exits 3 when it
-is not running.
+the guard, the module's counters, how much it has recorded, and what it did
+lately and what waits for a person, which
+.B omni
+shows to accounts that cannot read the ledger. Exits 3 when it is not
+running.
 .SH FILES
 .TP
 .I /run/omniad/status.json
@@ -62,6 +116,9 @@ reports a daemon whose status is older than thirty seconds as stopped.
 .TP
 .I /var/lib/omnia/events.jsonl
 The event journal.
+.TP
+.I /var/lib/omnia/changes.jsonl
+The change ledger, root's, hash\-chained: every restart and every suggestion.
 .SH SEE ALSO
 .BR omni (1),
 .BR omnia\-guard\-populate (8),

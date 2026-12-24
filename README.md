@@ -229,25 +229,27 @@ shell at a terminal, so a typo in a build script still fails the way it should.
 A desktop shortcut (Super+Space) and a file-manager menu are designed but not built: there
 is no desktop yet.
 
-Going the other way, `omni` with no arguments is the inbox. Today it lists what the
-machine has built. Once the daemon that acts on its own exists, it will also show what it
-did and what needs a decision, like this:
+Going the other way, `omni` with no arguments is the inbox: what the machine fixed on its
+own, what needs a decision, and what it built. Today the daemon fixes one kind of problem, a
+service that failed; freeing disk space is next.
 
 ```
 $ omni
-3 things happened · 1 needs you
+2 things happened · 1 needs you
 
-  did     reclaimed 4.2 GB from journald and the apt cache      2h ago
-  did     restarted nginx after it failed its own health check  5h ago
-  built   backup-pictures 1.0.1 — rebuilt for kernel 6.14       1d ago
-
-  needs you
-  → vendor driver for 0bda:8153 found. built, tested, passes.
-      omni show 4      omni approve 4
+  needs you postgresql.service failed again after Omnia restarted it 3 times in the last hour, so Omnia stopped trying
+            sudo omni approve ch-7f2a0c41d2 to restart postgresql.service  ·  sudo omni reject ch-7f2a0c41d2
+            why it failed: journalctl -u postgresql.service -n 50
+  did       restarted nginx.service (nginx.service failed)   5h ago
+  built     backup-pictures 1.0.1 — back up my photos nightly   1d ago
 ```
 
-The same queue pushes to syslog, Prometheus, email, Slack or a webhook, so an ops team
-never has to log in to see it.
+A restart counts only if the service is still running ten seconds later, and everything the
+daemon does goes into the same hash-chained ledger as a person's actions. On a server it
+proposes and you decide.
+
+Pushing the same queue to syslog, Prometheus, email, Slack or a webhook, so an ops team
+never has to log in to see it, is designed but not built.
 
 ## When a command fails, ask why
 
@@ -331,7 +333,7 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 15 implemented, 639 tests. `omniad` holds the executor claim behind the guard but acts on nothing yet; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the autonomy and learning crates are stubs |
+| `runtime/` — Rust workspace, 17 crates | 16 implemented, 697 tests. `omniad` holds the executor claim behind the guard and restarts a failed service on its own, at most three times an hour, recording it for `omni` and proposing instead on a server or when restarting could do harm; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the learning crate is a stub |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
 | `images/` — arm64 flashable `.img` | not started |

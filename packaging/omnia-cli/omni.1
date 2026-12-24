@@ -95,7 +95,20 @@ Leave the network and delete its profiles, including ones made with
 Needs root.
 .TP
 .B omni
-What happened, and what needs a decision.
+What happened, and what needs a decision: under
+.BR "needs you" ,
+fixes the daemon wrote down for you to run or decline, each with its
+.B approve
+and
+.B reject
+commands; under
+.BR did ,
+what it fixed on its own this week and why
+.RB ( omniad (8));
+then what was built. Anyone can run it: an account that cannot read the
+ledger sees the copy
+.B omniad
+keeps in its status file.
 .TP
 .BI "ask " "what you want"
 Build a capability if this machine cannot do it yet. Asking for something it
@@ -229,6 +242,8 @@ machine, and things a session depends on are refused. It shows the command and
 asks first, unless given
 .BR \-\-yes .
 It is recorded in the change ledger before it runs and again with how it went.
+A service started or restarted counts as working only if it is still running
+five seconds later.
 .TP
 .BI "decide " "text " "\-\-choose " a,b,c
 Ask the decision model which option fits the text, and how sure it is. It
@@ -317,11 +332,15 @@ its history. Fails if the ledger's hash chain is broken.
 .TP
 .BI "approve " id
 Approve a proposed change and apply it: check and prove it again, build its
-package, install it. Needs root and a terminal; confirmation piped from a
-script is refused.
+package, install it. For a fix
+.B omniad
+wrote down, check its action against the machine again, show the command, and
+run it on a yes, recorded on the same id. Needs root and a terminal;
+confirmation piped from a script is refused.
 .TP
 .BI "reject " "id \fR[\fPreason\fR]"
-Close a proposal without changing anything.
+Close a proposal, or decline a fix the daemon wrote down, without changing
+anything.
 .TP
 .BI "undo " id
 Remove an applied change's package from this machine, or take back an action
@@ -480,6 +499,14 @@ fix only: say what would be tried, change nothing.
 .TP
 .B \-\-yes
 act and update only: the person already said yes.
+.TP
+.B \-\-daemon
+act only: how
+.B omniad
+runs a fix, recorded as done by
+.BR omniad ;
+a service must stay up ten seconds. Refused from
+.BR sudo .
 .TP
 .B \-\-check
 update only: say what would change, change nothing.

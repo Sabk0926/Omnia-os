@@ -18,7 +18,7 @@ or installed on a disk, and you are at its login prompt.
    1. [A command failed: `why`](#31-a-command-failed-why)
    2. [Do something once](#32-do-something-once)
    3. [Teach the machine a lasting capability](#33-teach-the-machine-a-lasting-capability)
-   4. [The inbox](#34-the-inbox)
+   4. [The inbox, and what Omnia fixes on its own](#34-the-inbox-and-what-omnia-fixes-on-its-own)
    5. [A device with no driver](#35-a-device-with-no-driver)
    6. [Use the GPU](#36-use-the-gpu)
    7. [Sort text with Laya](#37-sort-text-with-laya)
@@ -289,12 +289,46 @@ sudo apt remove omnia-cap-NAME        # remove one
 
 To try it without a model, add `--planner=stub`, which understands backup requests only.
 
-### 3.4 The inbox
+### 3.4 The inbox, and what Omnia fixes on its own
 
 ```
 omni                                  # what happened, and what needs a decision
 omni events                           # what the daemon saw: failed units, full disks, heat
 ```
+
+When a service fails, Omnia's daemon restarts it, checks that it is still running ten
+seconds later, and records it. `omni` shows it under **did**:
+
+```
+1 thing happened · 1 needs you
+
+  needs you postgresql.service failed again after Omnia restarted it 3 times in the last hour, so Omnia stopped trying
+            sudo omni approve ch-7f2a0c41d2 to restart postgresql.service  ·  sudo omni reject ch-7f2a0c41d2
+            why it failed: journalctl -u postgresql.service -n 50
+  did       restarted nginx.service (nginx.service failed)   12m ago
+```
+
+It does not restart a service on its own when restarting could do harm. It writes the
+restart down under **needs you** instead, with the reason:
+
+- a job that runs once, which could repeat what it already did;
+- a service systemd itself stopped restarting because it failed too often;
+- a service it already restarted three times this hour;
+- anything after ten restarts in an hour, when something larger is wrong;
+- everything while the guard is not enforcing, and everything on a server.
+
+`sudo omni approve ID` checks it again, shows the command and runs it on your yes.
+`sudo omni reject ID` declines it. If the service comes back by itself, the item goes away.
+
+To change what it does, set `act` under `[daemon]` in `/etc/omnia/config.toml`:
+
+```toml
+[daemon]
+act = "propose"     # write fixes down; "auto" fixes them; "off" only watches
+```
+
+The default, `"profile"`, proposes on a `server` and fixes everywhere else. Everything it did
+is in the change ledger: `omni actions` lists it, and `man omniad` has the details.
 
 ### 3.5 A device with no driver
 
@@ -401,7 +435,7 @@ Ubuntu's own updates are never taken back.
 | Command | What it does |
 |---|---|
 | `omni start` | What Omnia is, what to try, and where its models stand |
-| `omni` | The inbox: what happened, what needs a decision |
+| `omni` | The inbox: what Omnia fixed, and what needs a decision |
 | `omni chat` | A conversation about this machine |
 | `omni chat QUESTION` | One answer (`--json` for JSON) |
 | `omni wifi` | The network, and Wi-Fi networks in range |
@@ -425,8 +459,8 @@ Ubuntu's own updates are never taken back.
 | `omni decide TEXT --choose a,b,c` | Ask Laya which option fits |
 | `omni eval router` | Score the router on its test set (`--decider model\|decisions`) |
 | `omni changes [ID]` | Agents' proposals and the change ledger |
-| `sudo omni approve ID` | Approve and apply a proposal |
-| `sudo omni reject ID [REASON]` | Close a proposal, changing nothing |
+| `sudo omni approve ID` | Approve and apply a proposal, or run a fix the daemon wrote down |
+| `sudo omni reject ID [REASON]` | Close a proposal or decline a fix, changing nothing |
 | `sudo omni undo ID` | Take back a change, an action or an update |
 | `omni agent ...` | Install, list, start, stop, pause, resume, budget or remove agents |
 | `omni mcp` | Serve an AI agent over MCP (run through sudo, by the agent) |

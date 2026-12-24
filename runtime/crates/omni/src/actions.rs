@@ -18,6 +18,7 @@
 use std::fmt::Write as _;
 use std::io::{Read as _, Write as _};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use omnia_audit::{ActionRecord, Event, State};
 use omnia_core::{Error, Result};
@@ -560,7 +561,14 @@ pub fn preview(action: &Action) -> Option<String> {
 // --- running them -------------------------------------------------------------
 
 /// `omni act <action> [argument]`.
-pub fn act(id: &str, arg: Option<&str>, yes: bool, from: Option<&str>, json: bool) -> Result<i32> {
+pub fn act(
+    id: &str,
+    arg: Option<&str>,
+    yes: bool,
+    from: Option<&str>,
+    daemon: bool,
+    json: bool,
+) -> Result<i32> {
     let kind = Kind::from_id(id)
         .ok_or_else(|| Error::config(format!("no action called {id}. omni actions lists them")))?;
     if effective_uid() != 0 {
@@ -571,6 +579,14 @@ pub fn act(id: &str, arg: Option<&str>, yes: bool, from: Option<&str>, json: boo
         return Err(Error::config_detail(
             format!("{} changes the machine, so it needs root", kind.id()),
             format!("run it as: {shown}"),
+        ));
+    }
+    // omniad runs as root from systemd, with no one behind it. A person who
+    // went through sudo is a person, whatever they pass.
+    if daemon && std::env::var_os("SUDO_USER").is_some() {
+        return Err(Error::config(
+            "--daemon is how omniad records what it did on its own; a person's action is \
+             recorded as theirs",
         ));
     }
     // Everything again, as root: whoever called this is not trusted to have
@@ -594,7 +610,16 @@ pub fn act(id: &str, arg: Option<&str>, yes: bool, from: Option<&str>, json: boo
         change,
         succeeded,
         detail,
-    } = record_and_run(
+    } = record_and_run_as(
+        Run {
+            change: None,
+            by: if daemon {
+                DAEMON.to_string()
+            } else {
+                requester().name
+            },
+            hold: hold_for(kind, daemon),
+        },
         kind.id(),
         action.arg.clone(),
         from.unwrap_or(""),
@@ -642,13 +667,59 @@ pub fn record_and_run(
     command: &[String],
     undo: Option<Vec<String>>,
 ) -> Result<Ran> {
+    record_and_run_as(
+        Run {
+            change: None,
+            by: requester().name,
+            hold: None,
+        },
+        action,
+        argument,
+        line,
+        command,
+        undo,
+    )
+}
+
+/// How omniad is named in the ledger.
+pub const DAEMON: &str = "omniad";
+
+/// Who is running it, into which change, and how long what it started must
+/// stay up to count as working.
+pub struct Run {
+    /// A suggestion being run is recorded on the suggestion's own change.
+    pub change: Option<String>,
+    pub by: String,
+    pub hold: Option<Duration>,
+}
+
+/// A service that was started has to still be running this long later. A
+/// unit that crashes a second after `systemctl` returns has not been fixed,
+/// and the daemon, which nobody is watching, waits longer than a person.
+fn hold_for(kind: Kind, daemon: bool) -> Option<Duration> {
+    matches!(
+        kind,
+        Kind::ServiceStart | Kind::ServiceRestart | Kind::ServiceEnable
+    )
+    .then(|| Duration::from_secs(if daemon { 10 } else { 5 }))
+}
+
+pub fn record_and_run_as(
+    run: Run,
+    action: &str,
+    argument: Option<String>,
+    line: &str,
+    command: &[String],
+    undo: Option<Vec<String>>,
+) -> Result<Ran> {
     let ledger = ledger();
-    let change = omnia_audit::new_change_id();
+    let change = run.change.unwrap_or_else(omnia_audit::new_change_id);
+    let unit = argument.clone();
     ledger
         .record(
             &change,
             Event::Acting {
-                by: requester().name,
+                by: run.by,
                 line: line.to_string(),
                 action: action.to_string(),
                 argument,
@@ -661,12 +732,18 @@ pub fn record_and_run(
     let status = noninteractive(command)
         .status()
         .map_err(|e| Error::io(format!("running {}", command[0]), e))?;
-    let succeeded = status.success();
-    let detail = match status.code() {
+    let mut succeeded = status.success();
+    let mut detail = match status.code() {
         Some(0) => String::new(),
         Some(code) => format!("{} exited {code}", command[0]),
         None => format!("{} was killed", command[0]),
     };
+    if let (true, Some(hold), Some(unit)) = (succeeded, run.hold, unit.as_deref()) {
+        if let Err(why) = stays_up(unit, hold) {
+            succeeded = false;
+            detail = why;
+        }
+    }
     ledger
         .record(
             &change,
@@ -681,6 +758,79 @@ pub fn record_and_run(
         succeeded,
         detail,
     })
+}
+
+/// Watch a unit that was just started for `hold`. `Err` says how it fell
+/// over, in words.
+fn stays_up(unit: &str, hold: Duration) -> std::result::Result<(), String> {
+    let started = Instant::now();
+    loop {
+        let last = started.elapsed() >= hold;
+        let shown = probe(
+            "systemctl",
+            &[
+                "show",
+                "--property=ActiveState,SubState,Type,Result",
+                "--",
+                unit,
+            ],
+        )
+        .unwrap_or_default();
+        match judge(unit, &shown, last) {
+            Verdict::Down(why) => return Err(why),
+            Verdict::Up if last => return Ok(()),
+            Verdict::Up => std::thread::sleep(Duration::from_millis(500)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Up,
+    Down(String),
+}
+
+/// What `systemctl show` says about a unit that was started. Failed, or
+/// waiting to be restarted by systemd, is down at once. At the end of the
+/// wait a service must be active, or still starting; a one-shot job must have
+/// finished well.
+fn judge(unit: &str, shown: &str, last: bool) -> Verdict {
+    let field = |key: &str| {
+        shown
+            .lines()
+            .find_map(|l| l.strip_prefix(key))
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let (active, sub, kind, result) = (
+        field("ActiveState="),
+        field("SubState="),
+        field("Type="),
+        field("Result="),
+    );
+    let because = if result.is_empty() || result == "success" {
+        String::new()
+    } else {
+        format!(" ({result})")
+    };
+    if active == "failed" {
+        return Verdict::Down(format!("{unit} failed again{because}"));
+    }
+    if sub == "auto-restart" {
+        return Verdict::Down(format!(
+            "{unit} stopped again and systemd is restarting it{because}"
+        ));
+    }
+    if !last {
+        return Verdict::Up;
+    }
+    match (kind.as_str(), active.as_str()) {
+        (_, "active" | "activating" | "reloading") => Verdict::Up,
+        ("oneshot", "inactive") if result == "success" => Verdict::Up,
+        (_, "") => Verdict::Down(format!("systemd says nothing about {unit}")),
+        (_, state) => Verdict::Down(format!("{unit} is {state} again{because}")),
+    }
 }
 
 /// The command, with nothing to read from: the person already answered the
@@ -708,6 +858,83 @@ fn noninteractive(command: &[String]) -> Command {
     }
     process.stdin(std::process::Stdio::null());
     process
+}
+
+/// `omni approve <id>` for something the daemon suggested: a person runs it.
+///
+/// The suggestion names an action from the catalogue and its argument, not a
+/// command to trust: both are checked against the machine again now, and the
+/// command run is the one built from them here, as for `omni act`.
+pub fn run_suggestion(record: &ActionRecord, json: bool) -> Result<i32> {
+    if record.state != State::Suggested {
+        return Err(Error::config(format!(
+            "{} is {}; only something waiting for you can be approved",
+            record.id, record.state
+        )));
+    }
+    if effective_uid() != 0 {
+        return Err(Error::config_detail(
+            "this changes the machine, so it needs root",
+            format!("run it as: sudo omni approve {}", record.id),
+        ));
+    }
+    let kind = Kind::from_id(&record.action).ok_or_else(|| {
+        Error::config(format!(
+            "{} names an action this omni does not know ({}). To close it: sudo omni reject {}",
+            record.id, record.action, record.id
+        ))
+    })?;
+    let action = resolve(kind, record.argument.as_deref(), &Live).map_err(|why| {
+        Error::config_detail(
+            format!("{} cannot run now: {why}", record.id),
+            format!("to close it: sudo omni reject {}", record.id),
+        )
+    })?;
+    let command = action.command();
+    let undo = action.undo(&Live);
+
+    let because = record.because.clone().unwrap_or_default();
+    println!(
+        "{} suggested this: {because}\n\n{}\n\n    {}\n",
+        record.by,
+        action.describe(),
+        command.join(" ")
+    );
+    if !confirmed("Run it? [y/N] ") {
+        println!(
+            "Nothing was run. It is still waiting; to close it: sudo omni reject {}",
+            record.id
+        );
+        return Ok(3);
+    }
+    let Ran {
+        change,
+        succeeded,
+        detail,
+    } = record_and_run_as(
+        Run {
+            change: Some(record.id.clone()),
+            by: requester().name,
+            hold: hold_for(kind, false),
+        },
+        kind.id(),
+        action.arg.clone(),
+        &because,
+        &command,
+        undo.clone(),
+    )?;
+    if json {
+        println!(
+            "{}",
+            json!({"change": change, "action": kind.id(), "argument": action.arg,
+                   "command": command, "succeeded": succeeded, "undo": undo})
+        );
+    } else if succeeded {
+        println!("\nDone. Recorded as {change}.");
+    } else {
+        println!("\nIt did not work: {detail}. Recorded as {change}.");
+    }
+    Ok(if succeeded { 0 } else { 1 })
 }
 
 /// Take an action back by running the undo command it was recorded with.
@@ -771,7 +998,21 @@ pub fn list(json: bool) -> Result<i32> {
             .iter()
             .map(|s| json!({"id": s.id, "summary": s.summary}))
             .collect();
-        println!("{}", json!({"catalogue": catalogue, "done": done}));
+        // Serialised straight from the records, so each keeps its fields in
+        // the order they are declared rather than sorted by name.
+        #[derive(serde::Serialize)]
+        struct Listing<'a> {
+            catalogue: Vec<serde_json::Value>,
+            done: &'a [ActionRecord],
+        }
+        let listing = Listing {
+            catalogue,
+            done: &done,
+        };
+        println!(
+            "{}",
+            serde_json::to_string(&listing).expect("action records serialise")
+        );
         return Ok(0);
     }
     println!("What you can ask for at the prompt, by saying it:\n");
@@ -905,6 +1146,64 @@ impl Machine for Fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn shown(active: &str, sub: &str, kind: &str, result: &str) -> String {
+        format!("ActiveState={active}\nSubState={sub}\nType={kind}\nResult={result}\n")
+    }
+
+    #[test]
+    fn a_service_must_still_be_running_when_the_wait_ends() {
+        let up = shown("active", "running", "simple", "success");
+        assert_eq!(judge("a.service", &up, false), Verdict::Up);
+        assert_eq!(judge("a.service", &up, true), Verdict::Up);
+        // Slow to start is not down.
+        let starting = shown("activating", "start", "notify", "success");
+        assert_eq!(judge("a.service", &starting, true), Verdict::Up);
+        // Down at once, without waiting out the hold.
+        let failed = shown("failed", "failed", "simple", "exit-code");
+        assert_eq!(
+            judge("a.service", &failed, false),
+            Verdict::Down("a.service failed again (exit-code)".into())
+        );
+        let looping = shown("activating", "auto-restart", "simple", "exit-code");
+        assert!(matches!(
+            judge("a.service", &looping, false),
+            Verdict::Down(_)
+        ));
+        // Exited cleanly is still not running.
+        let gone = shown("inactive", "dead", "simple", "success");
+        assert_eq!(judge("a.service", &gone, false), Verdict::Up);
+        assert_eq!(
+            judge("a.service", &gone, true),
+            Verdict::Down("a.service is inactive again".into())
+        );
+        assert!(matches!(judge("a.service", "", true), Verdict::Down(_)));
+    }
+
+    #[test]
+    fn a_job_that_finished_well_counts_as_working() {
+        let done = shown("inactive", "dead", "oneshot", "success");
+        assert_eq!(judge("backup.service", &done, true), Verdict::Up);
+        let bad = shown("inactive", "dead", "oneshot", "exit-code");
+        assert!(matches!(
+            judge("backup.service", &bad, true),
+            Verdict::Down(_)
+        ));
+    }
+
+    #[test]
+    fn only_started_services_are_watched_and_the_daemon_waits_longer() {
+        assert_eq!(
+            hold_for(Kind::ServiceRestart, true),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            hold_for(Kind::ServiceStart, false),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(hold_for(Kind::ServiceStop, true), None);
+        assert_eq!(hold_for(Kind::PackagesClean, true), None);
+    }
 
     #[test]
     fn arguments_are_checked_against_the_machine() {

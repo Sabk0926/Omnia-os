@@ -443,7 +443,7 @@ finish omnia-daemon "$root" "Package: omnia-daemon
 Version: $VERSION
 Architecture: $ARCH
 Maintainer: $MAINTAINER
-Depends: $depends
+Depends: $depends, omnia-cli (= $VERSION)
 Recommends: omnia-kmod-dkms (= $VERSION)
 Section: admin
 Priority: optional
@@ -453,7 +453,9 @@ Description: Omnia's daemon, which watches the kernel and the machine
  units, full disks, memory pressure and heat, recording what it sees for
  'omni events'. It claims the right to act on its own only while the BPF
  guard reports that its never-list is enforced, and otherwise observes and
- says why. This version acts on nothing."
+ says why. With it, a service that fails is restarted, at most three times
+ an hour, through 'omni act', and recorded in the change ledger. On a
+ server it writes the restart down for 'omni approve' instead."
 
 # --- omnia-kmod-dkms -------------------------------------------------------
 

@@ -25,6 +25,16 @@
 //!      │                     │
 //!      └──reject──▶ rejected └──fail──▶ failed
 //! ```
+//!
+//! Actions, a person's or the daemon's, are recorded as they start and again
+//! with how they went. What the daemon will not do alone it records as a
+//! suggestion, which only a person running it turns into an action:
+//!
+//! ```text
+//!   suggested ──omni approve──▶ acting ──▶ acted ──undo──▶ reverted
+//!      │                          └──▶ failed
+//!      └──reject, or withdrawn──▶ rejected
+//! ```
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
@@ -33,6 +43,6 @@ mod ledger;
 
 pub use chain::{hash_hex, GENESIS};
 pub use ledger::{
-    new_change_id, ActionRecord, Agent, Change, Entry, Event, Ledger, LedgerError, ProofRecord,
-    State, Verified,
+    inbox, new_change_id, ActionRecord, Agent, Change, Entry, Event, Ledger, LedgerError,
+    ProofRecord, State, Verified,
 };

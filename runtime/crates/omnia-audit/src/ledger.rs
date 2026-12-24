@@ -91,6 +91,20 @@ pub enum Event {
         succeeded: bool,
         detail: String,
     },
+    /// The daemon found something it would fix but may not on its own, and
+    /// wrote down exactly what it would run. Nothing has changed. A person
+    /// runs it with `omni approve`, which records `Acting` on the same change,
+    /// or declines it with `omni reject`; the daemon withdraws it, as a
+    /// rejection by itself, when the problem goes away on its own.
+    Suggested {
+        by: String,
+        /// Why, in words: what it saw and why it did not act.
+        because: String,
+        action: String,
+        argument: Option<String>,
+        command: Vec<String>,
+        undo: Option<Vec<String>>,
+    },
     /// An action taken back, by running its recorded undo command.
     Reverted {
         by: String,
@@ -112,6 +126,7 @@ impl Event {
             Event::Acting { .. } => "acting",
             Event::Acted { .. } => "acted",
             Event::Reverted { .. } => "reverted",
+            Event::Suggested { .. } => "suggested",
         }
     }
 }
@@ -133,6 +148,8 @@ pub enum State {
     Acted,
     /// An action was taken back.
     Reverted,
+    /// An action written down for a person to run or decline.
+    Suggested,
 }
 
 impl State {
@@ -147,6 +164,7 @@ impl State {
             State::Acting => "started",
             State::Acted => "acted",
             State::Reverted => "reverted",
+            State::Suggested => "needs you",
         }
     }
 
@@ -166,6 +184,11 @@ impl State {
             // that worked can be taken back, and a failed undo leaves it where
             // it was.
             (None, Event::Acting { .. }) => Some(State::Acting),
+            // A suggestion runs only as an action a person starts, and its
+            // `Acting` entry names them: that entry is the approval.
+            (None, Event::Suggested { .. }) => Some(State::Suggested),
+            (Some(State::Suggested), Event::Acting { .. }) => Some(State::Acting),
+            (Some(State::Suggested), Event::Rejected { .. }) => Some(State::Rejected),
             (Some(State::Acting), Event::Acted { succeeded, .. }) => Some(if *succeeded {
                 State::Acted
             } else {
@@ -260,7 +283,51 @@ pub struct ActionRecord {
     pub command: Vec<String>,
     pub undo: Option<Vec<String>>,
     pub detail: String,
+    /// For one the daemon suggested: what it saw, and why it did not act.
+    pub because: Option<String>,
     pub history: Vec<Entry>,
+}
+
+impl ActionRecord {
+    /// The few fields the inbox shows, for omniad's status file: the ledger
+    /// itself is root's, and `omni` run by anyone should still say what was
+    /// done and what is waiting.
+    pub fn brief(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "state": self.state,
+            "at": self.at,
+            "by": self.by,
+            "action": self.action,
+            "argument": self.argument,
+            "line": self.line,
+            "because": self.because,
+            "detail": self.detail,
+        })
+    }
+}
+
+/// What the inbox shows from the ledger: everything waiting for a person, and
+/// what `by` did on its own since `since`, newest first, at most `limit`.
+pub fn inbox(records: &[ActionRecord], by: &str, since: u64, limit: usize) -> serde_json::Value {
+    let needs_you: Vec<_> = records
+        .iter()
+        .filter(|r| r.state == State::Suggested)
+        .map(ActionRecord::brief)
+        .collect();
+    let did: Vec<_> = records
+        .iter()
+        .filter(|r| r.by == by && r.at >= since)
+        .filter(|r| {
+            matches!(
+                r.state,
+                State::Acting | State::Acted | State::Failed | State::Reverted
+            )
+        })
+        .take(limit)
+        .map(ActionRecord::brief)
+        .collect();
+    serde_json::json!({ "did": did, "needs_you": needs_you })
 }
 
 /// The chain checked out.
@@ -444,19 +511,61 @@ impl Ledger {
                     argument,
                     command,
                     undo,
+                } => match records.iter_mut().find(|r| r.id == entry.change) {
+                    // A suggestion someone ran: it is that action now, and
+                    // its history keeps why it was suggested.
+                    Some(record) => {
+                        record.state = State::Acting;
+                        record.at = entry.at;
+                        record.by = by.clone();
+                        record.line = line.clone();
+                        record.command = command.clone();
+                        record.undo = undo.clone();
+                        record.history.push(entry.clone());
+                    }
+                    None => records.push(ActionRecord {
+                        id: entry.change.clone(),
+                        state: State::Acting,
+                        at: entry.at,
+                        by: by.clone(),
+                        line: line.clone(),
+                        action: action.clone(),
+                        argument: argument.clone(),
+                        command: command.clone(),
+                        undo: undo.clone(),
+                        detail: String::new(),
+                        because: None,
+                        history: vec![entry.clone()],
+                    }),
+                },
+                Event::Suggested {
+                    by,
+                    because,
+                    action,
+                    argument,
+                    command,
+                    undo,
                 } => records.push(ActionRecord {
                     id: entry.change.clone(),
-                    state: State::Acting,
+                    state: State::Suggested,
                     at: entry.at,
                     by: by.clone(),
-                    line: line.clone(),
+                    line: String::new(),
                     action: action.clone(),
                     argument: argument.clone(),
                     command: command.clone(),
                     undo: undo.clone(),
                     detail: String::new(),
+                    because: Some(because.clone()),
                     history: vec![entry.clone()],
                 }),
+                Event::Rejected { by, reason } => {
+                    if let Some(record) = records.iter_mut().find(|r| r.id == entry.change) {
+                        record.state = State::Rejected;
+                        record.detail = format!("{by}: {reason}");
+                        record.history.push(entry.clone());
+                    }
+                }
                 Event::Acted { succeeded, detail } => {
                     if let Some(record) = records.iter_mut().find(|r| r.id == entry.change) {
                         record.state = if *succeeded {
@@ -790,6 +899,106 @@ mod tests {
         assert!(
             ledger.record("ch-f", approved()).is_err(),
             "an action cannot be approved into an install"
+        );
+    }
+
+    fn suggested() -> Event {
+        Event::Suggested {
+            by: "omniad".into(),
+            because: "nginx.service failed 3 times in an hour".into(),
+            action: "service.restart".into(),
+            argument: Some("nginx.service".into()),
+            command: vec!["systemctl".into(), "restart".into(), "nginx.service".into()],
+            undo: None,
+        }
+    }
+
+    #[test]
+    fn a_suggestion_runs_only_as_an_action_someone_starts() {
+        let ledger = Ledger::open(&scratch("suggested"));
+        ledger.record("ch-s", suggested()).unwrap();
+        let record = ledger.action("ch-s").unwrap();
+        assert_eq!(record.state, State::Suggested);
+        assert_eq!(record.by, "omniad");
+        assert!(record.because.as_deref().unwrap().contains("3 times"));
+        assert!(
+            ledger.record("ch-s", acted(true)).is_err(),
+            "nothing ran, so there is no outcome"
+        );
+        assert!(
+            ledger.record("ch-s", approved()).is_err(),
+            "a suggestion is not a package to approve into an install"
+        );
+
+        ledger.record("ch-s", acting()).unwrap();
+        ledger.record("ch-s", acted(true)).unwrap();
+        let record = ledger.action("ch-s").unwrap();
+        assert_eq!(record.state, State::Acted);
+        assert_eq!(record.by, "sam", "the person who ran it");
+        assert!(record.because.is_some(), "and why it was suggested");
+        assert_eq!(record.history.len(), 3);
+        assert_eq!(ledger.actions().unwrap().len(), 1, "one action, not two");
+        assert!(ledger.changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_inbox_is_what_waits_and_what_the_daemon_did_lately() {
+        let ledger = Ledger::open(&scratch("inbox"));
+        ledger.record("ch-s", suggested()).unwrap();
+        ledger.record("ch-p", acting()).unwrap(); // a person's, not shown
+        let by_daemon = Event::Acting {
+            by: "omniad".into(),
+            line: "web.service failed".into(),
+            action: "service.restart".into(),
+            argument: Some("web.service".into()),
+            command: vec!["systemctl".into(), "restart".into(), "web.service".into()],
+            undo: None,
+        };
+        ledger.record("ch-d", by_daemon).unwrap();
+        ledger.record("ch-d", acted(true)).unwrap();
+        let records = ledger.actions().unwrap();
+
+        let shown = inbox(&records, "omniad", 0, 10);
+        assert_eq!(shown["needs_you"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["needs_you"][0]["id"], "ch-s");
+        assert_eq!(shown["needs_you"][0]["state"], "suggested");
+        assert_eq!(shown["did"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["did"][0]["line"], "web.service failed");
+        assert_eq!(shown["did"][0]["state"], "acted");
+        let later = inbox(&records, "omniad", now() + 60, 10);
+        assert!(later["did"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_action_record_serialises_in_the_order_it_is_declared() {
+        // The self-test finds records in `omni actions --json` by this order.
+        let ledger = Ledger::open(&scratch("order"));
+        ledger.record("ch-o", suggested()).unwrap();
+        let text = serde_json::to_string(&ledger.action("ch-o").unwrap()).unwrap();
+        let head = r#"{"id":"ch-o","state":"suggested","at":"#;
+        assert!(text.starts_with(head), "{text}");
+        assert!(
+            text.contains(r#","by":"omniad","line":"","action":"service.restart","argument":"nginx.service","command":["#),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_suggestion_can_be_declined_once() {
+        let ledger = Ledger::open(&scratch("declined"));
+        ledger.record("ch-d", suggested()).unwrap();
+        let rejected = || Event::Rejected {
+            by: "omniad".into(),
+            reason: "it is running again".into(),
+        };
+        ledger.record("ch-d", rejected()).unwrap();
+        let record = ledger.action("ch-d").unwrap();
+        assert_eq!(record.state, State::Rejected);
+        assert!(record.detail.contains("running again"));
+        assert!(ledger.record("ch-d", rejected()).is_err());
+        assert!(
+            ledger.record("ch-d", acting()).is_err(),
+            "nothing declined runs later"
         );
     }
 

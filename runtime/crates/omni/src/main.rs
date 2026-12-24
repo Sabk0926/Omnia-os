@@ -95,11 +95,13 @@ fn run() -> i32 {
             ref arg,
             yes,
             ref from,
+            daemon,
         } => Some(actions::act(
             id,
             arg.as_deref(),
             yes,
             from.as_deref(),
+            daemon,
             invocation.json,
         )),
         Command::Actions => Some(actions::list(invocation.json)),

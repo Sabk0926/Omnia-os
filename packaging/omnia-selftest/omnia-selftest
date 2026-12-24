@@ -298,9 +298,138 @@ omniad_records_a_unit_failure() {
 		fi
 		sleep 1
 	done
-	systemctl reset-failed omnia-selftest-fails.service 2>/dev/null || true
 	[ -n "$found" ] || { omni events | head -20; echo "the failure never reached the journal"; return 1; }
-	echo "a failed unit went sensor -> kernel ring -> journal -> omni events"
+	# A job that runs once is not run again on its own: it is written down
+	# for a person, and withdrawn when it is no longer failed.
+	id=
+	for _ in $(seq 20); do
+		id=$(daemon_record omnia-selftest-fails.service omniad suggested) && break
+		sleep 1
+	done
+	systemctl reset-failed omnia-selftest-fails.service 2>/dev/null || true
+	[ -n "$id" ] || { omni actions | tail -12; echo "the failed job was not written down for a person"; return 1; }
+	for _ in $(seq 45); do
+		daemon_record omnia-selftest-fails.service omniad rejected >/dev/null && break
+		sleep 1
+	done
+	daemon_record omnia-selftest-fails.service omniad rejected >/dev/null ||
+		{ omni actions | tail -12; echo "$id was not withdrawn once the job was reset"; return 1; }
+	echo "a failed unit went sensor -> kernel ring -> journal -> omni events; the job was suggested as $id, not rerun, and withdrawn once reset"
+}
+
+# --- fixing on its own ----------------------------------------------------
+#
+# omniad restarts a service that failed, through `omni act --daemon`, waits
+# to see it stay up, and records it. It stops after three restarts in an
+# hour and writes the restart down for a person instead. On a server it only
+# proposes, and the person runs it with omni approve.
+
+# The newest action record for a unit, by whom, in a state: its change id.
+daemon_record() {
+	omni actions --json |
+		grep -o "\"id\":\"ch-[0-9a-f]*\",\"state\":\"$3\",\"at\":[0-9]*,\"by\":\"$2\",[^{]*\"argument\":\"$1\"" |
+		head -1 | cut -d'"' -f4 | grep .
+}
+
+FLAKY=omnia-selftest-flaky.service
+STUCK=omnia-selftest-stuck.service
+
+# A service that fails the first time it starts and runs after that.
+flaky_unit() {
+	rm -f /run/omnia-selftest-flaky.ok
+	cat >/run/systemd/system/$FLAKY <<-'UNIT'
+	[Service]
+	ExecStart=/bin/sh -c 'if [ -e /run/omnia-selftest-flaky.ok ]; then exec sleep infinity; fi; touch /run/omnia-selftest-flaky.ok; exit 1'
+	UNIT
+	systemctl daemon-reload
+	systemctl start $FLAKY 2>/dev/null || true
+}
+
+omniad_restarts_a_failed_service() {
+	flaky_unit
+	id=
+	for _ in $(seq 60); do
+		id=$(daemon_record $FLAKY omniad acted) && break
+		sleep 1
+	done
+	[ -n "$id" ] || { omni actions | tail -12; journalctl -u omniad.service -n 20 --no-pager -o cat; echo "omniad did not restart $FLAKY"; return 1; }
+	systemctl is-active --quiet $FLAKY || { systemctl status $FLAKY --no-pager | tail -5; return 1; }
+	omni --json | grep -q "\"did\":\[[^]]*\"id\":\"$id\"" ||
+		{ omni; echo "the inbox does not show $id under did"; return 1; }
+	omni | grep -q "did .*restarted $FLAKY" || { omni; return 1; }
+	echo "$FLAKY failed, omniad restarted it ($id), it stayed up, and omni lists it under did"
+}
+
+omniad_stops_after_three_tries() {
+	cat >/run/systemd/system/$STUCK <<-'UNIT'
+	[Service]
+	ExecStart=/bin/false
+	UNIT
+	systemctl daemon-reload
+	systemctl start $STUCK 2>/dev/null || true
+	id=
+	for _ in $(seq 180); do
+		id=$(daemon_record $STUCK omniad suggested) && break
+		sleep 1
+	done
+	[ -n "$id" ] || { omni actions | tail -12; echo "omniad never stopped trying $STUCK"; return 1; }
+	tries=$(omni actions --json | grep -o "\"state\":\"failed\",\"at\":[0-9]*,\"by\":\"omniad\",[^{]*\"argument\":\"$STUCK\"" | wc -l)
+	[ "$tries" -eq 3 ] || { omni actions | tail -12; echo "$tries restarts, not 3"; return 1; }
+	omni | grep -q "stopped trying" || { omni; return 1; }
+	# Anyone sees it, not only root: omniad copies it into its status file.
+	for _ in $(seq 10); do
+		omniad status | grep -q "\"id\": \"$id\"" && break
+		sleep 1
+	done
+	omniad status | grep -q "\"id\": \"$id\"" || { omniad status | tail -20; echo "$id is not in the status file"; return 1; }
+	omni reject "$id" "selftest" >/dev/null || { omni reject "$id" selftest; return 1; }
+	daemon_record $STUCK omniad rejected >/dev/null || return 1
+	systemctl reset-failed $STUCK 2>/dev/null
+	echo "3 restarts that did not hold, then written down for a person as $id, shown to anyone, and declined"
+}
+
+SERVER_DROPIN=/etc/omnia/config.d/90-selftest-server.toml
+
+restart_omniad() {
+	systemctl restart omniad.service
+	for _ in $(seq 30); do
+		omniad status 2>/dev/null | grep -q '"executor_claimed": true' && return 0
+		sleep 1
+	done
+	omniad status
+	return 1
+}
+
+server_proposes_and_a_person_approves() {
+	mkdir -p /etc/omnia/config.d
+	printf '[general]\nprofile = "server"\n' >"$SERVER_DROPIN"
+	restart_omniad || { rm -f "$SERVER_DROPIN"; return 1; }
+	omniad status | grep -q '"stance": "propose"' || { omniad status | tail -12; rm -f "$SERVER_DROPIN"; restart_omniad; return 1; }
+	systemctl stop $FLAKY
+	systemctl reset-failed $FLAKY 2>/dev/null
+	flaky_unit
+	id=
+	for _ in $(seq 30); do
+		id=$(daemon_record $FLAKY omniad suggested) && break
+		sleep 1
+	done
+	rm -f "$SERVER_DROPIN"
+	[ -n "$id" ] || { omni actions | tail -12; restart_omniad; echo "nothing was proposed for $FLAKY"; return 1; }
+	sleep 12
+	systemctl is-failed --quiet $FLAKY || { echo "a server restarted $FLAKY on its own"; restart_omniad; return 1; }
+	omni | grep -q "On a server" || { omni; restart_omniad; return 1; }
+	out=$(printf 'y\n' | timeout 60 script -qc "omni approve $id" /dev/null 2>&1 | tr -d '\r')
+	restart_omniad || return 1
+	printf '%s\n' "$out" | grep -q "systemctl restart $FLAKY" || { printf '%s\n' "$out" | tail -8; return 1; }
+	systemctl is-active --quiet $FLAKY || { printf '%s\n' "$out" | tail -8; echo "$FLAKY is not running after the approval"; return 1; }
+	daemon_record $FLAKY root acted >/dev/null ||
+		{ omni actions | tail -8; echo "the approval is not recorded as root's on $id"; return 1; }
+	omni actions --json | grep -q "\"id\":\"$id\",\"state\":\"acted\"" ||
+		{ omni actions | tail -8; echo "the approval was not recorded on $id itself"; return 1; }
+	systemctl stop $FLAKY $STUCK 2>/dev/null
+	rm -f /run/systemd/system/$FLAKY /run/systemd/system/$STUCK /run/omnia-selftest-flaky.ok
+	systemctl daemon-reload
+	echo "on a server omniad proposed $id and did not act; a person approved it and $FLAKY runs"
 }
 
 modeld_skipped_without_a_model() {
@@ -1056,6 +1185,9 @@ if [ -n "$(boot_disk)" ]; then
 	check guard_keeps_the_boot_disk guard_keeps_the_boot_disk
 fi
 check omniad_records_a_unit_failure omniad_records_a_unit_failure
+check omniad_restarts_a_failed_service omniad_restarts_a_failed_service
+check omniad_stops_after_three_tries omniad_stops_after_three_tries
+check server_proposes_and_a_person_approves server_proposes_and_a_person_approves
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check decisions_skipped_without_a_model decisions_skipped_without_a_model
 check login_screen_is_omnias login_screen_is_omnias

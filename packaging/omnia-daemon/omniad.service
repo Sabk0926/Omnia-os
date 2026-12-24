@@ -2,7 +2,8 @@
 # failed units, full disks, memory pressure and heat, and records what it sees
 # for `omni events`. It claims the right to act on its own only while the guard
 # reports that the never-list is enforced; until then it observes, and says why
-# (`omniad status`, `omni doctor`). It acts on nothing yet.
+# (`omniad status`, `omni doctor`). With it, a failed service is restarted
+# through `omni act`, which this unit's sandbox also confines.
 [Unit]
 Description=Omnia daemon: watches the kernel and the machine
 Documentation=man:omniad(8)
@@ -26,9 +27,10 @@ RestartPreventExitStatus=78
 WatchdogSec=60
 
 # Root, because the module's emit and claim ioctls need CAP_SYS_ADMIN, and
-# confined to what it does today: read the machine, talk to systemd, write
-# its journal. Acting on the machine will widen this, with its reasons, when
-# there is something to act with.
+# confined to what it does: read the machine, talk to systemd, and write its
+# journal and the change ledger. Restarting a service is a request to systemd
+# over its socket, which needs root but no capability and no writable path.
+# What `omni act` runs for it inherits all of this.
 CapabilityBoundingSet=CAP_SYS_ADMIN
 AmbientCapabilities=
 NoNewPrivileges=yes
