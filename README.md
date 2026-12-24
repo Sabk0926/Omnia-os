@@ -17,8 +17,8 @@ This isn't Ubuntu with a chatbot in the dock.
 
 ## Install it
 
-Download **[omnia-0.8.2-amd64.iso](https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.8.2/omnia-0.8.2-amd64.iso)**
-(1.1 GB) from the [0.8.2 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.8.2),
+Download **[omnia-0.9.0-amd64.iso](https://github.com/Sabk0926/Omnia-os/releases/download/omnia-v0.9.0/omnia-0.9.0-amd64.iso)**
+(1.3 GB) from the [0.9.0 release](https://github.com/Sabk0926/Omnia-os/releases/tag/omnia-v0.9.0),
 then pick one way to run it:
 
 | You want to | Do this | Your own disks |
@@ -39,9 +39,9 @@ once, to enroll the key for Omnia's module
    later** → Linux, **Ubuntu 64-bit** → a 32 GB disk.
 2. **Customize Hardware:** Memory **8 GB**, Processors **4**, and under CD/DVD choose
    **Use ISO image file** and pick the ISO.
-3. **Power on**, choose **Omnia OS 0.8.2 (live)**, and log in as `omnia`, with no
+3. **Power on**, choose **Omnia OS 0.9.0 (live)**, and log in as `omnia`, with no
    password.
-4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.8.2** instead.
+4. Run `omni start`. To keep it, restart and choose **Install Omnia OS 0.9.0** instead.
 5. **Chat with it.** When `omni start` shows Gemma as ready, type a question straight at
    the prompt, or open a conversation with `omni chat`:
    ```
