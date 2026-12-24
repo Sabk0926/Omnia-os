@@ -1502,6 +1502,13 @@ port_change() { cat "$PORT_CHANGE_FILE" 2>/dev/null; }
 # and a device holding that pipe would keep it from ending.
 start_the_device() {
 	stty -F "$PORT_PEER" raw -echo clocal || return 1
+	# Whatever is already in the ports' buffers is not the device: a UEFI
+	# firmware writes its boot screen to every serial port it finds, and the
+	# last of it waits in the port until something reads it. Read it away on
+	# both ends first, as anything talking to a real port should.
+	stty -F "/dev/$PORT" raw -echo clocal || return 1
+	timeout 1 cat "/dev/$PORT" >/dev/null 2>&1
+	timeout 1 cat "$PORT_PEER" >/dev/null 2>&1
 	sh -c 'while IFS= read -r line; do printf "ok %s\n" "$line"; done' \
 		<"$PORT_PEER" >"$PORT_PEER" 2>/dev/null &
 	echo $! > "$PORT_DEVICE_PID"
