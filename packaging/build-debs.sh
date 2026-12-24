@@ -454,8 +454,9 @@ Description: Omnia's daemon, which watches the kernel and the machine
  'omni events'. It claims the right to act on its own only while the BPF
  guard reports that its never-list is enforced, and otherwise observes and
  says why. With it, a service that fails is restarted, at most three times
- an hour, through 'omni act', and recorded in the change ledger. On a
- server it writes the restart down for 'omni approve' instead."
+ an hour, and a disk over 90% full has apt's package cache cleared and, past
+ a set limit, its logs shrunk, all through 'omni act' and recorded in the
+ change ledger. On a server it writes the fix down for 'omni approve'."
 
 # --- omnia-kmod-dkms -------------------------------------------------------
 

@@ -59,9 +59,10 @@ USAGE
 
 It watches the kernel module's event ring, failed units, disk space, memory
 pressure and temperature, and records what it sees for `omni events`. A
-service that fails is restarted, at most three times an hour, and recorded
-for `omni` and `omni undo`; it acts only while the guard is enforcing the
-never-list. On a server, or with [daemon] act = \"propose\", it writes the
+service that fails is restarted, at most three times an hour, and a disk
+over 90% full has apt's package cache cleared, and its logs shrunk past
+[daemon] trim_logs_at; each is recorded for `omni` and counted by the
+kernel. It acts only while the guard is enforcing the never-list. On a server, or with [daemon] act = \"propose\", it writes the
 restart down for `sudo omni approve` instead.
 ";
 
@@ -199,11 +200,21 @@ fn daemon(settings: &Settings) -> i32 {
         }
 
         let stance = heal::stance(settings, &mode, claimed);
-        heal.tick(&stance);
+        let trim_at = settings.daemon.trim_logs_at;
+        heal.tick(&stance, trim_at);
+        // Every action that reached the ledger, counted where this daemon
+        // cannot take the count back.
+        for _ in 0..heal.recorded() {
+            if let Some(Err(e)) = device.as_ref().filter(|_| claimed).map(OmniaDevice::acted) {
+                omnia_core::warn!("omniad", "the kernel did not count an action: {e}");
+            }
+        }
         for sensor in sensors.iter_mut() {
             for event in sensor.sense() {
-                if event.kind == EventType::UnitFail {
-                    heal.failed(&event.payload, &stance);
+                match event.kind {
+                    EventType::UnitFail => heal.failed(&event.payload, &stance),
+                    EventType::DiskPressure => heal.full(&event.payload, &stance, trim_at),
+                    _ => {}
                 }
                 // Through the kernel when there is one, so the event is
                 // stamped with who sent it and counted where this daemon
@@ -227,6 +238,7 @@ fn daemon(settings: &Settings) -> i32 {
         }
 
         let stats = device.as_ref().and_then(|d| d.stats().ok());
+        let actions = device.as_ref().and_then(|d| d.actions().ok());
         let written = journal.lock().map(|j| j.written).unwrap_or(0);
         let names: Vec<&str> = sensors.iter().map(|s| s.name()).collect();
         write_status(&Status {
@@ -236,6 +248,7 @@ fn daemon(settings: &Settings) -> i32 {
             device_error: open_error.as_deref(),
             claimed,
             stats: stats.as_ref(),
+            actions,
             journaled: written,
             sensors: &names,
             stance: &stance,
@@ -268,6 +281,9 @@ struct Status<'a> {
     device_error: Option<&'a str>,
     claimed: bool,
     stats: Option<&'a Stats>,
+    /// The executor's actions since boot, as the kernel counted them; none
+    /// from a module that does not count.
+    actions: Option<u64>,
     journaled: u64,
     sensors: &'a [&'a str],
     stance: &'a Stance,
@@ -297,6 +313,7 @@ fn status_json(status: &Status) -> serde_json::Value {
             "events_dropped": s.events_dropped,
             "executor_pid": s.executor_pid,
             "readers": s.readers,
+            "executor_actions": status.actions,
         })),
         "events_journaled": status.journaled,
         "journal": paths::events_journal(),
@@ -337,6 +354,7 @@ mod tests {
             device_error: None,
             claimed: false,
             stats: Some(&Stats::default()),
+            actions: Some(0),
             journaled: 3,
             sensors: &["failed units"],
             stance: &Stance::Propose("the guard is not loaded".into()),

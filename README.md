@@ -230,8 +230,9 @@ A desktop shortcut (Super+Space) and a file-manager menu are designed but not bu
 is no desktop yet.
 
 Going the other way, `omni` with no arguments is the inbox: what the machine fixed on its
-own, what needs a decision, and what it built. Today the daemon fixes one kind of problem, a
-service that failed; freeing disk space is next.
+own, what needs a decision, and what it built. Today the daemon fixes two kinds of problem: a
+service that failed, and a disk filling up, where it clears apt's package cache and shrinks
+old logs only past a limit you set.
 
 ```
 $ omni
@@ -245,8 +246,9 @@ $ omni
 ```
 
 A restart counts only if the service is still running ten seconds later, and everything the
-daemon does goes into the same hash-chained ledger as a person's actions. On a server it
-proposes and you decide.
+daemon does goes into the same hash-chained ledger as a person's actions. The kernel module
+counts those actions too, where the daemon cannot lower the count, and `sudo omni doctor`
+checks one against the other. On a server it proposes and you decide.
 
 Pushing the same queue to syslog, Prometheus, email, Slack or a webhook, so an ops team
 never has to log in to see it, is designed but not built.
@@ -333,7 +335,7 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 16 implemented, 697 tests. `omniad` holds the executor claim behind the guard and restarts a failed service on its own, at most three times an hour, recording it for `omni` and proposing instead on a server or when restarting could do harm; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the learning crate is a stub |
+| `runtime/` — Rust workspace, 17 crates | 16 implemented, 705 tests. `omniad` holds the executor claim behind the guard and restarts a failed service on its own, at most three times an hour, and makes room on a full disk, recording both for `omni` and in a count the kernel keeps, and proposing instead on a server or when acting could do harm; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the learning crate is a stub |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
 | `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
 | `images/` — arm64 flashable `.img` | not started |

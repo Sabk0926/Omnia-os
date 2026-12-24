@@ -152,6 +152,11 @@ autonomy = true
 # every other profile fixes. Whatever this says, it acts only while the guard
 # is enforcing, and proposes otherwise.
 act = "profile"
+# A disk over 90% full: apt's cache of downloaded packages is cleared, which
+# loses nothing. Old system logs cannot be brought back, so the journal is
+# shrunk to 100 MB on its own only once the disk is this full, in percent;
+# below it, the trim is written down for you. 100 never trims on its own.
+trim_logs_at = 95
 
 [router]
 # A sentence typed at the shell prompt is answered, run as a vetted action
@@ -264,6 +269,12 @@ pub struct DaemonConfig {
     pub autonomy: bool,
     #[serde(default = "profile_default")]
     pub act: String,
+    #[serde(default = "trim_default")]
+    pub trim_logs_at: u8,
+}
+
+fn trim_default() -> u8 {
+    95
 }
 
 fn profile_default() -> String {
@@ -433,6 +444,14 @@ impl Config {
             return Err(Error::config_detail(
                 format!("unknown daemon.act '{act}'"),
                 "valid values: profile, auto, propose, off",
+            ));
+        }
+
+        let trim = self.settings.daemon.trim_logs_at;
+        if !(90..=100).contains(&trim) {
+            return Err(Error::config_detail(
+                format!("daemon.trim_logs_at is {trim}"),
+                "it is a percentage from 90, where the disk counts as full, to 100, never",
             ));
         }
 
@@ -737,6 +756,13 @@ mod tests {
         assert_eq!(config.settings.acting(), Acting::Off);
         config.settings.daemon.act = "sometimes".into();
         assert!(config.validate().is_err());
+        config.settings.daemon.act = "profile".into();
+        assert_eq!(config.settings.daemon.trim_logs_at, 95);
+        config.settings.daemon.trim_logs_at = 80;
+        assert!(
+            config.validate().is_err(),
+            "below where a disk counts as full"
+        );
     }
 
     #[test]

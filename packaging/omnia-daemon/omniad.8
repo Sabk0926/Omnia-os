@@ -7,8 +7,8 @@ omniad \- the Omnia daemon
 .B omniad status
 .SH DESCRIPTION
 .B omniad
-watches the kernel and the machine, records what it sees, and restarts a
-service that failed.
+watches the kernel and the machine, records what it sees, restarts a service
+that failed, and makes room on a disk that is filling up.
 .PP
 It opens
 .IR /dev/omnia ,
@@ -71,12 +71,34 @@ anything once it has restarted ten services in an hour;
 .IP \(bu
 everything, while the guard is not enforcing, or when it may only propose.
 .PP
+.SS Making room on a full disk
+When a filesystem passes 90%, it clears apt's cache of downloaded packages,
+.BR "omni act packages.clean" ,
+which loses nothing: apt downloads a package again when it needs it. If the
+filesystem is still full and holds the system journal, it shrinks the journal
+to 100 MB,
+.BR "omni act logs.trim" ,
+on its own only past
+.B trim_logs_at
+(95% by default), because deleted logs cannot be brought back; below that it
+writes the trim down for a person. Each at most once an hour. Nothing else on
+any disk is touched. Its sandbox may write to the apt cache and the journal for
+this, and to nothing else beyond its own state.
+.SS The kernel's count
+Each action that reaches the change ledger is also reported to the module,
+which counts the executor's actions since boot where the daemon cannot lower
+the count.
+.B sudo omni doctor
+compares the two: a ledger whose last lines were cut off, which its hash chain
+alone cannot show, falls short of the kernel's count.
+.SS Settling what waits
 .B sudo omni approve
 .I id
 runs one, after checking it again;
 .B sudo omni reject
 .I id
-declines it. One whose service is running again by itself is withdrawn.
+declines it. One whose service is running again by itself, or whose disk is
+below 85% again, is withdrawn.
 Mounts, sockets and timers are reported, not touched.
 .SS Settings
 .B act
@@ -95,6 +117,9 @@ only watch; or
 the default: a
 .B server
 proposes, every other profile fixes.
+.B trim_logs_at
+is how full a disk must be, from 90 to 100 percent, before the journal is
+shrunk without asking; 100 never.
 .B autonomy = false
 keeps it from claiming the executor role whatever the guard says, and so
 from acting.

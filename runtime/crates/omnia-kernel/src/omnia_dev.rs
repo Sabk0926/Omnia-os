@@ -15,7 +15,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use omnia_abi::ioctl::{
-    IOC_ABI, IOC_CLAIM, IOC_EMIT, IOC_GUARD, IOC_HEARTBEAT, IOC_SET_GUARD, IOC_STATS,
+    IOC_ABI, IOC_ACTED, IOC_ACTIONS, IOC_CLAIM, IOC_EMIT, IOC_GUARD, IOC_HEARTBEAT, IOC_SET_GUARD,
+    IOC_STATS,
 };
 use omnia_abi::{abi_compatible, Event, GuardStatus, RawEvent, Stats, ABI_VERSION, EVENT_SIZE};
 
@@ -105,6 +106,31 @@ impl OmniaDevice {
     pub fn heartbeat(&self) -> io::Result<()> {
         // SAFETY: IOC_HEARTBEAT carries no payload.
         self.ioctl(IOC_HEARTBEAT, std::ptr::null_mut())
+    }
+
+    /// Report one action the executor took; returns the count since boot.
+    /// `Unsupported` from a module that does not count.
+    pub fn acted(&self) -> io::Result<u64> {
+        self.count(IOC_ACTED)
+    }
+
+    /// The executor's actions since boot, as the kernel counted them.
+    pub fn actions(&self) -> io::Result<u64> {
+        self.count(IOC_ACTIONS)
+    }
+
+    fn count(&self, request: u32) -> io::Result<u64> {
+        let mut count = 0u64;
+        // SAFETY: both requests are _IOR(.., u64); the kernel writes exactly
+        // eight bytes into `count`.
+        match self.ioctl(request, std::ptr::addr_of_mut!(count).cast()) {
+            Ok(()) => Ok(count),
+            Err(e) if e.raw_os_error() == Some(libc::ENOTTY) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this omnia_kmod does not count the executor's actions",
+            )),
+            Err(e) => Err(e),
+        }
     }
 
     /// Post an event into the ring. The kernel overwrites who sent it with

@@ -308,6 +308,12 @@ seconds later, and records it. `omni` shows it under **did**:
   did       restarted nginx.service (nginx.service failed)   12m ago
 ```
 
+When a disk passes 90%, it clears apt's cache of downloaded packages, which loses nothing:
+apt downloads a package again when it needs it. If the disk is still full, it shrinks the
+system journal to 100 MB, but on its own only past 95%, because deleted logs cannot be
+brought back; below that, the trim waits under **needs you**. Nothing else on any disk is
+touched.
+
 It does not restart a service on its own when restarting could do harm. It writes the
 restart down under **needs you** instead, with the reason:
 
@@ -325,10 +331,13 @@ To change what it does, set `act` under `[daemon]` in `/etc/omnia/config.toml`:
 ```toml
 [daemon]
 act = "propose"     # write fixes down; "auto" fixes them; "off" only watches
+trim_logs_at = 98   # shrink logs on its own only past 98% full; 100 never
 ```
 
 The default, `"profile"`, proposes on a `server` and fixes everywhere else. Everything it did
-is in the change ledger: `omni actions` lists it, and `man omniad` has the details.
+is in the change ledger: `omni actions` lists it, and `man omniad` has the details. The kernel
+counts the daemon's actions too, where the daemon cannot lower the count, and
+`sudo omni doctor` checks the ledger against it.
 
 ### 3.5 A device with no driver
 

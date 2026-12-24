@@ -27,10 +27,11 @@ RestartPreventExitStatus=78
 WatchdogSec=60
 
 # Root, because the module's emit and claim ioctls need CAP_SYS_ADMIN, and
-# confined to what it does: read the machine, talk to systemd, and write its
-# journal and the change ledger. Restarting a service is a request to systemd
-# over its socket, which needs root but no capability and no writable path.
-# What `omni act` runs for it inherits all of this.
+# confined to what it does: read the machine, talk to systemd, write its
+# journal and the change ledger, and delete what a full disk may lose.
+# Restarting a service is a request to systemd over its socket, which needs
+# root but no capability and no writable path. What `omni act` runs for it
+# inherits all of this.
 CapabilityBoundingSet=CAP_SYS_ADMIN
 AmbientCapabilities=
 NoNewPrivileges=yes
@@ -38,6 +39,11 @@ DevicePolicy=closed
 DeviceAllow=/dev/omnia rw
 ProtectSystem=strict
 ReadWritePaths=/var/lib/omnia
+# What making room on a full disk deletes, through `omni act`, and nothing
+# else: apt's cache of downloaded packages (clearing it takes apt's lock on
+# its lists too) and the system journal. The leading - lets a machine
+# without one of them start the daemon all the same.
+ReadWritePaths=-/var/cache/apt -/var/lib/apt/lists -/var/log/journal -/run/log/journal
 RuntimeDirectory=omniad
 RuntimeDirectoryMode=0755
 # Read-only rather than hidden: the disk sensor must see /home to report it

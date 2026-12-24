@@ -122,7 +122,9 @@ fn needs_you_line(item: &serde_json::Value) -> String {
     let mut out = format!("  {:<10}{}\n", "needs you", text(item, "because"));
     let verb = match text(item, "action").as_str() {
         "service.restart" => format!("to restart {argument}"),
-        other => format!("to run {other} {argument}"),
+        "packages.clean" => "to clear apt's downloaded packages".to_string(),
+        "logs.trim" => "to shrink the system journal to 100 MB".to_string(),
+        other => format!("to run {other} {argument}").trim_end().to_string(),
     };
     out.push_str(&format!(
         "  {:<10}sudo omni approve {id} {verb}  ·  sudo omni reject {id}\n",
@@ -142,6 +144,8 @@ fn did_line(item: &serde_json::Value, now: u64) -> String {
     let argument = text(item, "argument");
     let what = match text(item, "action").as_str() {
         "service.restart" => format!("restarting {argument}"),
+        "packages.clean" => "clearing apt's downloaded packages".to_string(),
+        "logs.trim" => "shrinking the system journal".to_string(),
         other => format!("{other} {argument}").trim().to_string(),
     };
     let (marker, outcome) = match text(item, "state").as_str() {
@@ -149,6 +153,8 @@ fn did_line(item: &serde_json::Value, now: u64) -> String {
             "did",
             match text(item, "action").as_str() {
                 "service.restart" => format!("restarted {argument}"),
+                "packages.clean" => "cleared apt's downloaded packages".to_string(),
+                "logs.trim" => "shrank the system journal to 100 MB".to_string(),
                 _ => what.clone(),
             },
         ),
@@ -340,6 +346,13 @@ mod inbox_tests {
             "line": "db.service failed", "because": null,
             "detail": "db.service failed again (exit-code)"
         });
+        let cleaned = json!({
+            "id": "ch-4", "state": "acted", "at": 100, "by": "omniad",
+            "action": "packages.clean", "argument": null,
+            "line": "/ was 93% full", "because": null, "detail": ""
+        });
+        assert!(did_line(&cleaned, 100)
+            .starts_with("  did       cleared apt's downloaded packages (/ was 93% full)"));
         let shown = did_line(&failed, 100);
         assert!(
             shown.starts_with(

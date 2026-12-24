@@ -75,6 +75,8 @@ struct omnia_dev {
 
 	struct pid		*executor;
 	u64			last_heartbeat_ns;
+	/* Actions the executor reported since boot. Only ever incremented. */
+	u64			executor_actions;
 
 	struct omnia_guard_status guard;
 	/* Set by the first OMNIA_IOC_SET_GUARD or the first executor claim.
@@ -440,6 +442,33 @@ static long omnia_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			omnia->last_heartbeat_ns = omnia_now_ns();
 		mutex_unlock(&omnia->ctl_lock);
 		return ret;
+	}
+
+	case OMNIA_IOC_ACTED: {
+		u64 count = 0;
+
+		mutex_lock(&omnia->ctl_lock);
+		if (!omnia->executor || pid_vnr(omnia->executor) != current->tgid)
+			ret = -EPERM;
+		else
+			count = ++omnia->executor_actions;
+		mutex_unlock(&omnia->ctl_lock);
+		if (ret)
+			return ret;
+		if (copy_to_user(uarg, &count, sizeof(count)))
+			return -EFAULT;
+		return 0;
+	}
+
+	case OMNIA_IOC_ACTIONS: {
+		u64 count;
+
+		mutex_lock(&omnia->ctl_lock);
+		count = omnia->executor_actions;
+		mutex_unlock(&omnia->ctl_lock);
+		if (copy_to_user(uarg, &count, sizeof(count)))
+			return -EFAULT;
+		return 0;
 	}
 
 	default:
