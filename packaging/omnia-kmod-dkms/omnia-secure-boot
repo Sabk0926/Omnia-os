@@ -1,0 +1,261 @@
+#!/bin/sh
+# Omnia and Secure Boot: the signed boot chain, and the key Omnia's module is
+# signed with.
+#
+#   omnia-secure-boot status        where this machine stands
+#   omnia-secure-boot setup         what an existing install needs, once (root)
+#   omnia-secure-boot boot-chain    shim and signed GRUB on the EFI partition
+#   omnia-secure-boot key           this machine's signing key, made if missing
+#   omnia-secure-boot sign          sign Omnia's module with it, every kernel
+#   omnia-secure-boot enroll [--cert FILE]
+#                                   ask shim to enroll the key at next start;
+#                                   the password is read from the terminal,
+#                                   or one line on stdin when there is none
+#
+# Ubuntu's kernel and GRUB are signed by Canonical and shim by Microsoft, so
+# they boot with Secure Boot on. Omnia's module is built on the machine by
+# DKMS and nobody signs it but the machine: with Secure Boot on the kernel
+# refuses it until the machine's own key is enrolled in shim's list, once,
+# on a blue screen at the next start (MokManager). Every machine makes its
+# own key. One shipped in the image would let anyone holding the image sign
+# modules every machine that enrolled it trusts.
+#
+# omnia-install runs boot-chain, key and sign in the new system, and enroll
+# on the machine; `sudo omni secure-boot setup` runs setup on one installed
+# before Omnia could boot that way.
+set -eu
+
+KEY_DIR=/var/lib/shim-signed/mok
+KEY=$KEY_DIR/MOK.priv
+CERT=$KEY_DIR/MOK.der
+ESP=/boot/efi
+EFIVARS=/sys/firmware/efi/efivars
+SECURE_BOOT_VAR=$EFIVARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+
+say() { echo "$*"; }
+die() { echo "omnia-secure-boot: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "$1 needs root: sudo omni secure-boot $1"; }
+
+uefi() { [ -d "$EFIVARS" ]; }
+
+# on, off, or not-uefi.
+secure_boot() {
+	uefi || { echo not-uefi; return; }
+	[ -r "$SECURE_BOOT_VAR" ] || { echo off; return; }
+	# Four bytes of attributes, then the value.
+	if [ "$(od -An -t u1 -j 4 -N 1 "$SECURE_BOOT_VAR" 2>/dev/null | tr -d ' ')" = 1 ]; then
+		echo on
+	else
+		echo off
+	fi
+}
+
+# enrolled, pending, no, or unknown (no key, or no mokutil).
+enrolled() {
+	cert=${1:-$CERT}
+	[ -s "$cert" ] && command -v mokutil >/dev/null || { echo unknown; return; }
+	said=$(mokutil --test-key "$cert" 2>&1 || true)
+	case $said in
+	*"already enrolled"*) echo enrolled ;;
+	*"enrollment request"*) echo pending ;;
+	*"is not enrolled"*) echo no ;;
+	*) echo unknown ;;
+	esac
+}
+
+module() {
+	if [ -d /sys/module/omnia_kmod ]; then
+		echo loaded
+	else
+		echo "not loaded"
+	fi
+}
+
+# signed when the removable path and EFI/omnia start Microsoft's shim.
+chain() {
+	[ -d "$ESP/EFI" ] || { echo "no EFI partition at $ESP"; return; }
+	shim=/usr/lib/shim/shimx64.efi.signed
+	if [ -s "$shim" ] && cmp -s "$shim" "$ESP/EFI/BOOT/BOOTX64.EFI" &&
+		cmp -s "$shim" "$ESP/EFI/omnia/shimx64.efi"; then
+		echo signed
+	else
+		echo "unsigned: an Omnia older than 0.9 installed it"
+	fi
+}
+
+status() {
+	sb=$(secure_boot)
+	say "secure boot    $sb"
+	[ "$sb" = not-uefi ] && { say "boot chain     BIOS: Secure Boot does not apply"; return; }
+	say "boot chain     $(chain)"
+	if [ -s "$CERT" ]; then
+		say "signing key    $CERT"
+		say "key enrolled   $(enrolled)"
+	else
+		say "signing key    none yet"
+	fi
+	say "omnia_kmod     $(module)"
+	case "$sb:$(module)" in
+	on:"not loaded")
+		case $(enrolled) in
+		pending) say ""; say "The key is waiting to be enrolled: restart, and choose Enroll MOK on the blue screen." ;;
+		*) say ""; say "Secure Boot refuses Omnia's module until this machine's key is enrolled: sudo omni secure-boot setup" ;;
+		esac ;;
+	esac
+}
+
+key() {
+	need_root key
+	[ -s "$KEY" ] && [ -s "$CERT" ] && return 0
+	command -v openssl >/dev/null || die "openssl is missing"
+	mkdir -p "$KEY_DIR"
+	chmod 700 "$KEY_DIR"
+	rm -f "$KEY" "$CERT"
+	# Shim's own template, which marks the key for module signing only.
+	openssl req -config /usr/lib/shim/mok/openssl.cnf \
+		-subj "/CN=$(hostname -s | cut -b1-20) Omnia module signing key" \
+		-new -x509 -newkey rsa:2048 -nodes -days 36500 -outform DER \
+		-keyout "$KEY" -out "$CERT" >/dev/null 2>&1 ||
+		die "openssl could not make a signing key"
+	chmod 600 "$KEY"
+}
+
+# DKMS signs what it builds with this key (Ubuntu's default for it), so
+# rebuilding the module for each kernel signs it.
+sign() {
+	need_root sign
+	[ -s "$KEY" ] || die "no signing key: omnia-secure-boot key"
+	version=$(dkms status -m omnia-kmod 2>/dev/null | sed -n 's|^omnia-kmod/\([^,]*\),.*|\1|p' | head -1)
+	[ -n "$version" ] || die "DKMS knows no omnia-kmod"
+	signed=0
+	for kernel in $(ls /lib/modules); do
+		[ -d "/lib/modules/$kernel/build" ] || continue
+		dkms remove -m omnia-kmod -v "$version" -k "$kernel" >/dev/null 2>&1 || true
+		dkms install -m omnia-kmod -v "$version" -k "$kernel" >/dev/null 2>&1 ||
+			die "DKMS could not build omnia-kmod $version for $kernel"
+		signed=$((signed + 1))
+	done
+	[ "$signed" -gt 0 ] || die "no kernel has headers to build omnia-kmod against"
+}
+
+enroll() {
+	need_root enroll
+	cert=$CERT
+	[ "${1:-}" = --cert ] && cert=$2
+	[ -s "$cert" ] || die "no key at $cert"
+	uefi || die "this machine boots by BIOS: there is nothing to enroll in"
+	command -v mokutil >/dev/null || die "mokutil is missing: sudo apt install mokutil"
+	case $(enrolled "$cert") in
+	enrolled) say "This machine's key is already enrolled."; return 0 ;;
+	pending) say "This machine's key is already waiting to be enrolled at the next start."; return 0 ;;
+	esac
+	if [ -t 0 ]; then
+		say "Choose a password to type once, on a blue screen at the next start."
+		say "Use letters and digits only: that screen may not have your keyboard layout."
+		stty -echo
+		printf 'Password: '
+		read -r password
+		printf '\nAgain: '
+		read -r again
+		stty echo
+		echo
+		[ "$password" = "$again" ] || die "the passwords differ"
+	else
+		read -r password
+	fi
+	[ -n "$password" ] || die "the password is empty"
+	printf '%s\n%s\n' "$password" "$password" | mokutil --import "$cert" >/dev/null 2>&1 ||
+		die "mokutil could not ask for the key to be enrolled"
+	[ "$(enrolled "$cert")" = pending ] || die "the key is not waiting to be enrolled after mokutil"
+}
+
+# Ubuntu's signed shim and GRUB, built for disks, in EFI/omnia, where their
+# packages reinstall them when updated (core.efi in /boot/grub/x86_64-efi is
+# how they know), and the same files on the removable path, EFI/BOOT, which
+# a firmware with no entry for this disk starts. Updates are told not to
+# write EFI/BOOT themselves: their removable path is the GRUB built for CDs,
+# which looks for /.disk/info and stops at a prompt on a disk.
+boot_chain() {
+	need_root boot-chain
+	[ -d "$ESP" ] || die "no EFI partition at $ESP"
+	grub-install --target=x86_64-efi --efi-directory="$ESP" --bootloader-id=omnia \
+		--uefi-secure-boot --no-extra-removable --no-nvram >/dev/null ||
+		die "GRUB for UEFI did not install"
+	dir=$ESP/EFI/omnia
+	for file in shimx64.efi grubx64.efi mmx64.efi grub.cfg; do
+		[ -s "$dir/$file" ] || die "GRUB for UEFI left no $file in EFI/omnia"
+	done
+	mkdir -p "$ESP/EFI/BOOT"
+	cp "$dir/shimx64.efi" "$ESP/EFI/BOOT/BOOTX64.EFI"
+	cp "$dir/grubx64.efi" "$dir/mmx64.efi" "$dir/grub.cfg" "$ESP/EFI/BOOT/"
+	echo "grub-efi-amd64 grub2/no_efi_extra_removable boolean true" | debconf-set-selections
+	cmp -s /usr/lib/shim/shimx64.efi.signed "$ESP/EFI/BOOT/BOOTX64.EFI" &&
+		cmp -s /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed "$ESP/EFI/BOOT/grubx64.efi" ||
+		die "the EFI partition does not boot through Ubuntu's signed shim and GRUB"
+}
+
+# "Omnia OS" in the firmware's boot menu, starting shim. Not fatal: the disk
+# still boots from its removable path without it.
+boot_entry() {
+	command -v efibootmgr >/dev/null || return 0
+	source=$(findmnt -n -o SOURCE "$ESP" 2>/dev/null) || return 0
+	disk=/dev/$(lsblk -n -o PKNAME "$source" 2>/dev/null | head -1)
+	part=$(cat "/sys/class/block/$(basename "$source")/partition" 2>/dev/null) || return 0
+	[ -b "$disk" ] && [ -n "$part" ] || return 0
+	for old in $(efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)[* ] Omnia OS\(\t.*\)\{0,1\}$/\1/p'); do
+		efibootmgr -q -b "$old" -B 2>/dev/null || true
+	done
+	efibootmgr -q -c -d "$disk" -p "$part" -L "Omnia OS" -l '\EFI\omnia\shimx64.efi' 2>/dev/null || true
+}
+
+setup() {
+	need_root setup
+	uefi || die "this machine boots by BIOS, where Secure Boot does not apply"
+	missing=
+	for package in shim-signed grub-efi-amd64-signed grub-efi-amd64 mokutil; do
+		dpkg-query -W -f '${db:Status-Status}' "$package" 2>/dev/null | grep -qx installed ||
+			missing="$missing $package"
+	done
+	if [ -n "$missing" ]; then
+		say "Installing Ubuntu's signed boot loaders:$missing"
+		DEBIAN_FRONTEND=noninteractive apt-get install -y $missing >/dev/null ||
+			die "apt could not install$missing"
+	fi
+	say "Putting the signed boot chain on the EFI partition"
+	boot_chain
+	boot_entry
+	say "Signing Omnia's module with this machine's key"
+	key
+	sign
+	enroll
+	sb=$(secure_boot)
+	cat <<EOF
+
+Done here. Two steps on the machine itself:
+
+  1. Restart. A blue screen, "Perform MOK management", appears once:
+     choose Enroll MOK, then Continue, then Yes, type the password you
+     just chose, and choose Reboot.
+EOF
+	if [ "$sb" = on ]; then
+		echo "  2. Nothing else: Secure Boot is already on."
+	else
+		cat <<EOF
+  2. Turn Secure Boot on in the firmware's settings (often F2, Del or Esc
+     as the PC starts; under Security or Boot).
+EOF
+	fi
+	echo
+	echo "Then: sudo omni secure-boot status"
+}
+
+case "${1:-status}" in
+status) status ;;
+setup) setup ;;
+boot-chain) boot_chain ;;
+key) key ;;
+sign) sign ;;
+enroll) shift; enroll "$@" ;;
+-h | --help | help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) die "unknown command: $1 (status, setup, boot-chain, key, sign, enroll)" ;;
+esac

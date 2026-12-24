@@ -86,7 +86,7 @@ jobs:
             glslc libvulkan-dev spirv-headers mesa-vulkan-drivers vulkan-tools \
             apt-utils gnupg \
             mmdebstrap squashfs-tools xorriso mtools dosfstools \
-            qemu-system-x86 qemu-utils ovmf
+            qemu-system-x86 qemu-utils ovmf python3-virt-firmware
 
       # llama.cpp takes about five minutes to compile for every CPU level.
       # The build script pins its release, so the cache key is the script:

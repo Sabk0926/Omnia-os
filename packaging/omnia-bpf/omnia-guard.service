@@ -13,7 +13,7 @@ DefaultDependencies=no
 # The module must be loaded to take the report, and the slice must exist as a
 # cgroup for its id to be guarded.
 Wants=omnia.slice
-After=local-fs.target sys-fs-bpf.mount systemd-modules-load.service omnia.slice
+After=local-fs.target sys-fs-bpf.mount systemd-modules-load.service omnia-kmod.service omnia.slice
 Before=omniad.service
 Conflicts=shutdown.target
 Before=shutdown.target

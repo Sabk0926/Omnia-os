@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
+fi
+if [ "$1" = "purge" ]; then
+	deb-systemd-helper purge omnia-kmod.service >/dev/null || true
+fi

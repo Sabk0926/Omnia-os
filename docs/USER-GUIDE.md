@@ -465,6 +465,8 @@ Ubuntu's own updates are never taken back.
 | `omni update --check` | What an update would change |
 | `sudo omni update` | Update Ubuntu and Omnia, then check health |
 | `omni events` | What the daemon has seen |
+| `omni secure-boot` | Whether Secure Boot is on, and Omnia's module key enrolled |
+| `sudo omni secure-boot setup` | What an older install needs to boot with Secure Boot on, once |
 | `omni decide TEXT --choose a,b,c` | Ask Laya which option fits |
 | `omni eval router` | Score the router on its test set (`--decider model\|decisions`) |
 | `omni changes [ID]` | Agents' proposals and the change ledger |
@@ -523,6 +525,7 @@ After changing a setting, restart that service, for example
 
 | Symptom | What to do |
 |---|---|
+| `omni doctor` says Secure Boot refused Omnia's module | This machine's key for it isn't enrolled. `sudo omni secure-boot setup`, restart, choose **Enroll MOK** on the blue screen and type the password. Until then Omnia runs but fixes nothing on its own |
 | A sentence says "command not found" | It starts with a command's name, or isn't two or more words. Start it with *is*, *what*, *how* or *show*, or use `omni chat` |
 | The prompt shows `>` after a question | An apostrophe opened a quote. Press Ctrl+C and type it without the apostrophe |
 | "omnia-modeld is not answering" | Gemma isn't downloaded or isn't running. `omni start` says which, and the command that fixes it |

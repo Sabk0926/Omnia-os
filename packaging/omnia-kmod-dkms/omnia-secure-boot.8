@@ -1,0 +1,100 @@
+.TH OMNIA-SECURE-BOOT 8 "December 2026" "Omnia OS" "System Administration"
+.SH NAME
+omnia-secure-boot \- Omnia's boot chain and module key under Secure Boot
+.SH SYNOPSIS
+.B omni secure-boot
+.RB [ status ]
+.br
+.B sudo omni secure-boot setup
+.br
+.B /usr/lib/omnia/omnia-secure-boot
+.RB { status | setup | boot-chain | key | sign | enroll
+.RB [ \-\-cert
+.IR file ]}
+.SH DESCRIPTION
+With Secure Boot on, a PC starts only what is signed by a key in its
+firmware. Omnia boots the way Ubuntu does: shim, signed by Microsoft, then
+Canonical's signed GRUB, then Canonical's signed kernel.
+.PP
+Omnia's own kernel module,
+.BR omnia_kmod ,
+is built on the machine by DKMS, so nobody but the machine can sign it. Each
+machine makes its own key, and the module is signed with it. With Secure Boot
+on, the kernel loads the module only once that key is enrolled in shim's list
+of keys, which happens once, on a blue screen at the next start
+.RB ( MokManager ).
+Until then Omnia runs without its module, and
+.BR omniad (8)
+watches but does not act on its own. No key is shipped in the image: one key
+on every machine would let anyone holding the image sign modules every
+machine that enrolled it trusts.
+.PP
+.B omnia-install
+does all of this when it installs: it puts the signed boot chain on the
+disk, makes the machine's key, signs the module, and, when Secure Boot is on,
+asks for the key to be enrolled with the password chosen for the account it
+creates.
+.SH COMMANDS
+.TP
+.B status
+Whether Secure Boot is on, whether the disk boots through the signed chain,
+the signing key and whether it is enrolled, waiting to be, or not, and whether
+the module is loaded. The default. Needs no root.
+.TP
+.B setup
+Everything an install made before Omnia 0.9 needs, once: Ubuntu's signed
+boot loaders from the archive if they are missing, the signed boot chain on
+the EFI partition, the firmware's "Omnia OS" entry pointing at it, this
+machine's key, the module signed with it, and the request to enroll the key,
+with a password asked for twice. Then it says what to do at the next start.
+Needs root, a UEFI machine, and the network if packages are missing.
+.TP
+.B boot-chain
+Install Ubuntu's signed shim and GRUB to
+.IR /boot/efi/EFI/omnia ,
+and copy them to the removable path,
+.IR EFI/BOOT ,
+which a firmware with no entry for the disk starts.
+.TP
+.B key
+Make this machine's signing key, if it has none, in
+.IR /var/lib/shim-signed/mok ,
+where DKMS signs with it.
+.TP
+.B sign
+Rebuild the module with DKMS for every kernel with headers, which signs it.
+.TP
+.BR enroll " [\fB\-\-cert\fR \fIfile\fR]"
+Ask shim to enroll the key at the next start. The password is asked for twice
+on a terminal, or read as one line from standard input when there is none.
+Use letters and digits only: the blue screen may not have the keyboard layout
+of the system.
+.SH AT THE NEXT START
+A blue screen,
+.BR "Perform MOK management" ,
+appears once. Choose
+.BR "Enroll MOK" ,
+then
+.BR Continue ,
+then
+.BR Yes ,
+type the password, and choose
+.BR Reboot .
+If Secure Boot was off, turn it on in the firmware's settings after that.
+Choosing
+.B Continue boot
+instead leaves the key unenrolled; run
+.B sudo omni secure-boot setup
+again.
+.SH FILES
+.TP
+.I /var/lib/shim-signed/mok/MOK.priv
+The private key, readable only by root.
+.TP
+.I /var/lib/shim-signed/mok/MOK.der
+Its certificate, what is enrolled.
+.SH SEE ALSO
+.BR omni (1),
+.BR omniad (8),
+.BR omnia-install (8),
+.BR mokutil (1)

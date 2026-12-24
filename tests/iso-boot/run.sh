@@ -27,7 +27,10 @@
 #                  when the installed kernel starts.
 #   installed-uefi-secureboot
 #                  The same disk with Secure Boot enforced, through the shim
-#                  and signed GRUB omnia-install put on it.
+#                  and signed GRUB omnia-install put on it, and the key its
+#                  module is signed with in shim's list, as the blue screen
+#                  would put it there: the whole self-test again, with the
+#                  kernel locked down.
 #
 # The self-test boot takes its kernel command line from the ISO's own grub.cfg
 # rather than restating it here, so what gets tested is what ships. It changes
@@ -258,7 +261,7 @@ sleep 5
 stop_qemu
 MEMORY=
 
-grep 'OMNIA-SELFTEST' "$LOGS/selftest.log" | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
+grep 'OMNIA-SELFTEST' "$LOGS/selftest.log" | grep -v MOK-CERT | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
 if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/selftest.log"; then
 	result selftest 0
 else
@@ -271,6 +274,47 @@ fi
 # line, written by omnia-install, carries omnia.selftest=poweroff and the
 # serial console, so it runs the self-test too, with the same devices.
 if grep -q 'OMNIA-SELFTEST: PASS installer_puts_omnia_on_a_disk' "$LOGS/selftest.log"; then
+	# The self-test's installer check printed the certificate of the key the
+	# installed module is signed with. Put it in shim's list in the firmware's variables, as the
+	# blue screen at the first start would, and run the whole installed
+	# self-test with Secure Boot enforced: the module must load under lockdown.
+	# First, and on a snapshot, so that the BIOS boot after it is a first boot
+	# of the disk too.
+	log "installed-uefi-secureboot: the installed disk with Secure Boot enforced and its key enrolled"
+	cert=$(sed -n 's/.*OMNIA-SELFTEST: MOK-CERT \([A-Za-z0-9+/=]*\).*/\1/p' "$LOGS/selftest.log" | tail -1)
+	rc=0
+	if [ -z "$cert" ]; then
+		log "installed-uefi-secureboot: the self-test printed no key certificate for the installed disk"
+		rc=1
+	elif ! command -v virt-fw-vars >/dev/null; then
+		log "installed-uefi-secureboot: no virt-fw-vars (apt install python3-virt-firmware)"
+		rc=1
+	else
+		printf '%s' "$cert" | base64 -d > "$WORK/mok.der"
+		openssl x509 -inform DER -in "$WORK/mok.der" -outform PEM -out "$WORK/mok.pem"
+		# 605dab50-...: shim's own GUID, the owner it gives keys enrolled with it.
+		virt-fw-vars --input "$OVMF_SB_VARS" --output "$WORK/vars-installed-sb.fd" \
+			--add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 "$WORK/mok.pem" >/dev/null || rc=1
+	fi
+	if [ "$rc" -eq 0 ]; then
+		# shellcheck disable=SC2046
+		boot_until installed-uefi-secureboot 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
+			$(secure_boot "$WORK/vars-installed-sb.fd") \
+			-drive "if=none,id=disk,format=qcow2,file=$DISK,snapshot=on" \
+			-device "virtio-blk-pci,drive=disk,bootindex=0" \
+			-device qemu-xhci,id=xhci -device usb-ccid,bus=xhci.0 \
+			-serial "udp:127.0.0.1:$WIRE_B@127.0.0.1:$WIRE_A" \
+			-serial "udp:127.0.0.1:$WIRE_A@127.0.0.1:$WIRE_B" \
+			-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" || rc=$?
+		sleep 5
+		stop_qemu
+		grep 'OMNIA-SELFTEST' "$LOGS/installed-uefi-secureboot.log" | grep -v MOK-CERT |
+			sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
+		grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/installed-uefi-secureboot.log" || rc=1
+		secure_boot_passed installed-uefi-secureboot 'PASS secure_boot_holds -- Secure Boot on' || rc=1
+	fi
+	result installed-uefi-secureboot "$rc"
+
 	log "installed: booting the installed disk through its own GRUB (BIOS)"
 	rc=0
 	boot_until installed 'OMNIA-SELFTEST: RESULT' "$SELFTEST_TIMEOUT" \
@@ -282,7 +326,7 @@ if grep -q 'OMNIA-SELFTEST: PASS installer_puts_omnia_on_a_disk' "$LOGS/selftest
 		-drive "if=virtio,format=raw,readonly=on,file=fat:$WORK/updates" || rc=$?
 	sleep 5
 	stop_qemu
-	grep 'OMNIA-SELFTEST' "$LOGS/installed.log" | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
+	grep 'OMNIA-SELFTEST' "$LOGS/installed.log" | grep -v MOK-CERT | sed 's/^.*OMNIA-SELFTEST: /  /' >&2 || true
 	if [ "$rc" -eq 0 ] && grep -q 'OMNIA-SELFTEST: RESULT PASS' "$LOGS/installed.log"; then
 		result installed 0
 	else
@@ -301,17 +345,6 @@ if grep -q 'OMNIA-SELFTEST: PASS installer_puts_omnia_on_a_disk' "$LOGS/selftest
 	stop_qemu
 	result installed-uefi "$rc"
 
-	log "installed-uefi-secureboot: the installed disk with Secure Boot enforced"
-	cp "$OVMF_SB_VARS" "$WORK/vars-installed-sb.fd"
-	rc=0
-	# shellcheck disable=SC2046
-	boot_until installed-uefi-secureboot 'Command line: BOOT_IMAGE=/boot/vmlinuz' "$FIRMWARE_TIMEOUT" \
-		$(secure_boot "$WORK/vars-installed-sb.fd") \
-		-drive "if=none,id=disk,format=qcow2,file=$DISK,snapshot=on" \
-		-device "virtio-blk-pci,drive=disk,bootindex=0" || rc=$?
-	stop_qemu
-	[ "$rc" -eq 0 ] && ! secure_boot_passed installed-uefi-secureboot 'Command line: BOOT_IMAGE=/boot/vmlinuz' && rc=1
-	result installed-uefi-secureboot "$rc"
 else
 	log "installed: skipped, because the self-test did not install to the disk"
 	result installed 1

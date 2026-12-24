@@ -247,9 +247,20 @@ fn kernel(report: &mut Report) -> bool {
         if device.exists() {
             "present".into()
         } else {
-            "absent — the kernel module is not loaded".into()
+            match omnia_core::firmware::module_refused_because() {
+                Some(why) => format!("absent — {why}"),
+                None => "absent — the kernel module is not loaded".into(),
+            }
         },
     )];
+    rows.push((
+        "secure boot".into(),
+        match omnia_core::firmware::secure_boot() {
+            None => "does not apply: this machine booted by BIOS".into(),
+            Some(true) => "on (omni secure-boot for the details)".into(),
+            Some(false) => "off; to turn it on, first: sudo omni secure-boot setup".into(),
+        },
+    ));
     rows.extend(daemon_rows(
         std::fs::read_to_string(paths::daemon_status())
             .ok()

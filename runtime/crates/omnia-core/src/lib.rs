@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod error;
+pub mod firmware;
 pub mod log;
 pub mod notify;
 pub mod paths;

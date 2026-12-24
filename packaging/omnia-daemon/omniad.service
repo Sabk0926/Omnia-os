@@ -7,10 +7,10 @@
 [Unit]
 Description=Omnia daemon: watches the kernel and the machine
 Documentation=man:omniad(8)
-# The module is loaded by systemd-modules-load, and the guard must be in
+# The module is loaded by omnia-kmod.service, and the guard must be in
 # place -- or have reported that it cannot be -- before the daemon decides
 # whether it may act.
-After=systemd-modules-load.service omnia-guard.service
+After=systemd-modules-load.service omnia-kmod.service omnia-guard.service
 
 [Service]
 # The guard's slice: this process and everything it starts are refused the

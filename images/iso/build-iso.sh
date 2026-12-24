@@ -234,6 +234,15 @@ KVER=$(ls "$ROOTFS/lib/modules" | sort -V | tail -1)
 	die "DKMS did not build omnia_kmod for $KVER; see the mmdebstrap output above"
 log "kernel $KVER, omnia_kmod built for it"
 
+# DKMS made a key to sign the module with while it built it. It must not ship:
+# one private key on every machine would let anyone holding this image sign
+# modules every machine that enrolled it trusts. omnia-install makes each
+# machine its own and signs the module again (omnia-secure-boot(8)).
+rm -f "$ROOTFS"/var/lib/shim-signed/mok/MOK.* "$ROOTFS"/var/lib/dkms/mok.key "$ROOTFS"/var/lib/dkms/mok.pub
+for key in "$ROOTFS"/var/lib/shim-signed/mok/MOK.priv "$ROOTFS"/var/lib/dkms/mok.key; do
+	[ ! -e "$key" ] || die "a signing key is still in the image: $key"
+done
+
 # Each booted machine gets its own machine-id, rather than every copy of this
 # image sharing one.
 : > "$ROOTFS/etc/machine-id"

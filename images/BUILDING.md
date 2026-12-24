@@ -31,7 +31,7 @@ apt-get install -y \
     clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian cmake ninja-build \
     glslc libvulkan-dev spirv-headers mesa-vulkan-drivers vulkan-tools \
     mmdebstrap squashfs-tools xorriso mtools dosfstools \
-    qemu-system-x86 ovmf
+    qemu-system-x86 ovmf python3-virt-firmware
 ```
 
 Plus a Rust toolchain for `omni`, and network access to `archive.ubuntu.com`,

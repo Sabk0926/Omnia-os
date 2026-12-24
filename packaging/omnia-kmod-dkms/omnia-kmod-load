@@ -1,0 +1,26 @@
+#!/bin/sh
+# Load omnia_kmod at boot, and say plainly why when the kernel refuses it.
+#
+# With Secure Boot on, the kernel loads only modules signed by a key it
+# trusts. Omnia's module is signed with this machine's own key, which shim
+# trusts once it is enrolled (omnia-secure-boot(8)). Until then the module is
+# refused, Omnia runs without it, and omniad only watches; that is a state to
+# explain, not a failed boot, so this exits 0 for it.
+set -u
+
+if [ -d /sys/module/omnia_kmod ]; then
+	exit 0
+fi
+if out=$(modprobe omnia_kmod 2>&1); then
+	exit 0
+fi
+case $out in
+*"Key was rejected"* | *"Required key not available"* | *"bad signature"*)
+	echo "omnia_kmod: refused by Secure Boot. This machine's signing key is not enrolled yet," \
+		"so Omnia runs without its module and omniad only watches." \
+		"To enroll it: sudo omni secure-boot setup" >&2
+	exit 0
+	;;
+esac
+echo "omnia_kmod: $out" >&2
+exit 1

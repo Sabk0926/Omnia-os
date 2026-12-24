@@ -465,16 +465,20 @@ src=$root/usr/src/omnia-kmod-$VERSION
 for file in omnia_kmod.c omnia_abi.h Makefile dkms.conf; do
 	install -D -m 0644 "$DISTRO/kernel/omnia-kmod/$file" "$src/$file"
 done
-install -D -m 0644 "$DISTRO/kernel/omnia-kmod/omnia.modules-load" \
-	"$root/usr/lib/modules-load.d/omnia.conf"
+install -D -m 0644 "$HERE/omnia-kmod-dkms/omnia-kmod.service" \
+	"$root/usr/lib/systemd/system/omnia-kmod.service"
+install -D -m 0755 "$HERE/omnia-kmod-dkms/omnia-kmod-load" "$root/usr/lib/omnia/omnia-kmod-load"
+install -D -m 0755 "$HERE/omnia-kmod-dkms/omnia-secure-boot" "$root/usr/lib/omnia/omnia-secure-boot"
+mkdir -p "$root/usr/share/man/man8"
+gzip -9n < "$HERE/omnia-kmod-dkms/omnia-secure-boot.8" > "$root/usr/share/man/man8/omnia-secure-boot.8.gz"
 copyright omnia-kmod-dkms GPL-2.0 "$root"
 
 finish omnia-kmod-dkms "$root" "Package: omnia-kmod-dkms
 Version: $VERSION
 Architecture: all
 Maintainer: $MAINTAINER
-Depends: dkms
-Recommends: linux-headers-generic | linux-headers
+Depends: dkms, openssl, kmod
+Recommends: linux-headers-generic | linux-headers, mokutil, shim-signed
 Section: kernel
 Priority: optional
 Homepage: https://github.com/Sabk0926/omnia-os
@@ -484,8 +488,11 @@ Description: Omnia kernel module (DKMS source)
  an event when the claimed executor stops heartbeating. Built by DKMS for
  every installed kernel with headers, and rebuilt on every kernel upgrade.
  .
- On a machine with Secure Boot enabled, the module loads only after DKMS's
- signing key has been enrolled with mokutil."
+ .
+ With Secure Boot on, the kernel loads it only once the key this machine
+ signs it with is enrolled in shim, on a blue screen at one start:
+ omnia-install arranges that, and 'sudo omni secure-boot setup' does it on
+ a machine installed earlier. Until then Omnia runs without it."
 
 # --- omnia-bpf -------------------------------------------------------------
 
