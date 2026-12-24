@@ -29,7 +29,7 @@ pub fn run(context: &Context, offline: bool, json: bool) -> Result<i32> {
         model(context, &mut report);
         decisions(context, &mut report);
     }
-    kernel(&mut report);
+    let mismatch = kernel(&mut report);
     network(&mut report);
     workspace(context, &mut report);
     packages(context, &mut report);
@@ -47,11 +47,17 @@ pub fn run(context: &Context, offline: bool, json: bool) -> Result<i32> {
     } else {
         print!("{}", report.render());
         println!("{}", report.verdict(failures));
+        if mismatch {
+            println!(
+                "The change ledger and the kernel disagree about what omniad did (kernel, above)."
+            );
+        }
     }
 
-    // Non-zero when a retained test fails, so this is usable from a cron job
-    // or a monitoring check without parsing the output.
-    Ok(if failures > 0 { 6 } else { 0 })
+    // Non-zero when a retained test fails, or the ledger and the kernel
+    // disagree, so this is usable from a cron job or a monitoring check
+    // without parsing the output.
+    Ok(if failures > 0 || mismatch { 6 } else { 0 })
 }
 
 fn configuration(context: &Context, report: &mut Report) {
@@ -232,7 +238,9 @@ fn network(report: &mut Report) {
     report.section("network", rows);
 }
 
-fn kernel(report: &mut Report) {
+/// The kernel section. True when the ledger and the kernel's count of the
+/// daemon's actions disagree.
+fn kernel(report: &mut Report) -> bool {
     let device = std::path::Path::new("/dev/omnia");
     let mut rows = vec![(
         "/dev/omnia".into(),
@@ -248,7 +256,90 @@ fn kernel(report: &mut Report) {
             .as_deref(),
         omnia_registry::now_epoch_seconds(),
     ));
+    let (row, mismatch) = ledger_against_kernel(kernel_count(), ledger_count());
+    rows.push(("actions".into(), row));
     report.section("kernel", rows);
+    mismatch
+}
+
+/// What the kernel counted of the executor's actions since boot.
+fn kernel_count() -> std::result::Result<u64, String> {
+    if crate::context::effective_uid() != 0 {
+        return Err("only root can ask the kernel: sudo omni doctor".into());
+    }
+    let device = omnia_kernel::OmniaDevice::open(std::path::Path::new("/dev/omnia"))
+        .map_err(|e| format!("cannot open /dev/omnia: {e}"))?;
+    device.actions().map_err(|e| e.to_string())
+}
+
+/// What the ledger shows of omniad's actions since boot: each one is
+/// recorded as it starts.
+fn ledger_count() -> Option<u64> {
+    let entries = crate::changes::ledger().entries().ok()?;
+    Some(actions_since(&entries, boot_time()?))
+}
+
+/// omniad's actions since boot whose outcome is recorded. The daemon tells
+/// the kernel of one when `omni act` returns, just after that outcome is
+/// written, so one still running is in neither count, and one whose process
+/// was killed before it finished is in neither.
+fn actions_since(entries: &[omnia_audit::Entry], boot: u64) -> u64 {
+    use omnia_audit::Event;
+    let started: std::collections::BTreeSet<&str> = entries
+        .iter()
+        .filter(|e| e.at >= boot)
+        .filter(|e| matches!(&e.event, Event::Acting { by, .. } if by == crate::actions::DAEMON))
+        .map(|e| e.change.as_str())
+        .collect();
+    entries
+        .iter()
+        .filter(|e| matches!(e.event, Event::Acted { .. }) && started.contains(e.change.as_str()))
+        .count() as u64
+}
+
+/// When this boot began, in seconds since the epoch (`btime` in /proc/stat).
+fn boot_time() -> Option<u64> {
+    std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("btime "))
+        .and_then(|t| t.trim().parse().ok())
+}
+
+/// The cross-check DESIGN.md asks for: the kernel counts the executor's
+/// actions where the daemon cannot lower the count, so a ledger whose last
+/// lines were cut off, which its hash chain alone cannot show, falls short
+/// of it.
+fn ledger_against_kernel(
+    kernel: std::result::Result<u64, String>,
+    ledger: Option<u64>,
+) -> (String, bool) {
+    match (kernel, ledger) {
+        (Err(why), _) => (format!("not compared: {why}"), false),
+        (Ok(counted), None) => (
+            format!("{counted} since boot by the kernel's count; the ledger could not be read"),
+            false,
+        ),
+        (Ok(counted), Some(shown)) if counted == shown => (
+            format!("{counted} by omniad since boot, the same in the change ledger and the kernel"),
+            false,
+        ),
+        (Ok(counted), Some(shown)) if shown < counted => (
+            format!(
+                "MISMATCH — the kernel counted {counted} of omniad's actions since boot and the \
+                 ledger shows {shown}: entries are missing from the ledger"
+            ),
+            true,
+        ),
+        (Ok(counted), Some(shown)) => (
+            format!(
+                "MISMATCH — the ledger shows {shown} of omniad's actions since boot and the \
+                 kernel counted {counted}: one was recorded that omniad did not report, or \
+                 omniad stopped in the middle of one"
+            ),
+            true,
+        ),
+    }
 }
 
 /// What omniad last wrote about itself. It rewrites the file every five
@@ -487,6 +578,49 @@ impl Report {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_ledger_is_checked_against_the_kernels_count() {
+        let (row, mismatch) = ledger_against_kernel(Ok(3), Some(3));
+        assert!(!mismatch && row.contains("the same"), "{row}");
+        let (row, mismatch) = ledger_against_kernel(Ok(5), Some(3));
+        assert!(mismatch && row.contains("missing from the ledger"), "{row}");
+        let (row, mismatch) = ledger_against_kernel(Ok(2), Some(3));
+        assert!(mismatch && row.contains("did not report"), "{row}");
+        let (row, mismatch) = ledger_against_kernel(Err("needs root".into()), Some(3));
+        assert!(!mismatch && row.contains("not compared"), "{row}");
+    }
+
+    #[test]
+    fn only_omniads_actions_since_boot_are_counted() {
+        let ledger = omnia_audit::Ledger::open(
+            &std::env::temp_dir().join(format!("omni-doctor-{}/changes.jsonl", std::process::id())),
+        );
+        let acting = |by: &str| omnia_audit::Event::Acting {
+            by: by.into(),
+            line: String::new(),
+            action: "service.restart".into(),
+            argument: Some("a.service".into()),
+            command: vec!["systemctl".into()],
+            undo: None,
+        };
+        let acted = || omnia_audit::Event::Acted {
+            succeeded: true,
+            detail: String::new(),
+        };
+        ledger.record("ch-a", acting("omniad")).unwrap();
+        ledger.record("ch-a", acted()).unwrap();
+        ledger.record("ch-b", acting("sam")).unwrap();
+        ledger.record("ch-b", acted()).unwrap();
+        ledger.record("ch-c", acting("omniad")).unwrap();
+        ledger.record("ch-c", acted()).unwrap();
+        // Still running: not counted until its outcome is.
+        ledger.record("ch-d", acting("omniad")).unwrap();
+        let entries = ledger.entries().unwrap();
+        assert_eq!(actions_since(&entries, 0), 2);
+        assert_eq!(actions_since(&entries, u64::MAX), 0);
+        let _ = std::fs::remove_dir_all(ledger.path().parent().unwrap());
+    }
     use super::*;
 
     #[test]

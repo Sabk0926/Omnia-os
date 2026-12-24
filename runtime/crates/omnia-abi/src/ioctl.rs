@@ -74,6 +74,12 @@ pub const IOC_HEARTBEAT: u32 = io(0x07);
 /// The guard loader reports what it established. Accepted once per boot,
 /// and never after an executor has claimed.
 pub const IOC_SET_GUARD: u32 = iow(0x08, std::mem::size_of::<GuardStatus>());
+/// The executor reports one action it took, and reads the new count. Only
+/// the executor may; nothing lowers the count before reboot. A module older
+/// than this request answers ENOTTY: it does not count.
+pub const IOC_ACTED: u32 = ior(0x09, std::mem::size_of::<u64>());
+/// How many actions the executor has reported since boot.
+pub const IOC_ACTIONS: u32 = ior(0x0a, std::mem::size_of::<u64>());
 
 /// Whether the never-list is actually enforcing.
 ///
@@ -279,6 +285,8 @@ mod tests {
         assert_eq!(IOC_GUARD, (2 << 30) | (56 << 16) | (0x4f << 8) | 0x05);
         assert_eq!(IOC_CLAIM, (0x4f << 8) | 0x06);
         assert_eq!(IOC_HEARTBEAT, (0x4f << 8) | 0x07);
+        assert_eq!(IOC_ACTED, (2 << 30) | (8 << 16) | (0x4f << 8) | 0x09);
+        assert_eq!(IOC_ACTIONS, (2 << 30) | (8 << 16) | (0x4f << 8) | 0x0a);
     }
 
     #[test]
@@ -305,6 +313,9 @@ mod tests {
             IOC_GUARD,
             IOC_CLAIM,
             IOC_HEARTBEAT,
+            IOC_SET_GUARD,
+            IOC_ACTED,
+            IOC_ACTIONS,
         ];
         let mut ordinals: Vec<u32> = requests.iter().map(|r| r & 0xff).collect();
         ordinals.sort_unstable();

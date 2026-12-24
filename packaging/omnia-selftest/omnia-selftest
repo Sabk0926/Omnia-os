@@ -324,6 +324,57 @@ omniad_records_a_unit_failure() {
 # hour and writes the restart down for a person instead. On a server it only
 # proposes, and the person runs it with omni approve.
 
+# A disk filling up: apt's cache of downloaded packages is on a small
+# filesystem of its own here, filled past 90% with a package file. omniad
+# clears it on its own, since nothing is lost, and the kernel's count of its
+# actions still matches the ledger.
+APT_IMG=/run/omnia-selftest-apt.img
+APT_CACHE=/var/cache/apt/archives
+
+omniad_clears_the_package_cache_on_a_full_disk() {
+	truncate -s 64M "$APT_IMG" && mkfs.ext4 -q -F -m 0 "$APT_IMG" ||
+		{ echo "cannot make a filesystem for the cache"; return 1; }
+	mount -o loop "$APT_IMG" "$APT_CACHE" || { echo "cannot mount it on $APT_CACHE"; return 1; }
+	mkdir -p "$APT_CACHE/partial"
+	# Started again so its sandbox has the new mount where it may write.
+	restart_omniad || { umount "$APT_CACHE"; return 1; }
+	size=$(df -B1 --output=size "$APT_CACHE" | tail -1 | tr -d ' ')
+	avail=$(df -B1 --output=avail "$APT_CACHE" | tail -1 | tr -d ' ')
+	fill=$((size * 95 / 100 - (size - avail)))
+	fallocate -l "$fill" "$APT_CACHE/omnia-selftest-filler_1.0_all.deb" ||
+		{ umount "$APT_CACHE"; echo "cannot fill it"; return 1; }
+	df -h "$APT_CACHE" | tail -1
+	id=
+	for _ in $(seq 60); do
+		id=$(omni actions --json |
+			grep -o '"id":"ch-[0-9a-f]*","state":"acted","at":[0-9]*,"by":"omniad","line":"[^"]*","action":"packages.clean"' |
+			head -1 | cut -d'"' -f4) && [ -n "$id" ] && break
+		sleep 1
+	done
+	left=$(ls "$APT_CACHE"/*.deb 2>/dev/null | wc -l)
+	now=$(df --output=pcent "$APT_CACHE" | tail -1 | tr -d ' ')
+	umount "$APT_CACHE"
+	rm -f "$APT_IMG"
+	[ -n "$id" ] || { omni actions | tail -8; journalctl -u omniad.service -n 15 --no-pager -o cat; echo "omniad did not clear the cache"; return 1; }
+	[ "$left" -eq 0 ] || { echo "$left package files are still there"; return 1; }
+	omni | grep -q "did .*cleared apt's downloaded packages" || { omni; return 1; }
+	echo "the cache's disk was 95% full; omniad cleared it ($id), it is $now full now, and omni lists it"
+}
+
+doctor_checks_the_ledger_against_the_kernel() {
+	# An action the daemon has just finished is told to the kernel the moment
+	# omni act returns, so the two can be apart for that moment only.
+	for _ in 1 2 3; do
+		out=$(omni doctor --offline 2>&1)
+		row=$(printf '%s\n' "$out" | grep -E '^ +actions ')
+		printf '%s\n' "$row" | grep -qE ' [1-9][0-9]* by omniad since boot, the same in the change ledger and the kernel' && break
+		sleep 2
+	done
+	printf '%s\n' "$row" | grep -qE ' [1-9][0-9]* by omniad since boot, the same in the change ledger and the kernel' ||
+		{ printf '%s\n' "$out" | sed -n '/^kernel/,/^$/p'; omni actions | tail -10; return 1; }
+	echo "$(printf '%s' "$row" | sed 's/^ *actions *//')"
+}
+
 # The newest action record for a unit, by whom, in a state: its change id.
 daemon_record() {
 	omni actions --json |
@@ -1188,6 +1239,8 @@ check omniad_records_a_unit_failure omniad_records_a_unit_failure
 check omniad_restarts_a_failed_service omniad_restarts_a_failed_service
 check omniad_stops_after_three_tries omniad_stops_after_three_tries
 check server_proposes_and_a_person_approves server_proposes_and_a_person_approves
+check omniad_clears_the_package_cache_on_a_full_disk omniad_clears_the_package_cache_on_a_full_disk
+check doctor_checks_the_ledger_against_the_kernel doctor_checks_the_ledger_against_the_kernel
 check modeld_skipped_without_a_model modeld_skipped_without_a_model
 check decisions_skipped_without_a_model decisions_skipped_without_a_model
 check login_screen_is_omnias login_screen_is_omnias

@@ -117,6 +117,14 @@ struct omnia_stats {
  * report seals it, and so does the first executor claim, so the process the
  * guard constrains can never be the one that says the guard is there. */
 #define OMNIA_IOC_SET_GUARD	_IOW(OMNIA_IOC_MAGIC, 0x08, struct omnia_guard_status)
+/* The executor reports one action it took, and is told the new count. Only
+ * the executor may, and only upward: nothing can lower the count before
+ * reboot. A ledger that shows fewer of the executor's actions since boot than
+ * this has lost some, which its hash chain alone cannot show when the lines
+ * removed are the last ones. */
+#define OMNIA_IOC_ACTED		_IOR(OMNIA_IOC_MAGIC, 0x09, __u64)
+/* How many actions the executor has reported since boot. */
+#define OMNIA_IOC_ACTIONS	_IOR(OMNIA_IOC_MAGIC, 0x0a, __u64)
 
 /* ---- in-kernel helpers -------------------------------------------------- */
 #ifdef __KERNEL__

@@ -135,7 +135,10 @@ through
 which a person approves. Exits 3 when that needs approval.
 .TP
 .B doctor
-Re-run every test this machine relies on.
+Re-run every test this machine relies on. As root it also compares the change
+ledger with the kernel's count of what
+.B omniad
+did since boot. Exits 6 if a test fails or the two disagree.
 .TP
 .B "doctor \-\-benchmark"
 Measure the local model on this machine: how fast it reads a prompt, cold and
