@@ -24,6 +24,7 @@ use omnia_autonomy::reclaim::{self, Full, Reclaimer, Step};
 use omnia_autonomy::{Decision, Facts, Healer, Stance};
 use omnia_core::config::{Acting, Settings};
 use omnia_core::paths;
+use omnia_kernel::OmniaDevice;
 
 use crate::gate::Mode;
 
@@ -74,8 +75,6 @@ enum About {
 struct Done {
     about: About,
     held: bool,
-    /// It reached the ledger: the kernel is told.
-    recorded: bool,
     said: String,
 }
 
@@ -97,16 +96,17 @@ pub struct Heal {
     /// same one. "unit" or "disk:/mount".
     busy: BTreeSet<String>,
     ticks: u64,
-    /// Actions recorded since the last [`Heal::recorded`], to report to the
-    /// kernel.
-    unreported: u64,
     /// What `omni` shows from the ledger, for anyone: see [`Heal::inbox`].
     inbox: serde_json::Value,
     stale: bool,
 }
 
 impl Heal {
-    pub fn new() -> Heal {
+    /// `kernel` is the module's device, which the worker tells of each action
+    /// that reached the ledger the moment `omni act` returns, so the ledger
+    /// and the kernel's count are apart only for that moment. The worker is a
+    /// thread of the executor, which is what the kernel accepts it from.
+    pub fn new(kernel: Option<OmniaDevice>) -> Heal {
         let omni = std::env::var_os("OMNIA_OMNI")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/usr/bin/omni"));
@@ -116,10 +116,14 @@ impl Heal {
             for job in inbox {
                 let (held, recorded, said) =
                     act(&omni, job.action, job.argument.as_deref(), &job.because);
+                if recorded {
+                    if let Some(Err(e)) = kernel.as_ref().map(OmniaDevice::acted) {
+                        omnia_core::warn!("omniad", "the kernel did not count an action: {e}");
+                    }
+                }
                 let done = Done {
                     about: job.about,
                     held,
-                    recorded,
                     said,
                 };
                 if outbox.send(done).is_err() {
@@ -156,16 +160,9 @@ impl Heal {
             done,
             busy: BTreeSet::new(),
             ticks: 0,
-            unreported: 0,
             inbox: serde_json::Value::Null,
             stale: true,
         }
-    }
-
-    /// How many actions reached the ledger since this was last asked: each
-    /// is reported to the kernel.
-    pub fn recorded(&mut self) -> u64 {
-        std::mem::take(&mut self.unreported)
     }
 
     /// What was done lately and what is waiting, from the ledger, which only
@@ -272,9 +269,6 @@ impl Heal {
     pub fn tick(&mut self, stance: &Stance, trim_at: u8) {
         let now = omnia_registry::now_epoch_seconds();
         while let Ok(done) = self.done.try_recv() {
-            if done.recorded {
-                self.unreported += 1;
-            }
             self.stale = true;
             match done.about {
                 About::Unit(unit) => {

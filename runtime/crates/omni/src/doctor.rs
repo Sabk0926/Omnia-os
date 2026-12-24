@@ -279,13 +279,21 @@ fn ledger_count() -> Option<u64> {
     Some(actions_since(&entries, boot_time()?))
 }
 
+/// omniad's actions since boot whose outcome is recorded. The daemon tells
+/// the kernel of one when `omni act` returns, just after that outcome is
+/// written, so one still running is in neither count, and one whose process
+/// was killed before it finished is in neither.
 fn actions_since(entries: &[omnia_audit::Entry], boot: u64) -> u64 {
-    entries
+    use omnia_audit::Event;
+    let started: std::collections::BTreeSet<&str> = entries
         .iter()
         .filter(|e| e.at >= boot)
-        .filter(|e| {
-            matches!(&e.event, omnia_audit::Event::Acting { by, .. } if by == crate::actions::DAEMON)
-        })
+        .filter(|e| matches!(&e.event, Event::Acting { by, .. } if by == crate::actions::DAEMON))
+        .map(|e| e.change.as_str())
+        .collect();
+    entries
+        .iter()
+        .filter(|e| matches!(e.event, Event::Acted { .. }) && started.contains(e.change.as_str()))
         .count() as u64
 }
 
@@ -596,9 +604,18 @@ mod tests {
             command: vec!["systemctl".into()],
             undo: None,
         };
+        let acted = || omnia_audit::Event::Acted {
+            succeeded: true,
+            detail: String::new(),
+        };
         ledger.record("ch-a", acting("omniad")).unwrap();
+        ledger.record("ch-a", acted()).unwrap();
         ledger.record("ch-b", acting("sam")).unwrap();
+        ledger.record("ch-b", acted()).unwrap();
         ledger.record("ch-c", acting("omniad")).unwrap();
+        ledger.record("ch-c", acted()).unwrap();
+        // Still running: not counted until its outcome is.
+        ledger.record("ch-d", acting("omniad")).unwrap();
         let entries = ledger.entries().unwrap();
         assert_eq!(actions_since(&entries, 0), 2);
         assert_eq!(actions_since(&entries, u64::MAX), 0);

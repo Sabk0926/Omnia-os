@@ -362,10 +362,16 @@ omniad_clears_the_package_cache_on_a_full_disk() {
 }
 
 doctor_checks_the_ledger_against_the_kernel() {
-	out=$(omni doctor --offline 2>&1)
-	row=$(printf '%s\n' "$out" | grep -E '^ +actions ')
+	# An action the daemon has just finished is told to the kernel the moment
+	# omni act returns, so the two can be apart for that moment only.
+	for _ in 1 2 3; do
+		out=$(omni doctor --offline 2>&1)
+		row=$(printf '%s\n' "$out" | grep -E '^ +actions ')
+		printf '%s\n' "$row" | grep -qE ' [1-9][0-9]* by omniad since boot, the same in the change ledger and the kernel' && break
+		sleep 2
+	done
 	printf '%s\n' "$row" | grep -qE ' [1-9][0-9]* by omniad since boot, the same in the change ledger and the kernel' ||
-		{ printf '%s\n' "$out" | sed -n '/^kernel/,/^$/p'; return 1; }
+		{ printf '%s\n' "$out" | sed -n '/^kernel/,/^$/p'; omni actions | tail -10; return 1; }
 	echo "$(printf '%s' "$row" | sed 's/^ *actions *//')"
 }
 

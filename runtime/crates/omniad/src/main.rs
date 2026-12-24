@@ -176,7 +176,8 @@ fn daemon(settings: &Settings) -> i32 {
 
     let started = omnia_registry::now_epoch_seconds();
     let mut sensors = sensors::all();
-    let mut heal = Heal::new();
+    // Its own handle on the module, for counting actions as they finish.
+    let mut heal = Heal::new(device.as_ref().and_then(|d| d.try_clone().ok()));
     let mut claimed = false;
     let mut announced: Option<Mode> = None;
     loop {
@@ -202,13 +203,6 @@ fn daemon(settings: &Settings) -> i32 {
         let stance = heal::stance(settings, &mode, claimed);
         let trim_at = settings.daemon.trim_logs_at;
         heal.tick(&stance, trim_at);
-        // Every action that reached the ledger, counted where this daemon
-        // cannot take the count back.
-        for _ in 0..heal.recorded() {
-            if let Some(Err(e)) = device.as_ref().filter(|_| claimed).map(OmniaDevice::acted) {
-                omnia_core::warn!("omniad", "the kernel did not count an action: {e}");
-            }
-        }
         for sensor in sensors.iter_mut() {
             for event in sensor.sense() {
                 match event.kind {
