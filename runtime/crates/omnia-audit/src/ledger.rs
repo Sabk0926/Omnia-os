@@ -972,7 +972,7 @@ mod tests {
     #[test]
     fn an_action_record_serialises_in_the_order_it_is_declared() {
         // The self-test finds records in `omni actions --json` by this order.
-        let ledger = Ledger::open(&scratch("order"));
+        let ledger = Ledger::open(&scratch("field-order"));
         ledger.record("ch-o", suggested()).unwrap();
         let text = serde_json::to_string(&ledger.action("ch-o").unwrap()).unwrap();
         let head = r#"{"id":"ch-o","state":"suggested","at":"#;
