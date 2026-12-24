@@ -17,14 +17,14 @@
 #                into Ubuntu's kernel (CONFIG_BPF_LSM=y) but not switched on;
 #                `lsm=` replaces the whole list, so it repeats Ubuntu's exactly
 #                and appends bpf.
-#   bootloader   grub-mkrescue: one hybrid image that boots on BIOS and UEFI,
-#                from optical media or written raw to a USB stick.
+#   bootloader   one hybrid image that boots on BIOS and UEFI, from optical
+#                media or written raw to a USB stick. UEFI goes through
+#                Ubuntu's shim, signed by Microsoft, and Canonical's signed
+#                GRUB, so it boots with Secure Boot on; BIOS through GRUB's
+#                El Torito image, as grub-mkrescue would make it.
 #
 # What this image is not, yet:
 #
-#   * Secure Boot. grub-mkrescue's GRUB is unsigned, so the machine has to
-#     have Secure Boot off. Ubuntu's signed shim and GRUB are the fix, and are
-#     a separate job.
 #   * A desktop. It boots to a console. Super+Space and the rest arrive with
 #     the interaction work in slice 4.
 #   * Carrying a model. `omnia-modeld fetch` downloads the pinned one after
@@ -33,7 +33,9 @@
 #   * An installer. It is a live image. Installing to disk is a separate job.
 #
 # Needs root, network access to the Ubuntu archive, and: mmdebstrap,
-# squashfs-tools, grub-pc-bin, grub-efi-amd64-bin, mtools, xorriso.
+# squashfs-tools, mtools, dosfstools, xorriso. The boot loaders themselves come
+# from the image's own packages, so what boots the medium is what the
+# installed system updates.
 set -eu
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -51,11 +53,9 @@ log() { echo "build-iso: $*" >&2; }
 die() { log "$*"; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "needs root (mmdebstrap and the chroot hooks run as root)"
-for tool in mmdebstrap mksquashfs grub-mkrescue xorriso mformat; do
+for tool in mmdebstrap mksquashfs xorriso mcopy mmd mkfs.vfat; do
 	command -v "$tool" >/dev/null || die "missing $tool"
 done
-[ -d /usr/lib/grub/i386-pc ] || die "missing grub-pc-bin (BIOS boot)"
-[ -d /usr/lib/grub/x86_64-efi ] || die "missing grub-efi-amd64-bin (UEFI boot)"
 
 for package in omnia omnia-cli omnia-kmod-dkms omnia-bpf omnia-selftest omnia-installer omnia-llama-vulkan; do
 	ls "$DEBS"/${package}_"$VERSION"_*.deb >/dev/null 2>&1 ||
@@ -103,11 +103,18 @@ mkdir -p "$ISO/casper" "$ISO/boot/grub" "$ISO/.disk" "$(dirname "$OUT")"
 #                                is Priority: important rather than required --
 #                                and the hook below installs Omnia with it
 #   grub2-common, grub-pc-bin,   the installed system's bootloader, for BIOS and
-#   grub-efi-amd64-bin           UEFI at once (grub-pc and grub-efi-amd64
-#                                conflict); grub2-common re-runs update-grub
-#                                when a kernel is installed. Listed here rather
-#                                than left to omnia-installer's Depends, which
-#                                the installer removes, so they stay installed
+#   grub-efi-amd64,              UEFI at once (grub-pc and grub-efi-amd64
+#   grub-efi-amd64-signed,       conflict, so BIOS is grub-pc-bin's files);
+#   shim-signed, mokutil         grub2-common re-runs update-grub when a kernel
+#                                is installed. For UEFI, Microsoft's signed
+#                                shim and Canonical's signed GRUB, which boot
+#                                with Secure Boot on and are reinstalled to the
+#                                EFI partition when they are updated, so a
+#                                revoked one is not left there; mokutil enrolls
+#                                the key DKMS signs Omnia's module with. They
+#                                also boot this medium. Listed here rather than
+#                                left to omnia-installer's Depends, which the
+#                                installer removes, so they stay installed
 #   fdisk, dosfstools, e2fsprogs, what omnia-install partitions, formats and
 #   squashfs-tools               copies with
 PACKAGES="apt systemd-sysv udev kmod sudo less nano iproute2 iputils-ping
@@ -115,7 +122,8 @@ ca-certificates systemd-resolved systemd-timesyncd
 network-manager wpasupplicant wireless-regdb dnsmasq-base nftables zstd efibootmgr
 linux-image-generic-hwe-24.04 linux-headers-generic-hwe-24.04 linux-tools-generic-hwe-24.04
 casper initramfs-tools dkms
-grub2-common grub-pc-bin grub-efi-amd64-bin
+grub2-common grub-pc-bin grub-efi-amd64-bin grub-efi-amd64 grub-efi-amd64-signed
+shim-signed mokutil
 fdisk dosfstools e2fsprogs squashfs-tools"
 
 # APT_CACHE, if set, keeps downloaded packages between builds. Opt-in: the
@@ -288,16 +296,77 @@ menuentry "Omnia OS $VERSION (live) - run the self-test" {
 }
 EOF
 
+# --- the boot loaders ------------------------------------------------------
+#
+# UEFI: the same three files Ubuntu's own medium boots from. shim, signed by
+# Microsoft, is what the firmware starts; it checks GRUB, signed by Canonical
+# (the build meant for removable media, which finds this medium by
+# /.disk/info and reads /boot/grub/grub.cfg); GRUB has shim check the kernel,
+# which Canonical signs too. mmx64.efi is shim's key manager, for enrolling
+# the key Omnia's module is signed with. They go in a FAT image the firmware
+# finds through El Torito on a disc and through the partition table on a USB
+# stick, and in the tree as well, as on Ubuntu's medium.
+SHIM=$ROOTFS/usr/lib/shim/shimx64.efi.signed.latest
+MOKMANAGER=$ROOTFS/usr/lib/shim/mmx64.efi
+GRUB_EFI=$ROOTFS/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed
+for file in "$SHIM" "$MOKMANAGER" "$GRUB_EFI"; do
+	[ -s "$file" ] || die "the image has no $file; shim-signed and grub-efi-amd64-signed did not install"
+done
+mkdir -p "$ISO/EFI/boot"
+cp "$SHIM" "$ISO/EFI/boot/bootx64.efi"
+cp "$GRUB_EFI" "$ISO/EFI/boot/grubx64.efi"
+cp "$MOKMANAGER" "$ISO/EFI/boot/mmx64.efi"
+
+EFI_IMG=$WORK/efi.img
+truncate -s 16M "$EFI_IMG"
+mkfs.vfat -n OMNIA_EFI "$EFI_IMG" >/dev/null
+mmd -i "$EFI_IMG" ::/EFI ::/EFI/boot
+mcopy -i "$EFI_IMG" "$ISO/EFI/boot/bootx64.efi" "$ISO/EFI/boot/grubx64.efi" \
+	"$ISO/EFI/boot/mmx64.efi" ::/EFI/boot/
+
+# BIOS: GRUB's El Torito image, the CD boot sector followed by a core image
+# that can read ISO 9660 and finds /boot/grub, and its modules beside it.
+# boot_hybrid.img goes in the medium's first sector, so a BIOS starting it
+# from a USB stick finds the same core image. This is what grub-mkrescue
+# makes; it is written out here because grub-mkrescue's UEFI half is an
+# unsigned GRUB.
+BIOS_GRUB=$ROOTFS/usr/lib/grub/i386-pc
+mkdir -p "$ISO/boot/grub/i386-pc"
+cp "$BIOS_GRUB"/*.mod "$BIOS_GRUB"/*.lst "$ISO/boot/grub/i386-pc/"
+chroot "$ROOTFS" grub-mkimage -O i386-pc -d /usr/lib/grub/i386-pc -p /boot/grub \
+	-o /tmp/omnia-core.img biosdisk iso9660 part_msdos part_gpt ||
+	die "grub-mkimage could not make GRUB's BIOS core image"
+cat "$BIOS_GRUB/cdboot.img" "$ROOTFS/tmp/omnia-core.img" > "$ISO/boot/grub/i386-pc/eltorito.img"
+rm -f "$ROOTFS/tmp/omnia-core.img"
+
 # The list casper-md5check checks the medium against at every live boot, so a
 # stick that was written badly says so. Without it the check has nothing to
 # compare and reports a failure that means nothing.
-(cd "$ISO" && find . -type f ! -name md5sum.txt -print0 | sort -z |
+# Not eltorito.img: xorriso writes the boot information table into it as it
+# writes the medium, so its sum on the medium is not the one here.
+(cd "$ISO" && find . -type f ! -name md5sum.txt ! -path ./boot/grub/i386-pc/eltorito.img -print0 | sort -z |
 	xargs -0 md5sum > md5sum.txt)
 
+# The layout Ubuntu's own medium has: an MBR that boots BIOS from a stick, a
+# GPT with the EFI image as its second partition, and El Torito entries for
+# both, so the one file boots as a disc or written raw to a USB stick.
 log "writing $OUT"
-grub-mkrescue -o "$OUT" "$ISO" -- -volid "OMNIA_$(echo "$VERSION" | tr . _)" 2>&1 |
-	grep -v '^xorriso\|^Drive\|^Media\|^Added\|^$' >&2 || true
-[ -s "$OUT" ] || die "grub-mkrescue produced nothing"
+mkdir -p "$(dirname "$OUT")"
+xorriso -as mkisofs -r -J -joliet-long -l -iso-level 3 \
+	-V "OMNIA_$(echo "$VERSION" | tr . _)" \
+	--grub2-mbr "$BIOS_GRUB/boot_hybrid.img" \
+	--protective-msdos-label -partition_cyl_align off -partition_offset 16 \
+	--mbr-force-bootable \
+	-append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$EFI_IMG" \
+	-appended_part_as_gpt \
+	-iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
+	-c /boot.catalog \
+	-b /boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 \
+	-boot-info-table --grub2-boot-info \
+	-eltorito-alt-boot -e '--interval:appended_partition_2:all::' -no-emul-boot \
+	-o "$OUT" "$ISO" 2>&1 |
+	grep -v '^xorriso\|^Drive\|^Media\|^Added\|^$\|^libisofs: NOTE' >&2 || true
+[ -s "$OUT" ] || die "xorriso produced nothing"
 
 sha256sum "$OUT" | sed "s|  .*/|  |" > "$OUT.sha256"
 log "done: $OUT ($(du -h "$OUT" | cut -f1))"

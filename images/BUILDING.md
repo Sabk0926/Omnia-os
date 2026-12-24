@@ -30,7 +30,7 @@ not a rebuild of it.
 apt-get install -y \
     clang libbpf-dev linux-headers-generic linux-tools-generic dpkg-dev lintian cmake ninja-build \
     glslc libvulkan-dev spirv-headers mesa-vulkan-drivers vulkan-tools \
-    mmdebstrap squashfs-tools xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin \
+    mmdebstrap squashfs-tools xorriso mtools dosfstools \
     qemu-system-x86 ovmf
 ```
 
@@ -78,8 +78,8 @@ go in `packaging/lintian-accepted`, each with a reason.
 ## The ISO
 
 `images/iso/build-iso.sh` bootstraps Ubuntu 24.04 with `mmdebstrap`, installs
-the packages above into it, and writes a hybrid BIOS/UEFI ISO with
-`grub-mkrescue`. DKMS builds the module for the image's kernel during the build,
+the packages above into it, and writes a hybrid BIOS/UEFI ISO with `xorriso`,
+laid out as Ubuntu's own medium is. DKMS builds the module for the image's kernel during the build,
 so nothing compiles at boot. Set `APT_CACHE=/some/dir` to keep downloaded
 packages between builds.
 
@@ -87,13 +87,16 @@ The kernel command line adds `bpf` to Ubuntu's LSM list. The BPF LSM is compiled
 into Ubuntu's kernel but not switched on, and `lsm=` replaces the whole list, so
 the builder repeats Ubuntu's exactly and appends `bpf`.
 
+UEFI boots through Ubuntu's own signed chain, the same one Ubuntu's medium uses:
+shim signed by Microsoft, then Canonical's signed GRUB, then Canonical's signed
+kernel, so Secure Boot can stay on. BIOS boots through GRUB's El Torito image. The
+boot loaders come from the image's own packages, not the build machine's.
+
 GRUB offers three entries: the normal live boot, **Install Omnia OS**, which
 runs `omnia-install` on the first console, and the live boot with the self-test.
 
 Not yet:
 
-- **Secure Boot.** The GRUB from `grub-mkrescue` is unsigned. Turn Secure Boot
-  off, or wait for the signed shim/GRUB work.
 - **A desktop.** It boots to a console.
 - **arm64.** The `.img` builder for boards isn't started.
 - **A model.** Fetched after boot, which needs a network and 5 GB of memory: on a
