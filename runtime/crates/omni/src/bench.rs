@@ -57,11 +57,26 @@ pub fn run(context: &Context, json: bool) -> Result<i32> {
         .flatten()
         .unwrap_or_else(|| "unknown model".into());
     let machine = Machine::this_one();
+    // Where the server put the model, in its own words: "on Vulkan0 (NVIDIA
+    // GeForce RTX 5090 Laptop GPU), 31 of 31 layers", or "on the CPU: why".
+    // The figures mean little without it.
+    let compute = client
+        .scheduler()
+        .ok()
+        .map(|queue| queue["compute"].clone())
+        .filter(|c| c["sentence"].is_string());
+    let runs = compute
+        .as_ref()
+        .and_then(|c| c["sentence"].as_str())
+        .map(str::to_string);
 
     if !json {
         println!(
-            "Measuring {model} on {}. About a minute on a desktop, a few on a board.\n",
-            machine.describe()
+            "Measuring {model} on {}{}. About a minute on a desktop, a few on a board.\n",
+            machine.describe(),
+            runs.as_deref()
+                .map(|r| format!(", {r}"))
+                .unwrap_or_default()
         );
     }
 
@@ -133,6 +148,8 @@ pub fn run(context: &Context, json: bool) -> Result<i32> {
     let result = Results {
         model,
         machine,
+        runs,
+        compute,
         cold,
         cold_rate,
         cached,
@@ -350,6 +367,11 @@ impl Machine {
 struct Results {
     model: String,
     machine: Machine,
+    /// "on Vulkan0 (…), 31 of 31 layers" or "on the CPU: why", when the
+    /// server said.
+    runs: Option<String>,
+    /// The server's whole account, for --json.
+    compute: Option<serde_json::Value>,
     cold: Completion,
     cold_rate: f64,
     cached: Completion,
@@ -367,6 +389,9 @@ impl Results {
         };
         row("model", self.model.clone());
         row("machine", self.machine.describe());
+        if let Some(runs) = &self.runs {
+            row("runs", runs.clone());
+        }
         row(
             "prefill, cold",
             format!(
@@ -443,6 +468,7 @@ impl Results {
                 "arch": self.machine.arch,
                 "simd": self.machine.simd,
             },
+            "compute": self.compute,
             "prefill_cold": {
                 "tokens": self.cold.stats.evaluated,
                 "seconds": round(seconds(self.cold.stats.prefill_ms), 3),

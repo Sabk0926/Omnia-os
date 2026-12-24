@@ -126,8 +126,9 @@ Re-run every test this machine relies on.
 .TP
 .B "doctor \-\-benchmark"
 Measure the local model on this machine: how fast it reads a prompt, cold and
-from the prompt cache, how fast it writes, how long one real plan takes, and
-how much memory the server holds. Changes nothing. Exits 5 if no model server
+from the prompt cache, how fast it writes, how long one real plan takes,
+how much memory the server holds, and where the server put the model: on which
+GPU and how many of its layers, or on the CPU and why. Changes nothing. Exits 5 if no model server
 is answering, 2 if its context is too small to run the benchmark.
 .TP
 .B eval
