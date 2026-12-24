@@ -13,7 +13,8 @@
 # erased:
 #
 #   1  BIOS boot partition  1 MiB    GRUB's core, for BIOS machines
-#   2  EFI system partition 512 MiB  GRUB for UEFI, as EFI/BOOT/BOOTX64.EFI
+#   2  EFI system partition 512 MiB  shim and signed GRUB for UEFI, from
+#                                    EFI/BOOT/BOOTX64.EFI, so Secure Boot can stay on
 #   3  root                 the rest ext4, labelled "omnia"
 #
 # The drive the live session runs from is never offered, unless the session
@@ -400,9 +401,18 @@ in_target update-initramfs -u -k all >/dev/null
 write_out "$T"
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
+# For UEFI, Ubuntu's signed boot chain, so the disk boots with Secure Boot
+# on: shim, signed by Microsoft, as the removable-media path's BOOTX64.EFI,
+# Canonical's signed GRUB beside it, and shim's key manager. When shim or
+# GRUB is updated, their packages install them again (core.efi in
+# /boot/grub/x86_64-efi is how they know this disk boots that way), so a
+# revoked one is not left on the partition.
 in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
-	--removable --no-nvram >/dev/null ||
+	--removable --no-nvram --uefi-secure-boot >/dev/null ||
 	die "GRUB for UEFI did not install"
+cmp -s "$T/usr/lib/shim/shimx64.efi.signed" "$T/boot/efi/EFI/BOOT/BOOTX64.EFI" &&
+	[ -s "$T/boot/efi/EFI/BOOT/grubx64.efi" ] ||
+	die "the EFI partition does not boot through Ubuntu's signed shim and GRUB"
 in_target update-grub >/dev/null || die "GRUB's menu could not be written"
 
 # "Omnia OS" in the firmware's boot menu, last in its boot order. Not fatal:

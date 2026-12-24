@@ -85,8 +85,7 @@ jobs:
             clang libbpf-dev linux-tools-generic dpkg-dev lintian cmake ninja-build \
             glslc libvulkan-dev spirv-headers mesa-vulkan-drivers vulkan-tools \
             apt-utils gnupg \
-            mmdebstrap squashfs-tools xorriso mtools \
-            grub-common grub-pc-bin grub-efi-amd64-bin \
+            mmdebstrap squashfs-tools xorriso mtools dosfstools \
             qemu-system-x86 qemu-utils ovmf
 
       # llama.cpp takes about five minutes to compile for every CPU level.

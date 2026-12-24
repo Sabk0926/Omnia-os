@@ -2040,6 +2040,9 @@ installer_puts_omnia_on_a_disk() {
 	grep -q 'modprobe.blacklist=nouveau' "$INSTALLED/boot/grub/grub.cfg" || wrong="$wrong nouveau-not-kept-out"
 	command -v efibootmgr >/dev/null || wrong="$wrong no-efibootmgr-for-the-boot-entry"
 	[ -f "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || wrong="$wrong no-uefi-grub"
+	cmp -s "$INSTALLED/usr/lib/shim/shimx64.efi.signed" "$INSTALLED/boot/efi/EFI/BOOT/BOOTX64.EFI" ||
+		wrong="$wrong uefi-boots-without-the-signed-shim"
+	[ -f "$INSTALLED/boot/efi/EFI/BOOT/grubx64.efi" ] || wrong="$wrong no-signed-grub-beside-shim"
 	[ -d "$INSTALLED/boot/grub/i386-pc" ] || wrong="$wrong no-bios-grub"
 	grep -q '^omnia:' "$INSTALLED/etc/passwd" || wrong="$wrong no-user"
 	grep -q '^sudo:.*omnia' "$INSTALLED/etc/group" || wrong="$wrong user-not-in-sudo"
