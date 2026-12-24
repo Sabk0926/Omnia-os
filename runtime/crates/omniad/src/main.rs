@@ -260,9 +260,10 @@ fn daemon(settings: &Settings) -> i32 {
 
 fn describe_open_error(e: &io::Error) -> String {
     match e.kind() {
-        io::ErrorKind::NotFound => {
-            format!("no {DEVICE_PATH}: the omnia_kmod module is not loaded")
-        }
+        io::ErrorKind::NotFound => match omnia_core::firmware::module_refused_because() {
+            Some(why) => format!("no {DEVICE_PATH}: {why}"),
+            None => format!("no {DEVICE_PATH}: the omnia_kmod module is not loaded"),
+        },
         io::ErrorKind::PermissionDenied => format!("{DEVICE_PATH}: permission denied"),
         _ => format!("{DEVICE_PATH}: {e}"),
     }

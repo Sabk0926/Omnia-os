@@ -134,6 +134,14 @@ through
 .BR "omni mcp" ,
 which a person approves. Exits 3 when that needs approval.
 .TP
+.BR secure\-boot " [\fBsetup\fR]"
+Whether Secure Boot is on, whether the disk boots through the signed chain,
+and whether this machine's key for Omnia's module is enrolled. With
+.BR setup ,
+as root: what an install made before Omnia 0.9 needs to boot with Secure Boot
+on, once. See
+.BR omnia\-secure\-boot (8).
+.TP
 .B doctor
 Re-run every test this machine relies on. As root it also compares the change
 ledger with the kernel's count of what

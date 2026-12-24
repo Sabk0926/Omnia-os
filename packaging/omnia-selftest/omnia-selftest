@@ -132,6 +132,51 @@ why_hook_records_a_failure() {
 
 MODEL_DROPIN=/etc/omnia/config.d/90-selftest-model.toml
 
+# --- Secure Boot -----------------------------------------------------------
+#
+# The image carries no key to sign modules with: every installed machine makes
+# its own, and its module is signed with it. With Secure Boot on (the installed
+# disk under OVMF enforcing it, with this machine's key in shim's list), the
+# kernel is locked down and still loads the module.
+
+MOK_CERT=/var/lib/shim-signed/mok/MOK.der
+MOK_KEY=/var/lib/shim-signed/mok/MOK.priv
+
+secure_boot_on() { [ "$(/usr/lib/omnia/omnia-secure-boot status | sed -n 's/^secure boot *//p')" = on ]; }
+
+signing_key_is_this_machines() {
+	if live_boot; then
+		for key in "$MOK_KEY" /var/lib/dkms/mok.key; do
+			[ ! -e "$key" ] || { echo "the image carries a signing key: $key"; return 1; }
+		done
+		echo "the image carries no signing key"
+		return 0
+	fi
+	[ -s "$MOK_KEY" ] && [ -s "$MOK_CERT" ] || { echo "no key at $MOK_KEY"; return 1; }
+	[ "$(stat -c %a "$MOK_KEY")" = 600 ] || { stat -c '%a %U' "$MOK_KEY"; return 1; }
+	subject=$(openssl x509 -inform DER -in "$MOK_CERT" -noout -subject 2>&1)
+	printf '%s' "$subject" | grep -q 'Omnia module signing key' || { echo "$subject"; return 1; }
+	signer=$(modinfo -F signer omnia_kmod 2>&1)
+	printf '%s' "$subject" | grep -qF "$signer" && [ -n "$signer" ] ||
+		{ echo "omnia_kmod is signed by '$signer', not by this machine's key ($subject)"; return 1; }
+	echo "omnia_kmod is signed by this machine's own key ($signer)"
+}
+
+secure_boot_holds() {
+	status=$(/usr/lib/omnia/omnia-secure-boot status 2>&1)
+	if ! secure_boot_on; then
+		printf '%s\n' "$status" | grep -q '^secure boot' || { printf '%s\n' "$status"; return 1; }
+		echo "Secure Boot is $(printf '%s\n' "$status" | sed -n 's/^secure boot *//p') here"
+		return 0
+	fi
+	grep -q '\[integrity\]\|\[confidentiality\]' /sys/kernel/security/lockdown ||
+		{ cat /sys/kernel/security/lockdown; return 1; }
+	[ -d /sys/module/omnia_kmod ] ||
+		{ printf '%s\n' "$status"; journalctl -b -u omnia-kmod.service --no-pager -o cat | tail -3; return 1; }
+	printf '%s\n' "$status" | grep -q '^key enrolled *enrolled' || { printf '%s\n' "$status"; return 1; }
+	echo "Secure Boot on, kernel locked down ($(sed 's/.*\[\(.*\)\].*/\1/' /sys/kernel/security/lockdown)), and omnia_kmod loads with this machine's enrolled key"
+}
+
 # --- the guard -------------------------------------------------------------
 #
 # The image boots with lsm=...,bpf, so the guard must be enforcing, and the
@@ -1218,6 +1263,8 @@ ledger_tells_the_story() {
 say "BEGIN $(uname -r) $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 check module_loaded module_loaded
+check signing_key_is_this_machines signing_key_is_this_machines
+check secure_boot_holds secure_boot_holds
 check device_node device_node
 check bpf_lsm_active bpf_lsm_active
 check guard_attaches guard_attaches
@@ -2056,6 +2103,12 @@ installer_puts_omnia_on_a_disk() {
 	grep -q 'installed-selftest' "$INSTALLED/etc/shadow" "$INSTALLED/etc/passwd" && wrong="$wrong password-in-clear"
 	[ -e "$INSTALLED/var/lib/omnia/firstboot/wanted" ] && wrong="$wrong models-asked-for"
 	[ -e "$INSTALLED/etc/issue.d/90-omnia-live.issue" ] && wrong="$wrong live-hint-left"
+	[ -s "$INSTALLED$MOK_KEY" ] && [ -s "$INSTALLED$MOK_CERT" ] || wrong="$wrong no-signing-key-of-its-own"
+	# For the harness: the certificate of the key the new system's module is
+	# signed with, so it can boot that disk with the key already in shim's
+	# list, as the blue screen would put it there, and run the self-test with
+	# Secure Boot enforced.
+	[ -s "$INSTALLED$MOK_CERT" ] && base64 -w0 "$INSTALLED$MOK_CERT" > /run/omnia-selftest-mok-cert
 	umount "$INSTALLED/boot/efi" "$INSTALLED"
 	[ -z "$wrong" ] || { echo "wrong on the installed disk:$wrong"; return 1; }
 	from=
@@ -2065,6 +2118,8 @@ installer_puts_omnia_on_a_disk() {
 
 if [ -d /cdrom/casper ] && [ -n "$INSTALL_TARGET" ]; then
 	check installer_puts_omnia_on_a_disk installer_puts_omnia_on_a_disk
+	# After the check, whose output it keeps to itself.
+	[ -s /run/omnia-selftest-mok-cert ] && say "MOK-CERT $(cat /run/omnia-selftest-mok-cert)"
 fi
 
 if [ "$FAILED" -eq 0 ]; then

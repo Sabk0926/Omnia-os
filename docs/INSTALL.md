@@ -8,7 +8,7 @@ Omnia is alpha. Today there are three ways to run it:
 | **Installed from the ISO** onto a disk | the same system, booting from that disk (section 4) | Yes |
 | **The packages on Ubuntu 24.04** you already have | `omni`, `why`, the model server, the kernel module and BPF objects, on your own machine | Yes |
 
-What none has yet: a desktop, Secure Boot, and an arm64 image for boards. See
+What none has yet: a desktop and an arm64 image for boards. See
 [Status](../README.md#status).
 
 **Which way?**
@@ -20,9 +20,10 @@ What none has yet: a desktop, Secure Boot, and an arm64 image for boards. See
 | A spare PC, a spare disk or a USB drive to keep Omnia on | [1](#1-get-the-iso), [3](#3-or-boot-a-pc-from-usb), then [4. Install it on a disk](#4-install-it-on-a-disk) |
 | Ubuntu 24.04 already installed | [6. Install the packages](#6-install-the-packages-on-an-existing-ubuntu-2404) |
 
-**Every way needs:** an x86-64 (amd64) machine; **Secure Boot turned off**, in the PC's
-firmware or the VM's settings; and 8 GB of memory to run the local model (4 GB runs
-everything else). A GPU is optional: an NVIDIA or AMD GPU makes the model faster on an
+**Every way needs:** an x86-64 (amd64) machine, and 8 GB of memory to run the local model
+(4 GB runs everything else). Secure Boot can stay on: Omnia 0.9 and later boot the way
+Ubuntu does, through Microsoft's signed shim and Canonical's signed GRUB and kernel (see
+[Secure Boot](#secure-boot)); Omnia 0.8 and earlier need it off. A GPU is optional: an NVIDIA or AMD GPU makes the model faster on an
 installed PC, and in a VM the model runs on the CPU.
 
 ## 1. Get the ISO
@@ -67,7 +68,7 @@ hypervisor works. Whichever you use, the VM wants:
 | CPUs | 4 if you can, 2 at least. The model runs on the CPU, and more cores make it faster |
 | Memory | **8 GB** to run the local model; 4 GB runs everything else. On a live system the 3.3 GB model file is held in RAM too |
 | Disk | 32 GB. The live system doesn't use it; installing does |
-| Firmware | BIOS or UEFI, both work. **Secure Boot off** |
+| Firmware | BIOS or UEFI, both work, with Secure Boot on or off |
 | Network | the default NAT. The image connects any wired interface by DHCP |
 
 A VM can't use the PC's GPU for the model (VMware, VirtualBox and Hyper-V don't pass
@@ -89,8 +90,8 @@ VMware Workstation Pro is free for personal use; download it from Broadcom's sit
    - **New CD/DVD:** choose **Use ISO image file** and browse to
      `omnia-0.8.2-amd64.iso`. Leave **Connect at power on** ticked.
    - **Network Adapter:** NAT.
-6. Click **Close**, then **Finish**. If you changed the firmware to UEFI (VM Settings →
-   Options → Advanced), leave **Enable secure boot** unticked.
+6. Click **Close**, then **Finish**. UEFI with **Enable secure boot** ticked (VM Settings →
+   Options → Advanced) works too.
 7. **Power on this virtual machine.** Click inside the window to type in it; Ctrl+Alt
    gives the mouse and keyboard back to your PC.
 8. The boot menu appears. Choose **Omnia OS 0.8.2 (live)** to try it, or **Install Omnia
@@ -115,7 +116,9 @@ After installing, remove the ISO from the optical drive in **Settings → Storag
 ### Hyper-V (Windows Pro or Enterprise)
 
 1. **New → Virtual Machine.** Generation 1 boots by BIOS and needs no other change. For
-   Generation 2, open the VM's **Settings → Security** afterwards and untick **Enable
+   Generation 2, open the VM's **Settings → Security** afterwards and set the Secure Boot
+   template to **Microsoft UEFI Certificate Authority**, which is the one that trusts
+   Linux's shim (the default, "Microsoft Windows", refuses it), or untick **Enable
    Secure Boot**.
 2. Memory 8192 MB; untick **Use Dynamic Memory**, which starves the model.
 3. Networking: **Default Switch**. Disk: 32 GB.
@@ -164,8 +167,7 @@ model is too slow to be useful. An arm64 image isn't built yet.
      SELECT and pick the ISO, click START, and choose **Write in DD Image mode** when it
      asks.
    - **macOS, Windows or Linux:** balenaEtcher also works.
-2. In the PC's firmware settings, **turn off Secure Boot**. The image's GRUB isn't signed
-   yet.
+2. Secure Boot can stay on. Omnia 0.8 and earlier need it off in the firmware's settings.
 3. Boot from the stick. Most PCs open a boot menu with F12, F11, F8 or Esc as they
    start. Choose **Omnia OS 0.8.2 (live)**, or **Install Omnia OS 0.8.2** to install
    (section 4). If the screen freezes or goes black, restart and choose the same entry
@@ -229,9 +231,9 @@ installer started from one of them leaves out the drive the system is running fr
 says so, and how to free it: restart and choose **Install Omnia OS**.
 
 It installs the image exactly as it was built, not anything you changed in the live
-session. The disk gets GRUB for both BIOS and UEFI, so it boots either way; Secure Boot
-must stay off. In a VM, give the disk at least 20 GB and leave Secure Boot off in the VM's
-settings.
+session. The disk gets GRUB for both BIOS and UEFI, so it boots either way, with Secure
+Boot on or off. With it on, see [Secure Boot](#secure-boot) for the one blue screen at the
+first start. In a VM, give the disk at least 20 GB.
 
 After installing, `sudo omni update` keeps both Ubuntu and Omnia up to date, and
 everything you do, the model included, stays across reboots.
@@ -376,11 +378,37 @@ download it again. `apt purge omnia-modeld` deletes it. Capabilities that `omni 
 installed are separate packages, named `omnia-cap-*`. They stay installed until you
 remove them.
 
+## Secure Boot
+
+Omnia boots with Secure Boot on the way Ubuntu does: Microsoft's signed shim, then
+Canonical's signed GRUB and kernel. One part is Omnia's own: its kernel module, which the
+daemon needs to act on its own. Nobody signs that one but your machine, so with Secure
+Boot on the kernel loads it only once your machine's key is enrolled, once:
+
+1. **When you install** with Secure Boot on, the installer makes a key for this machine,
+   signs the module with it, and asks the firmware to enroll it at the next start, with
+   the password you chose for your account.
+2. **At the next start** a blue screen, **Perform MOK management**, appears once. Choose
+   **Enroll MOK**, then **Continue**, then **Yes**, type that password, and choose
+   **Reboot**. The screen may use a US keyboard layout.
+3. **Check it:** `omni secure-boot` shows Secure Boot on, the key enrolled and
+   `omnia_kmod` loaded.
+
+If you choose **Continue boot** instead, or installed with Secure Boot off and turn it on
+later, or installed Omnia 0.8 or earlier, run `sudo omni secure-boot setup` first. It
+puts the signed boot chain on the disk if it is missing, makes the key, and asks for it
+to be enrolled, then says what to do at the next start.
+
+Until the key is enrolled Omnia still runs, and the daemon watches but does not fix
+anything on its own; `omni doctor` says so. The live system from the ISO runs that way
+with Secure Boot on: there is no key in the image, since every machine makes its own.
+
 ## When something goes wrong
 
 | Symptom | Cause |
 |---|---|
-| The firmware refuses to boot the stick, or reports a security violation | Secure Boot is on. Turn it off |
+| The firmware refuses to boot the stick, or reports a security violation | An Omnia 0.8 or earlier image, whose GRUB is unsigned: use 0.9 or later, or turn Secure Boot off. In Hyper-V, set the Secure Boot template to **Microsoft UEFI Certificate Authority** |
+| `omni doctor` says Secure Boot refused Omnia's module | This machine's key for it is not enrolled: `sudo omni secure-boot setup`, then restart and choose **Enroll MOK** on the blue screen ([Secure Boot](#secure-boot)) |
 | The ISO's medium check fails, or a file is corrupt | The download or the stick is damaged. Check the ISO's SHA-256 (section 1), and write the stick again in DD mode |
 | The installer doesn't offer the drive you want | It is the drive the system is running from. Restart and choose **Install Omnia OS**, which copies the system into memory first so that drive can be used. If it is still left out, the machine has too little free memory for the copy; put the ISO on a second, small stick, boot that, and choose the drive |
 | After installing, the installed disk isn't in the boot menu | Shut the PC down fully and start it again, rather than restarting; turn off Fast Boot in the firmware; and choose **Omnia OS** in the boot menu |

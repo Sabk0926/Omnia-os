@@ -7,4 +7,8 @@ set -e
 
 if [ "$1" = "configure" ]; then
 	/usr/lib/dkms/common.postinst omnia-kmod @VERSION@ "" "" "$2"
+	deb-systemd-helper enable omnia-kmod.service >/dev/null
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+	fi
 fi

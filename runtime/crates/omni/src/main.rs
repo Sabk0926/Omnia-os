@@ -109,6 +109,7 @@ fn run() -> i32 {
             Some(router::eval::run(invocation.json, decider.as_deref()))
         }
         Command::Events => Some(events::run(invocation.json)),
+        Command::SecureBoot { setup } => Some(secure_boot(setup)),
         _ => None,
     };
     if let Some(result) = early {
@@ -171,8 +172,27 @@ fn dispatch(invocation: Invocation) -> omnia_core::Result<i32> {
         | Command::Act { .. }
         | Command::Actions
         | Command::EvalRouter { .. }
-        | Command::Events => {
+        | Command::Events
+        | Command::SecureBoot { .. } => {
             unreachable!("handled before dispatch")
         }
     }
+}
+
+/// `omni secure-boot`: the work is the boot loaders', mokutil's and DKMS's, so
+/// it is a shell script shipped beside the module, which the installer runs
+/// too; this only finds it and passes the terminal through.
+fn secure_boot(setup: bool) -> omnia_core::Result<i32> {
+    let script = std::path::Path::new("/usr/lib/omnia/omnia-secure-boot");
+    if !script.exists() {
+        return Err(omnia_core::Error::config_detail(
+            "omnia-secure-boot is not installed",
+            "it comes with Omnia's module: sudo apt install omnia-kmod-dkms",
+        ));
+    }
+    let status = std::process::Command::new(script)
+        .arg(if setup { "setup" } else { "status" })
+        .status()
+        .map_err(|e| omnia_core::Error::io("running omnia-secure-boot", e))?;
+    Ok(status.code().unwrap_or(1))
 }

@@ -140,6 +140,10 @@ pub enum Command {
     },
     /// What the daemon has seen.
     Events,
+    /// Secure Boot: where this machine stands, or set it up (omnia-secure-boot).
+    SecureBoot {
+        setup: bool,
+    },
     /// Ubuntu's updates and Omnia's own, with Omnia's part taken back if the
     /// machine is worse after.
     Update {
@@ -214,9 +218,10 @@ pub struct Invocation {
     pub verbose: bool,
 }
 
-const SUBCOMMANDS: [&str; 26] = [
+const SUBCOMMANDS: [&str; 27] = [
     "agent",
     "events",
+    "secure-boot",
     "ask",
     "why",
     "chat",
@@ -560,6 +565,13 @@ fn command_from(
         "actions" => Ok(Command::Actions),
         "agent" | "agents" => agent_command(rest).map(Command::Agent),
         "events" => Ok(Command::Events),
+        "secure-boot" => match rest.first().map(String::as_str) {
+            None | Some("status") => Ok(Command::SecureBoot { setup: false }),
+            Some("setup") => Ok(Command::SecureBoot { setup: true }),
+            Some(other) => Err(format!(
+                "omni secure-boot {other}? It takes status (the default) or setup"
+            )),
+        },
         "update" | "upgrade" => Ok(Command::Update {
             check: false,
             yes: false,
@@ -740,6 +752,9 @@ USAGE
   omni fix <name>               work down the driver ladder for one device
   omni doctor                   re-run every test this machine relies on
   omni doctor --benchmark       how fast the local model is on this machine
+  omni secure-boot [setup]      whether Secure Boot is on and Omnia's module
+                                key is enrolled; setup does what an older
+                                install needs to boot with it (root)
   omni events                   what the daemon has seen: failed units, full
                                 disks, memory pressure, heat, kernel events
   omni eval                     score this machine's planner against the frozen
@@ -889,6 +904,24 @@ mod tests {
         assert!(agent(&["agent", "budget", "hello", "lots"]).is_err());
         assert!(agent(&["agent", "fly", "hello"]).is_err());
         assert!(parse_args(&["agent", "start", "hello", "--start"]).is_err());
+    }
+
+    #[test]
+    fn secure_boot_shows_by_default_and_sets_up_when_asked() {
+        let parsed = |args: &[&str]| parse_args(args).map(|i| i.command);
+        assert_eq!(
+            parsed(&["secure-boot"]),
+            Ok(Command::SecureBoot { setup: false })
+        );
+        assert_eq!(
+            parsed(&["secure-boot", "status"]),
+            Ok(Command::SecureBoot { setup: false })
+        );
+        assert_eq!(
+            parsed(&["secure-boot", "setup"]),
+            Ok(Command::SecureBoot { setup: true })
+        );
+        assert!(parsed(&["secure-boot", "off"]).is_err());
     }
 
     #[test]

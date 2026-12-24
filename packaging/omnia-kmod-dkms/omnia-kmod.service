@@ -1,0 +1,19 @@
+# Load Omnia's kernel module. A unit of its own rather than a line in
+# modules-load.d, so that a module Secure Boot refuses, because this
+# machine's key is not enrolled yet, is explained in the journal rather than
+# failing systemd-modules-load at every boot.
+[Unit]
+Description=Omnia kernel module
+Documentation=man:omnia-secure-boot(8)
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=sysinit.target omnia-guard.service omniad.service
+ConditionPathExists=!/sys/module/omnia_kmod
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omnia/omnia-kmod-load
+
+[Install]
+WantedBy=sysinit.target

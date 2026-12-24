@@ -402,32 +402,20 @@ write_out "$T"
 in_target grub-install --target=i386-pc "$DISK" >/dev/null ||
 	die "GRUB for BIOS did not install"
 # For UEFI, Ubuntu's signed boot chain, so the disk boots with Secure Boot
-# on: shim, signed by Microsoft, then Canonical's signed GRUB beside it, and
-# shim's key manager, in EFI/omnia (from GRUB_DISTRIBUTOR). That is where
-# updates to shim and GRUB reinstall them (core.efi in /boot/grub/x86_64-efi
-# is how their packages know this disk boots that way), so a revoked one is
-# not left behind, and where the firmware's "Omnia OS" entry points.
-#
-# The same files go on the removable-media path too, EFI/BOOT, which a
-# firmware with no entry for this disk starts: a USB drive moved to another
-# PC, or a VM. They are copied there rather than left to grub-install,
-# whose removable path puts the GRUB built for CDs there, which looks for
-# /.disk/info and stops at a prompt on a disk; and updates are told not to
-# write that path, for the same reason.
-in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi \
-	--bootloader-id=omnia --uefi-secure-boot --no-extra-removable --no-nvram >/dev/null ||
-	die "GRUB for UEFI did not install"
-ESP_DIR=$T/boot/efi/EFI/omnia
-for file in shimx64.efi grubx64.efi mmx64.efi grub.cfg; do
-	[ -s "$ESP_DIR/$file" ] || die "GRUB for UEFI left no $file in EFI/omnia"
-done
-mkdir -p "$T/boot/efi/EFI/BOOT"
-cp "$ESP_DIR/shimx64.efi" "$T/boot/efi/EFI/BOOT/BOOTX64.EFI"
-cp "$ESP_DIR/grubx64.efi" "$ESP_DIR/mmx64.efi" "$ESP_DIR/grub.cfg" "$T/boot/efi/EFI/BOOT/"
-echo "grub-efi-amd64 grub2/no_efi_extra_removable boolean true" | in_target debconf-set-selections
-cmp -s "$T/usr/lib/shim/shimx64.efi.signed" "$T/boot/efi/EFI/BOOT/BOOTX64.EFI" &&
-	cmp -s "$T/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed" "$T/boot/efi/EFI/BOOT/grubx64.efi" ||
-	die "the EFI partition does not boot through Ubuntu's signed shim and GRUB"
+# on: shim, signed by Microsoft, then Canonical's signed GRUB, in EFI/omnia
+# and on the removable path (omnia-secure-boot(8), boot-chain).
+in_target /usr/lib/omnia/omnia-secure-boot boot-chain ||
+	die "the EFI partition could not be given Ubuntu's signed boot chain"
+
+# This machine's own key for Omnia's module, which DKMS signs it with: the
+# image carries none, since one key on every machine would let anyone with
+# the image sign modules they all trust. With Secure Boot on, the kernel
+# loads the module once the key is enrolled, below.
+say "Signing Omnia's kernel module with a key made for this machine"
+in_target /usr/lib/omnia/omnia-secure-boot key ||
+	die "no signing key could be made"
+in_target /usr/lib/omnia/omnia-secure-boot sign ||
+	die "Omnia's module could not be signed"
 in_target update-grub >/dev/null || die "GRUB's menu could not be written"
 
 # "Omnia OS" in the firmware's boot menu, last in its boot order. Not fatal:
@@ -448,6 +436,21 @@ if [ -n "$BOOT_ENTRY" ] && [ -d /sys/firmware/efi/efivars ] && command -v efiboo
 		say "The firmware would not take a boot entry; choose the disk itself in its boot menu."
 	fi
 fi
+# With Secure Boot on, shim is asked to enroll the key at the next start,
+# with the account's password, so there is no second one to remember. On a
+# machine with it off, `sudo omni secure-boot setup` does it later.
+SECURE_BOOT=$(/usr/lib/omnia/omnia-secure-boot status 2>/dev/null | sed -n 's/^secure boot *//p')
+KEY_ENROLLING=
+if [ "$SECURE_BOOT" = on ]; then
+	if printf '%s\n' "$PASSWORD" |
+		/usr/lib/omnia/omnia-secure-boot enroll --cert "$T/var/lib/shim-signed/mok/MOK.der" >/dev/null; then
+		KEY_ENROLLING=1
+	else
+		say "The firmware would not take the request to enroll Omnia's key; after starting, run:"
+		say "  sudo omni secure-boot setup"
+	fi
+fi
+
 # grub-mkconfig names the root by UUID only if udev has already made the new
 # filesystem's /dev/disk/by-uuid link; a device name would break the first
 # time the disks are numbered differently. Its later runs, on the installed
@@ -465,6 +468,17 @@ say ""
 say "Omnia OS is installed on $DISK. Log in as $USER_NAME after restarting."
 if [ -n "${BOOT_ENTRY_ADDED:-}" ]; then
 	say "To start it, choose \"Omnia OS\" in this machine's boot menu (often F12, F11 or Esc)."
+fi
+if [ -n "$KEY_ENROLLING" ]; then
+	say ""
+	say "Secure Boot is on. At the next start a blue screen, \"Perform MOK management\","
+	say "appears once: choose Enroll MOK, then Continue, then Yes, type the password"
+	say "you chose for $USER_NAME, and choose Reboot. That lets Omnia's module load."
+	say "The screen may use a US keyboard layout for the password."
+	say ""
+elif [ "$SECURE_BOOT" = off ]; then
+	say "Secure Boot is off. It boots either way; to turn it on later, first run:"
+	say "  sudo omni secure-boot setup"
 fi
 if [ -n "$WIFI_JOINED" ]; then
 	say "It joins the Wi-Fi network $WIFI_JOINED by itself."

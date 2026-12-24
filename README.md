@@ -28,8 +28,10 @@ then pick one way to run it:
 | Keep it, on a spare PC or a USB drive | [Install it on a disk](docs/INSTALL.md#4-install-it-on-a-disk) | Only the disk you choose is erased |
 | Add it to an Ubuntu 24.04 you have | [Install the packages](docs/INSTALL.md#6-install-the-packages-on-an-existing-ubuntu-2404) with apt | Kept |
 
-Every way needs an x86-64 (amd64) machine with **Secure Boot turned off**, and 8 GB of
-memory to run the local model. A GPU is optional; a VM's models run on the CPU.
+Every way needs an x86-64 (amd64) machine and 8 GB of memory to run the local model.
+Secure Boot can stay on; with it on, the first start after installing shows a blue screen
+once, to enroll the key for Omnia's module
+([Secure Boot](docs/INSTALL.md#secure-boot)). A GPU is optional; a VM's models run on the CPU.
 
 **Quickest: VMware Workstation on Windows or Linux**
 
@@ -335,9 +337,9 @@ Alpha. See [docs/DESIGN.md](docs/DESIGN.md) for the design, and
 |---|---|
 | `kernel/omnia-kmod/` — char device, event ring, executor claim, watchdog | compiles; loads into Ubuntu's 6.8 kernel on a booted image |
 | `kernel/bpf/` — probes + BPF-LSM floor | compiles; on a booted image the guard is filled, reports active, and refuses the daemon's slice the never-list (proven by the self-test) |
-| `runtime/` — Rust workspace, 17 crates | 16 implemented, 705 tests. `omniad` holds the executor claim behind the guard and restarts a failed service on its own, at most three times an hour, and makes room on a full disk, recording both for `omni` and in a count the kernel keeps, and proposing instead on a server or when acting could do harm; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the learning crate is a stub |
+| `runtime/` — Rust workspace, 17 crates | 16 implemented, 707 tests. `omniad` holds the executor claim behind the guard and restarts a failed service on its own, at most three times an hour, and makes room on a full disk, recording both for `omni` and in a count the kernel keeps, and proposing instead on a server or when acting could do harm; the model server queues every request, people before agents, each agent held to its budget; agents install, run, pause and remove like applications (`omni agent`); a USB device or SPI chip no kernel driver claims, or whatever is on a serial port, can be given a userspace driver that a coding agent writes and a person approves; `omni update` installs Ubuntu's updates and Omnia's own from a signed repository, and takes Omnia's part back if the machine is worse after; a decision model (Laya) runs beside the language model and can be measured against it on the router; the learning crate is a stub |
 | `packaging/` — Omnia's own `.deb`s | done: cli, llama.cpp's server (pinned release), model server, daemon, DKMS module, BPF objects, self-test, metapackage. Lintian-clean |
-| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). No Secure Boot or desktop yet |
+| `images/iso/` — amd64 live ISO | done: boots on BIOS and UEFI, and installs to a disk (`omnia-install`, proven by booting the installed disk in CI). Boots with Secure Boot on, through Ubuntu's signed shim, GRUB and kernel, with Omnia's module signed by a key each machine makes and enrolls once (proven in CI under OVMF enforcing it). No desktop yet |
 | `images/` — arm64 flashable `.img` | not started |
 
 **It boots.** `tests/iso-boot/run.sh` boots the ISO in QEMU and runs a 79-check self-test
