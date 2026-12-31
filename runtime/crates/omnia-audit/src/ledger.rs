@@ -112,6 +112,13 @@ pub enum Event {
         succeeded: bool,
         detail: String,
     },
+    /// An event a newer version of Omnia wrote, which this one does not know.
+    /// An update replaces `omni` while it runs, so the old one can meet what
+    /// the new daemon has already written. It is checked by its hash like any
+    /// other entry, so editing it is still caught; its change is left alone,
+    /// since only a version that knows the event can say what may follow it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Event {
@@ -127,6 +134,7 @@ impl Event {
             Event::Acted { .. } => "acted",
             Event::Reverted { .. } => "reverted",
             Event::Suggested { .. } => "suggested",
+            Event::Unknown => "unknown",
         }
     }
 }
@@ -354,6 +362,8 @@ pub enum LedgerError {
         event: &'static str,
     },
     UnknownChange(String),
+    /// The change has an event this version does not know.
+    Newer(String),
 }
 
 impl std::fmt::Display for LedgerError {
@@ -376,6 +386,11 @@ impl std::fmt::Display for LedgerError {
                 event,
             } => write!(f, "there is no change {change} to mark {event}"),
             LedgerError::UnknownChange(id) => write!(f, "no change '{id}' in the ledger"),
+            LedgerError::Newer(id) => write!(
+                f,
+                "change {id} was recorded by a newer version of Omnia than this one; \
+                 update it (sudo omni update) to act on it"
+            ),
         }
     }
 }
@@ -432,6 +447,12 @@ impl Ledger {
             .map_err(io(format!("cannot read {}", self.path.display())))?;
         let entries = read_entries(&file, &self.path)?;
 
+        if entries
+            .iter()
+            .any(|entry| entry.change == change && entry.event == Event::Unknown)
+        {
+            return Err(LedgerError::Newer(change.to_string()));
+        }
         let current = fold_state(&entries, change);
         if State::after(current, &event).is_none() {
             return Err(LedgerError::Transition {
@@ -648,7 +669,17 @@ fn read_entries(file: &File, path: &Path) -> Result<Vec<Entry>> {
                 reason: "it does not follow from the entry before it".into(),
             });
         }
-        let body = serde_json::to_vec(&entry.body()).expect("bodies always serialise");
+        let body = match entry.event {
+            // Its fields are not known here, so it cannot be written out again
+            // to hash: its line is what was hashed, less the hash at its end.
+            Event::Unknown => {
+                as_written(&line, &entry.hash).ok_or_else(|| LedgerError::Broken {
+                    line: number,
+                    reason: "it does not end with its hash".into(),
+                })?
+            }
+            _ => serde_json::to_vec(&entry.body()).expect("bodies always serialise"),
+        };
         if hash_hex(&entry.prev, &body) != entry.hash {
             return Err(LedgerError::Broken {
                 line: number,
@@ -659,6 +690,16 @@ fn read_entries(file: &File, path: &Path) -> Result<Vec<Entry>> {
         entries.push(entry);
     }
     Ok(entries)
+}
+
+/// The body of an entry as `seal` hashed it: its line without the hash,
+/// which `Entry` writes last.
+fn as_written(line: &str, hash: &str) -> Option<Vec<u8>> {
+    let tail = format!(",\"hash\":\"{hash}\"}}");
+    let head = line.trim_end().strip_suffix(tail.as_str())?;
+    let mut body = head.as_bytes().to_vec();
+    body.push(b'}');
+    Some(body)
 }
 
 fn fold_state(entries: &[Entry], change: &str) -> Option<State> {
@@ -1109,6 +1150,54 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         fs::write(&path, text.replace("\"a\"", "\"b\"")).unwrap();
         assert!(ledger.record("ch-2", proposed("c")).is_err());
+    }
+
+    /// Append an entry as a later version of Omnia would write one, with an
+    /// event and fields this version has never heard of.
+    fn append_from_a_newer_version(path: &Path, change: &str) {
+        let last = Ledger::open(path).entries().unwrap().pop().unwrap();
+        let body = format!(
+            "{{\"seq\":{},\"at\":{},\"change\":\"{change}\",\"event\":\"frobbed\",\
+             \"by\":\"omniad\",\"what\":[\"x\"],\"prev\":\"{}\"}}",
+            last.seq + 1,
+            last.at,
+            last.hash
+        );
+        let hash = hash_hex(&last.hash, body.as_bytes());
+        let line = format!("{},\"hash\":\"{hash}\"}}\n", &body[..body.len() - 1]);
+        let mut file = OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(line.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn an_event_from_a_newer_version_is_checked_and_its_change_left_alone() {
+        let path = scratch("newer");
+        let ledger = Ledger::open(&path);
+        ledger.record("ch-1", proposed("a")).unwrap();
+        append_from_a_newer_version(&path, "ch-2");
+
+        assert_eq!(ledger.verify().unwrap().entries, 2);
+        assert_eq!(ledger.entries().unwrap()[1].event, Event::Unknown);
+        // The chain goes on past it...
+        ledger.record("ch-3", proposed("c")).unwrap();
+        assert_eq!(ledger.verify().unwrap().entries, 3);
+        assert!(ledger.changes().is_ok() && ledger.actions().is_ok());
+        // ...but what may follow it is not this version's to say.
+        let err = ledger.record("ch-2", approved()).unwrap_err();
+        assert!(matches!(err, LedgerError::Newer(_)), "{err}");
+        assert!(err.to_string().contains("sudo omni update"), "{err}");
+    }
+
+    #[test]
+    fn editing_an_event_from_a_newer_version_still_breaks_the_chain() {
+        let path = scratch("newer-edit");
+        let ledger = Ledger::open(&path);
+        ledger.record("ch-1", proposed("a")).unwrap();
+        append_from_a_newer_version(&path, "ch-2");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("[\"x\"]", "[\"y\"]")).unwrap();
+        let err = ledger.verify().unwrap_err();
+        assert!(matches!(err, LedgerError::Broken { line: 2, .. }), "{err}");
     }
 
     #[test]

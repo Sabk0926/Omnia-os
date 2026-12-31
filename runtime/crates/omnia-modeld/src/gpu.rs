@@ -291,11 +291,12 @@ pub fn drop_in(nodes: &[PathBuf], groups: &[String]) -> String {
          # omnia-modeld.service hides every device (PrivateDevices=yes). This gives\n\
          # it these GPU device files and nothing else: each is bound into its\n\
          # private /dev, and the device cgroup lets it open only these. The rest of\n\
-         # its sandbox is unchanged.\n\
+         # its sandbox is unchanged. The leading - lets it start when one is gone,\n\
+         # as when the GPU's driver is not loaded: it then runs on the CPU.\n\
          [Service]\n",
     );
     for node in nodes {
-        text.push_str(&format!("BindPaths={}\n", node.display()));
+        text.push_str(&format!("BindPaths=-{}\n", node.display()));
         text.push_str(&format!("DeviceAllow={} rw\n", node.display()));
     }
     if !groups.is_empty() {
@@ -568,7 +569,7 @@ mod tests {
             PathBuf::from("/dev/nvidia0"),
         ];
         let text = drop_in(&given, &[]);
-        assert!(text.contains("BindPaths=/dev/nvidia0\nDeviceAllow=/dev/nvidia0 rw\n"));
+        assert!(text.contains("BindPaths=-/dev/nvidia0\nDeviceAllow=/dev/nvidia0 rw\n"));
         assert!(!text.contains("SupplementaryGroups"));
         assert!(!text.contains("PrivateDevices=no"), "the sandbox stays");
         let s = Scratch::new("dropin");

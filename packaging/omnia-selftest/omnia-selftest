@@ -1977,7 +1977,7 @@ gpu_is_given_its_device_file_and_no_other() {
 	out=$(omnia-modeld gpu on 2>&1) ||
 		{ printf '%s\n' "$out"; journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
 	given=$(grep '^BindPaths=' "$GPU_DROPIN")
-	[ "$given" = "BindPaths=$node" ] || { cat "$GPU_DROPIN"; return 1; }
+	[ "$given" = "BindPaths=-$node" ] || { cat "$GPU_DROPIN"; return 1; }
 	pid=$(running_pid omnia-modeld.service)
 	seen=$(nsenter -t "$pid" -m -- find /dev/dri ! -type d 2>&1)
 	[ "$seen" = "$node" ] || { echo "its /dev/dri holds: $seen"; return 1; }
@@ -1997,6 +1997,33 @@ gpu_is_given_its_device_file_and_no_other() {
 	curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' || return 1
 	omnia-modeld gpu status | grep -q "given .*$node" || { omnia-modeld gpu status; return 1; }
 	echo "$node alone in its /dev/dri, opened as uid $uid in its cgroup; it says: on the CPU, no Vulkan GPU"
+}
+
+# A GPU that goes missing, as when its driver does not load, costs speed and
+# not the model. Before 0.9.1 the drop-in named its files as required, and the
+# server would not start at all: the upgrade makes them optional and starts it.
+gpu_gone_serves_on_the_cpu() {
+	node=$(gpu_node)
+	systemctl stop omnia-modeld.service
+	modprobe -r vgem || { lsmod | grep vgem; return 1; }
+	[ ! -e "$node" ] || { echo "$node is still there with vgem unloaded"; return 1; }
+	sed -i 's|^BindPaths=-/|BindPaths=/|' "$GPU_DROPIN"
+	systemctl daemon-reload
+	# As dpkg runs it, which deb-systemd-helper insists on.
+	DPKG_MAINTSCRIPT_PACKAGE=omnia-modeld DPKG_MAINTSCRIPT_NAME=postinst \
+		/var/lib/dpkg/info/omnia-modeld.postinst configure "$(dpkg-query -W -f '${Version}' omnia-modeld)" ||
+		{ modprobe vgem; return 1; }
+	grep -qx "BindPaths=-$node" "$GPU_DROPIN" || { cat "$GPU_DROPIN"; return 1; }
+	for _ in $(seq 120); do
+		curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' && break
+		sleep 1
+	done
+	curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' ||
+		{ journalctl -u omnia-modeld.service --no-pager -n 30; return 1; }
+	status=$(modeld_status)
+	printf '%s' "$status" | grep -q "not here now" || { echo "$status"; return 1; }
+	modprobe vgem || { echo "vgem did not load again"; return 1; }
+	echo "$node gone: the upgrade made it optional and started the server, on the CPU, saying why"
 }
 
 gpu_off_takes_it_back() {
@@ -2037,6 +2064,7 @@ check gpu_waits_for_its_backend gpu_waits_for_its_backend
 check gpu_setup_finds_none_here gpu_setup_finds_none_here
 check gpu_backend_installs_from_the_image gpu_backend_installs_from_the_image
 check gpu_is_given_its_device_file_and_no_other gpu_is_given_its_device_file_and_no_other
+check gpu_gone_serves_on_the_cpu gpu_gone_serves_on_the_cpu
 check gpu_off_takes_it_back gpu_off_takes_it_back
 gpu_tidy
 tear_down_updates
