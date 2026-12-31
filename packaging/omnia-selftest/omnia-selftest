@@ -2009,7 +2009,10 @@ gpu_gone_serves_on_the_cpu() {
 	[ ! -e "$node" ] || { echo "$node is still there with vgem unloaded"; return 1; }
 	sed -i 's|^BindPaths=-/|BindPaths=/|' "$GPU_DROPIN"
 	systemctl daemon-reload
-	/var/lib/dpkg/info/omnia-modeld.postinst configure || return 1
+	# As dpkg runs it, which deb-systemd-helper insists on.
+	DPKG_MAINTSCRIPT_PACKAGE=omnia-modeld DPKG_MAINTSCRIPT_NAME=postinst \
+		/var/lib/dpkg/info/omnia-modeld.postinst configure "$(dpkg-query -W -f '${Version}' omnia-modeld)" ||
+		{ modprobe vgem; return 1; }
 	grep -qx "BindPaths=-$node" "$GPU_DROPIN" || { cat "$GPU_DROPIN"; return 1; }
 	for _ in $(seq 120); do
 		curl -sf http://127.0.0.1:9111/health | grep -q '"ok"' && break
