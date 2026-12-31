@@ -14,10 +14,26 @@ if [ "$1" = "configure" ]; then
 	# Enabled everywhere, and does nothing unless someone asked for the
 	# models (its ConditionPathExists).
 	deb-systemd-helper enable omnia-firstboot.service >/dev/null
+
+	# Before 0.9.1, `omnia-modeld gpu on` wrote the GPU's device files as
+	# required, so a GPU that went missing (its driver not loaded) kept the
+	# server from starting at all, rather than starting it on the CPU.
+	# Such a server is started now, as well as restarted if it was running.
+	gpu=/etc/systemd/system/omnia-modeld.service.d/50-omnia-gpu.conf
+	stranded=
+	if [ -f "$gpu" ] && grep -q '^BindPaths=/' "$gpu"; then
+		sed -i 's|^BindPaths=/|BindPaths=-/|' "$gpu"
+		stranded=yes
+	fi
+
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload || true
 		# An upgrade restarts a server that was running; a fresh install
 		# with nothing fetched starts nothing.
 		deb-systemd-invoke try-restart omnia-modeld.service omnia-decisions.service >/dev/null || true
+		# Without waiting: loading a large model on the CPU takes minutes.
+		if [ -n "$stranded" ] && systemctl is-enabled --quiet omnia-modeld.service; then
+			systemctl --no-block start omnia-modeld.service || true
+		fi
 	fi
 fi

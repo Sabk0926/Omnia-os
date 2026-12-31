@@ -507,6 +507,9 @@ pub fn describe_event(event: &Event) -> String {
             command.join(" "),
             if *succeeded { "" } else { ", which failed" }
         ),
+        Event::Unknown => {
+            "something a newer version of Omnia recorded (sudo omni update to read it)".into()
+        }
     }
 }
 

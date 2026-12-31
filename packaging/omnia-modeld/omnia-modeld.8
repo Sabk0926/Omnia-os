@@ -212,7 +212,9 @@ The server's sandbox hides every device; this writes
 which binds those files into its private
 .IR /dev ,
 lets its device cgroup open them and nothing else, and gives its user the
-group that may open them. Then it restarts the server. If the server does not
+group that may open them. A file that is gone later, as when the GPU's driver
+did not load, does not keep the server from starting: it runs on the CPU and
+says which file is missing. Then it restarts the server. If the server does not
 come back up, the drop-in is put back as it was and the server started again.
 Needs the backend, and root.
 .TP
